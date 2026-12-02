@@ -102,12 +102,30 @@
         <div class="text-subtitle2 q-mb-xs">全网自动互通</div>
         <q-toggle
           v-model="form.auto_mesh"
-          :label="form.auto_mesh ? '已开启（默认与同账号其他节点自动互通）' : '已关闭（按需触达，仅与显式路由指定的节点互通）'"
+          :label="form.auto_mesh ? '已开启（默认与同账号其他节点自动互通）' : '已关闭（按需触达，仅与显式指定的节点互通）'"
           color="primary"
           :disable="loading"
         />
         <div class="text-caption text-grey-6 q-mt-xs">
-          关闭后可减少边缘/轻量节点的对端连接数与探测开销，仅保留显式授权的对端路由。
+          关闭后可减少边缘/轻量节点的对端连接数与探测开销，仅保留下方指定对端与好友授权路由。
+        </div>
+
+        <!-- 关闭全网互通时，选择允许通信的自有节点 -->
+        <div v-if="!form.auto_mesh" class="q-mt-sm">
+          <q-select
+            v-model="selectedMeshPeers"
+            :options="ownPeerOptions"
+            label="允许通信的自有节点（可多选）"
+            outlined
+            dense
+            multiple
+            use-chips
+            emit-value
+            map-options
+            :loading="loadingMeshPeers"
+            :disable="loading"
+            hint="留空表示不与任何同账号节点建连（仍保留好友授权路由）"
+          />
         </div>
       </div>
 
@@ -209,9 +227,47 @@ const tagOptions = ref([
   'client'
 ])
 
+// 按需触达模式的自有对端列表
+const selectedMeshPeers = ref<number[]>([])
+const originalMeshPeers = ref<number[]>([])
+const ownPeerOptions = ref<Array<{ label: string; value: number }>>([])
+const loadingMeshPeers = ref(false)
+
+const loadMeshPeers = async () => {
+  if (!nodeId.value) return
+  loadingMeshPeers.value = true
+  try {
+    const [nodesResp, peersResp] = await Promise.all([
+      nodeService.getNodes({ per_page: 100 }),
+      nodeService.getNodeMeshPeers(nodeId.value)
+    ])
+    const selfId = Number(nodeId.value)
+    const list: any[] = (nodesResp as any)?.data?.nodes?.data || (nodesResp as any)?.data?.data || []
+    ownPeerOptions.value = list
+      .filter((n: any) => Number(n.node_id) !== selfId)
+      .map((n: any) => ({
+        label: `${n.node_name}${n.node_ip ? ` (${n.node_ip})` : ''}`,
+        value: Number(n.node_id)
+      }))
+    const peerIds = (peersResp?.data?.peer_node_ids || []).map((v: any) => Number(v))
+    selectedMeshPeers.value = [...peerIds]
+    originalMeshPeers.value = [...peerIds]
+  } catch (error) {
+    debug.error('加载按需互通对端列表失败:', error)
+  } finally {
+    loadingMeshPeers.value = false
+  }
+}
+
 // 计算属性
+const meshPeersChanged = computed(() => {
+  const a = [...selectedMeshPeers.value].sort((x, y) => x - y)
+  const b = [...originalMeshPeers.value].sort((x, y) => x - y)
+  return JSON.stringify(a) !== JSON.stringify(b)
+})
+
 const hasChanges = computed(() => {
-  return JSON.stringify(form.value) !== JSON.stringify(originalData.value)
+  return JSON.stringify(form.value) !== JSON.stringify(originalData.value) || (!form.value.auto_mesh && meshPeersChanged.value)
 })
 const initializeForm = () => {
   if (node.value) {
@@ -270,6 +326,7 @@ const getNodeTypeNames = (): string => {
 
 const resetForm = () => {
   form.value = { ...originalData.value }
+  selectedMeshPeers.value = [...originalMeshPeers.value]
   notifySuccess(t('nodes.edit.basic.formReset'))
 }
 
@@ -278,19 +335,30 @@ const onSubmit = async () => {
     // 后端 NodeController::update 读取 status（而非 node_status）；
     // 仅在状态开关确实变更时提交 status，避免把在线(2)节点误改写为启用(1)；
     // description 变更时即便清空为空串也显式提交，支持清空备注。
-    const updateData: UpdateNodeRequest & Record<string, any> = {
-      node_name: form.value.node_name,
-      ...(form.value.description !== originalData.value.description && { description: form.value.description }),
-      ...(form.value.vpn_type && { vpn_type: form.value.vpn_type }),
-      ...(form.value.node_app_version !== originalData.value.node_app_version && { node_app_version: form.value.node_app_version }),
-      ...(form.value.node_type > 0 && { node_type: form.value.node_type }),
-      ...(form.value.node_status_active !== originalData.value.node_status_active && { status: form.value.node_status_active }),
-      ...(form.value.auto_mesh !== originalData.value.auto_mesh && { auto_mesh: form.value.auto_mesh })
+    const basicChanged = JSON.stringify(form.value) !== JSON.stringify(originalData.value)
+    let ok = true
+    if (basicChanged) {
+      const updateData: UpdateNodeRequest & Record<string, any> = {
+        node_name: form.value.node_name,
+        ...(form.value.description !== originalData.value.description && { description: form.value.description }),
+        ...(form.value.vpn_type && { vpn_type: form.value.vpn_type }),
+        ...(form.value.node_app_version !== originalData.value.node_app_version && { node_app_version: form.value.node_app_version }),
+        ...(form.value.node_type > 0 && { node_type: form.value.node_type }),
+        ...(form.value.node_status_active !== originalData.value.node_status_active && { status: form.value.node_status_active }),
+        ...(form.value.auto_mesh !== originalData.value.auto_mesh && { auto_mesh: form.value.auto_mesh })
+      }
+      ok = await updateNode(updateData)
+      if (ok) {
+        originalData.value = { ...form.value }
+      }
     }
 
-    const success = await updateNode(updateData)
-    if (success) {
-      originalData.value = { ...form.value }
+    if (ok && !form.value.auto_mesh && meshPeersChanged.value) {
+      await nodeService.syncNodeMeshPeers(nodeId.value, selectedMeshPeers.value)
+      originalMeshPeers.value = [...selectedMeshPeers.value]
+      if (!basicChanged) {
+        notifySuccess('按需互通对端已更新')
+      }
     }
   } catch (error) {
     debug.error('保存基础信息失败:', error)
@@ -326,6 +394,7 @@ onMounted(async () => {
   else if (!injectedNodeData && nodeId.value) {
     await loadNode(nodeId.value)
   }
+  await loadMeshPeers()
 })
 </script>
 

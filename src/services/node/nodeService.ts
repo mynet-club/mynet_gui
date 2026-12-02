@@ -208,6 +208,22 @@ export class NodeService {
   }
 
   /**
+   * 获取节点按需互通模式的显式自有对端列表
+   */
+  async getNodeMeshPeers(nodeId: string): Promise<ApiResponse<{ node_id: number; auto_mesh: boolean; peer_node_ids: number[] }>> {
+    const response = await api.get(`/nodes/${nodeId}/mesh-peers`)
+    return response.data
+  }
+
+  /**
+   * 同步节点按需互通模式的显式自有对端列表
+   */
+  async syncNodeMeshPeers(nodeId: string, peerNodeIds: number[]): Promise<ApiResponse<{ node_id: number; auto_mesh: boolean; peer_node_ids: number[] }>> {
+    const response = await api.put(`/nodes/${nodeId}/mesh-peers`, { peer_node_ids: peerNodeIds })
+    return response.data
+  }
+
+  /**
    * 获取节点设备信息
    * @param nodeId 节点ID
    * @returns 设备信息
