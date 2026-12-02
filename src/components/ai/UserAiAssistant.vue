@@ -225,6 +225,7 @@ function askQuick(question: string): void {
 
 const TOOL_LABELS: Record<string, string> = {
   'mynet_user_nodes_list': '查询你的节点',
+  'mynet_user_node_detail': '查询节点详情',
   'mynet_user_connections_list': '查询你的连接',
   'mynet_user_services_list': '查询你的服务',
   'mynet_user_utc_status': '查询 UTC 状态',

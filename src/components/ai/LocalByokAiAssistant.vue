@@ -30,7 +30,7 @@
       <q-slide-transition>
         <div v-show="showSettings" class="settings-panel q-pa-md">
           <div class="text-caption text-grey-7 q-mb-sm">
-            选择 Flash / 轻量模型并填写你自己的 API Key（仅保存在本机浏览器，不上传 MyNet 服务器）。
+            选择 Flash / 轻量模型并填写你自己的 API Key（仅保存在本机浏览器，不上传 MyNet 服务器；遇 CORS 自动经本机 mynetd 代理转发）。
           </div>
 
           <q-select
@@ -132,7 +132,7 @@
         <div v-if="messages.length === 0" class="empty">
           <div class="text-subtitle2 q-mb-sm">本机智能排障与配置助手</div>
           <div class="text-caption text-grey-7 q-mb-md">
-            已自动加载脱敏后的本机运行状态（不含私钥与 token）；涉及修改本机的建议需经你确认后执行。
+            支持按需调用本机检查、对端一致性、脱敏日志与云端拓扑工具；所有写操作均以结构化确认卡片呈现，经你点击确认后才会执行。
           </div>
           <div class="q-gutter-sm">
             <q-chip
@@ -149,12 +149,88 @@
 
         <div v-for="(message, index) in messages" :key="index" class="message" :class="message.role">
           <div class="bubble" :class="message.role">
+            <!-- 工具执行轨迹 -->
+            <div v-if="message.role === 'assistant' && message.toolTraces && message.toolTraces.length > 0" class="tool-traces q-mb-xs">
+              <div v-for="trace in message.toolTraces" :key="trace.id" class="tool-trace-row text-caption">
+                <q-spinner v-if="trace.state === 'running'" size="12px" class="q-mr-xs" />
+                <q-icon
+                  v-else
+                  :name="trace.state === 'error' ? 'error_outline' : 'check_circle'"
+                  size="14px"
+                  class="q-mr-xs"
+                  :class="trace.state === 'error' ? 'text-negative' : 'text-positive'"
+                />
+                <span>{{ trace.label }}</span>
+              </div>
+            </div>
+
             <div v-if="message.role === 'assistant' && message.pending && !message.content" class="typing">
               <q-spinner-dots size="18px" />
               <span class="q-ml-sm text-caption">思考中…</span>
             </div>
             <div v-else-if="message.role === 'assistant'" class="content md-body" v-html="renderAssistantHtml(message)" />
             <div v-else class="content">{{ message.content }}</div>
+
+            <!-- 结构化 HITL 动作确认卡片（UI Card Protocol v1） -->
+            <div v-if="message.role === 'assistant' && message.proposals && message.proposals.length > 0" class="proposal-list q-mt-sm">
+              <q-card v-for="card in message.proposals" :key="card.id" flat bordered class="proposal-card q-mb-sm">
+                <q-card-section class="q-pa-sm">
+                  <div class="row items-center no-wrap q-mb-xs">
+                    <q-icon name="verified_user" size="18px" color="primary" class="q-mr-xs" />
+                    <div class="text-subtitle2 col">{{ card.title }}</div>
+                    <q-badge
+                      :color="card.status === 'done' ? 'positive' : card.status === 'error' ? 'negative' : 'warning'"
+                      :label="card.status === 'done' ? '已执行' : card.status === 'error' ? '失败' : card.status === 'running' ? '执行中' : '待确认'"
+                    />
+                  </div>
+                  <div class="text-caption text-grey-7 q-mb-xs">{{ card.summary }}</div>
+                  <div v-for="row in card.paramsPreview" :key="row.label" class="param-row text-caption">
+                    <span class="text-grey-7">{{ row.label }}：</span>
+                    <span class="mono">{{ row.value }}</span>
+                  </div>
+                  <div class="text-caption text-orange-9 q-mt-xs">影响：{{ card.impact }}</div>
+
+                  <q-checkbox
+                    v-if="card.mutating && card.status !== 'done'"
+                    v-model="proposalChecks[card.id]"
+                    dense
+                    size="sm"
+                    class="q-mt-xs"
+                    label="我已核对参数与影响，确认执行"
+                  />
+
+                  <div v-if="card.resultText" class="q-mt-xs">
+                    <pre class="raw mono compact">{{ card.resultText }}</pre>
+                  </div>
+                  <div v-if="card.errorText" class="text-negative text-caption q-mt-xs">{{ card.errorText }}</div>
+
+                  <div class="row justify-end q-mt-xs q-gutter-xs">
+                    <q-btn
+                      v-if="card.resultText"
+                      flat
+                      dense
+                      size="sm"
+                      icon="content_copy"
+                      label="复制结果"
+                      @click="copyText(card.resultText)"
+                    />
+                    <q-btn
+                      v-if="card.status !== 'done'"
+                      unelevated
+                      dense
+                      size="sm"
+                      color="primary"
+                      :loading="card.status === 'running'"
+                      :disable="card.mutating && !proposalChecks[card.id]"
+                      label="确认执行"
+                      @click="onExecuteProposal(card)"
+                    />
+                  </div>
+                </q-card-section>
+              </q-card>
+            </div>
+
+            <!-- 兼容旧 [[action:<id>]] 文本标记 -->
             <div v-if="message.role === 'assistant'" class="action-row">
               <q-btn
                 v-for="id in messageActionIds(message)"
@@ -182,7 +258,7 @@
           outlined
           dense
           :maxlength="2000"
-          placeholder="输入问题，例如：帮我看看本机隧道和路由状态是否正常？"
+          placeholder="例如：帮我检查本机为什么连不上对端，或把某节点改成按需触达"
           :disable="!isConfigured"
           @keydown.enter.exact.prevent="send"
         />
@@ -196,7 +272,7 @@
     </q-card>
   </q-dialog>
 
-  <!-- 本机修复动作确认卡片（复用 repairActions 三道闸） -->
+  <!-- 旧 [[action:id]] 本机修复动作确认卡片 -->
   <q-dialog v-model="repairOpen">
     <q-card style="min-width: 420px; max-width: 92vw">
       <q-card-section class="text-subtitle1">{{ repairTarget?.title }}</q-card-section>
@@ -252,6 +328,13 @@ import {
 import { buildLocalDiagnosticSnapshot } from '../../services/ai/localContext'
 import { extractActionIds, stripActionMarkers } from '../../services/ai/actionMarkers'
 import { renderAiMarkdown } from '../../services/ai/markdown'
+import {
+  LOCAL_AI_TOOL_LABELS,
+  LOCAL_BYO_TOOLS,
+  dispatchLocalAiTool,
+  executeActionProposal,
+  type ActionProposalCard,
+} from '../../services/ai/localToolBridge'
 import { localApi, localGatewayApi, listCloudNodes, LocalApiError } from '../../services/local/localApi'
 import {
   REPAIR_ACTIONS,
@@ -261,10 +344,18 @@ import {
   type RepairAction,
 } from '../../services/local/repairActions'
 
+interface ToolTraceItem {
+  id: string
+  label: string
+  state: 'running' | 'done' | 'error'
+}
+
 interface UiMessage {
   role: 'user' | 'assistant'
   content: string
   pending?: boolean
+  toolTraces?: ToolTraceItem[]
+  proposals?: ActionProposalCard[]
 }
 
 const props = defineProps<{
@@ -330,13 +421,14 @@ const streaming = ref(false)
 const error = ref('')
 const scrollRef = ref<any>(null)
 const localSnapshot = ref('')
+const proposalChecks = reactive<Record<string, boolean>>({})
 let controller: AbortController | null = null
 
 const knownActionIds = REPAIR_ACTIONS.map((a) => a.id)
 const quickQuestions = [
-  '帮我分析本机节点与隧道状态是否正常？',
-  '节点连不上对端该按什么步骤排查？',
-  '如何安全地刷新本机路由或重启隧道？',
+  '帮我深度检查本机健康状态、对端一致性和最近日志',
+  '列出我云端所有节点，看看哪些节点开启了按需触达',
+  '帮我为本机节点生成一个一次性装机 Token',
 ]
 
 const canSend = computed(() => isConfigured.value && !streaming.value && draft.value.trim() !== '')
@@ -370,9 +462,17 @@ function scrollToBottom(): void {
   })
 }
 
+async function copyText(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text)
+    $q.notify({ type: 'positive', message: '已复制到剪贴板', timeout: 1500 })
+  } catch {
+    $q.notify({ type: 'warning', message: '复制失败，请手动选中复制', timeout: 1800 })
+  }
+}
+
 async function refreshLocalSnapshot(): Promise<void> {
   try {
-    // 本机数据一律经 localapi，云端数据经本机 relay（未登录或离线静默忽略）
     const [nodeStatus, statusObj, utcStatus, cloudNodes] = await Promise.all([
       localGatewayApi.getNodeStatus().catch(() => ({} as Record<string, unknown>)),
       localGatewayApi.getStatus().catch(() => ({} as Record<string, unknown>)),
@@ -399,7 +499,7 @@ async function refreshLocalSnapshot(): Promise<void> {
     if (cloudNodes.length > 0) {
       const names = cloudNodes
         .slice(0, 12)
-        .map((n) => n.node_name || n.name || n.node_id || n.id || 'unnamed')
+        .map((n) => `${n.node_name || n.name || 'unnamed'}(${n.node_id || n.id || '?'})`)
         .join('、')
       localSnapshot.value = `${baseSnapshot}\n\n### 云端节点（经本机 relay，共 ${cloudNodes.length} 个）\n- ${names}`
     } else {
@@ -442,31 +542,108 @@ async function send(): Promise<void> {
   messages.value.push({ role: 'user', content: question })
   draft.value = ''
 
-  const reply: UiMessage = { role: 'assistant', content: '', pending: true }
+  const reply: UiMessage = {
+    role: 'assistant',
+    content: '',
+    pending: true,
+    toolTraces: [],
+    proposals: [],
+  }
   messages.value.push(reply)
   streaming.value = true
   scrollToBottom()
 
-  const outgoing: ByokMessage[] = [
+  const conversation: ByokMessage[] = [
     { role: 'system', content: buildLocalSystemPrompt(localSnapshot.value) },
     ...messages.value
-      .filter((m) => !m.pending)
+      .filter((m) => !m.pending && m.content.trim() !== '')
       .map((m): ByokMessage => ({ role: m.role, content: m.content })),
   ]
 
+  const MAX_TOOL_ROUNDS = 4
+  let useTools = true
+
   try {
-    const result = await streamByokChat({
-      config: { ...form },
-      messages: outgoing,
-      signal: controller.signal,
-      onDelta: (chunk) => {
-        reply.content += chunk
+    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+      let result: { text: string; toolCalls: import('../../services/ai/byokChat').ByokToolCall[] }
+      try {
+        result = await streamByokChat({
+          config: { ...form },
+          messages: conversation,
+          tools: useTools ? LOCAL_BYO_TOOLS : undefined,
+          signal: controller.signal,
+          allowLocalProxyFallback: true,
+          onDelta: (chunk) => {
+            reply.content += chunk
+            scrollToBottom()
+          },
+        })
+      } catch (toolErr: any) {
+        // 部分轻量/自定义模型不支持 tools 参数时，自动降级为纯对话重试一次
+        if (useTools && round === 0 && toolErr?.name !== 'AbortError' && /tool|function/i.test(String(toolErr?.message ?? ''))) {
+          useTools = false
+          result = await streamByokChat({
+            config: { ...form },
+            messages: conversation,
+            signal: controller.signal,
+            allowLocalProxyFallback: true,
+            onDelta: (chunk) => {
+              reply.content += chunk
+              scrollToBottom()
+            },
+          })
+        } else {
+          throw toolErr
+        }
+      }
+
+      if (!result.toolCalls || result.toolCalls.length === 0) {
+        if (reply.content === '') reply.content = result.text
+        break
+      }
+
+      conversation.push({
+        role: 'assistant',
+        content: result.text || null,
+        tool_calls: result.toolCalls,
+      })
+
+      for (const tc of result.toolCalls) {
+        const trace: ToolTraceItem = {
+          id: `${tc.id}_${round}`,
+          label: LOCAL_AI_TOOL_LABELS[tc.function.name] ?? tc.function.name,
+          state: 'running',
+        }
+        reply.toolTraces!.push(trace)
         scrollToBottom()
-      },
-    })
-    if (reply.content === '') reply.content = result.text
+
+        try {
+          const execRes = await dispatchLocalAiTool(tc.function.name, tc.function.arguments)
+          trace.state = 'done'
+          if (execRes.proposal) {
+            reply.proposals!.push(execRes.proposal)
+          }
+          conversation.push({
+            role: 'tool',
+            tool_call_id: tc.id,
+            name: tc.function.name,
+            content: execRes.content,
+          })
+        } catch (toolRunErr: any) {
+          trace.state = 'error'
+          conversation.push({
+            role: 'tool',
+            tool_call_id: tc.id,
+            name: tc.function.name,
+            content: JSON.stringify({ error: toolRunErr?.message || '工具执行失败' }),
+          })
+        }
+        scrollToBottom()
+      }
+    }
+
     reply.pending = false
-    if (reply.content.trim() === '') {
+    if (reply.content.trim() === '' && (!reply.proposals || reply.proposals.length === 0)) {
       error.value = '模型未返回任何内容，请检查模型名称与 Key 配额。'
     }
   } catch (cause: any) {
@@ -488,7 +665,22 @@ function stop(): void {
   streaming.value = false
 }
 
-// ── 本机修复动作确认卡片 ──
+async function onExecuteProposal(card: ActionProposalCard): Promise<void> {
+  card.status = 'running'
+  card.errorText = ''
+  card.resultText = ''
+  try {
+    const output = await executeActionProposal(card, card.mutating ? Boolean(proposalChecks[card.id]) : true)
+    card.status = 'done'
+    card.resultText = output
+    await refreshLocalSnapshot()
+  } catch (e) {
+    card.status = 'error'
+    card.errorText = (e as Error).message || '执行失败'
+  }
+}
+
+// ── 旧 [[action:id]] 本机修复动作确认卡片 ──
 const repairOpen = ref(false)
 const repairRunning = ref(false)
 const repairAcknowledged = ref(false)
@@ -536,7 +728,7 @@ watch(() => props.modelValue, (visible) => {
 </script>
 
 <style scoped>
-.ai-card { width: 520px; max-width: 96vw; height: 100vh; }
+.ai-card { width: 540px; max-width: 96vw; height: 100vh; }
 .ai-toolbar { background: var(--q-primary); color: #fff; }
 .subtitle-text { color: rgba(255, 255, 255, 0.8); }
 .settings-panel { background: rgba(15, 23, 42, 0.03); }
@@ -545,10 +737,15 @@ watch(() => props.modelValue, (visible) => {
 .message { display: flex; margin-bottom: 12px; }
 .message.user { justify-content: flex-end; }
 .message.assistant { justify-content: flex-start; }
-.bubble { max-width: 86%; padding: 10px 12px; border-radius: 12px; word-break: break-word; }
+.bubble { max-width: 88%; padding: 10px 12px; border-radius: 12px; word-break: break-word; }
 .bubble.user { background: var(--q-primary); color: #fff; border-bottom-right-radius: 4px; white-space: pre-wrap; }
 .bubble.assistant { background: #f1f5f9; color: #0f172a; border-bottom-left-radius: 4px; }
 .body--dark .bubble.assistant { background: #1e293b; color: #e2e8f0; }
+.tool-traces { border-bottom: 1px dashed rgba(148, 163, 184, 0.4); padding-bottom: 4px; color: #64748b; }
+.tool-trace-row { display: flex; align-items: center; gap: 2px; }
+.proposal-card { background: #fff; border-radius: 8px; }
+.body--dark .proposal-card { background: #0f172a; border-color: #334155; }
+.param-row { margin: 2px 0; }
 .md-body { line-height: 1.6; font-size: 13.5px; }
 .md-body :deep(p) { margin: 0 0 8px; }
 .md-body :deep(p:last-child) { margin-bottom: 0; }

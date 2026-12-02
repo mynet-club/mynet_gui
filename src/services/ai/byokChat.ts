@@ -84,7 +84,7 @@ export const BYOK_PROVIDER_PRESETS: readonly ByokProviderPreset[] = [
     defaultModel: '',
     models: [],
     keyPlaceholder: '可选或填写接口 Key',
-    hint: '支持火山豆包、硅基流动、本地 Ollama 或自建兼容网关',
+    hint: '支持火山豆包、硅基流动、本地 Ollama 或自建兼容网关（遇 CORS 自动走本机 mynetd 代理）',
   },
 ]
 
@@ -95,9 +95,30 @@ export interface ByokConfig {
   baseUrl: string
 }
 
+export interface ByokToolDefinition {
+  type: 'function'
+  function: {
+    name: string
+    description: string
+    parameters: Record<string, unknown>
+  }
+}
+
+export interface ByokToolCall {
+  id: string
+  type: 'function'
+  function: {
+    name: string
+    arguments: string
+  }
+}
+
 export interface ByokMessage {
-  role: 'system' | 'user' | 'assistant'
-  content: string
+  role: 'system' | 'user' | 'assistant' | 'tool'
+  content: string | null
+  tool_calls?: ByokToolCall[]
+  tool_call_id?: string
+  name?: string
 }
 
 export const BYOK_STORAGE_KEY = 'mynet_local_byok_ai_v1'
@@ -203,9 +224,12 @@ export function buildCompletionsEndpoint(baseUrl: string): string {
 export function buildLocalSystemPrompt(diagnosticSnapshot?: string): string {
   const parts = [
     '你是 MyNet 本机客户端 AI 排障与配置助手，使用简洁清晰的中文回答用户问题。',
+    '工具使用原则：',
+    '1. 需要核实本机状态、健康检查、对端一致性、运行日志或云端节点/互通白名单时，优先调用只读工具获取真实数据，不要凭空猜测。',
+    '2. 涉及修改本机或云端配置（重启隧道、刷新路由、切换按需触达 auto_mesh、调整互通白名单、生成一次性装机 Token）时，调用对应的 propose_* 工具生成结构化确认卡片，等待用户点击确认后执行。',
     '安全红线：',
     '1. 绝不要求用户粘贴私钥、密码或凭据。',
-    '2. 涉及修改本机网络、隧道或配置的操作，只能从下方「可用修复动作」目录中用 [[action:<id>]] 语法推荐，让用户在页面上确认后执行；不要编造目录外的动作 id。',
+    '2. 无法调用函数工具时，才退回使用下方「可用修复动作」目录中的 [[action:<id>]] 标记；不要编造目录外的动作 id。',
   ]
   if (diagnosticSnapshot && diagnosticSnapshot.trim() !== '') {
     parts.push('', diagnosticSnapshot.trim())
@@ -226,7 +250,20 @@ function extractErrorMessage(body: unknown, status: number): string {
   return `模型接口返回错误（HTTP ${status}）`
 }
 
-export function parseOpenAiSseLine(line: string): { delta: string; done: boolean } | null {
+export interface ParsedSseToolCallDelta {
+  index: number
+  id?: string
+  name?: string
+  argumentsDelta?: string
+}
+
+export interface ParsedSseLine {
+  delta: string
+  toolCalls?: ParsedSseToolCallDelta[]
+  done: boolean
+}
+
+export function parseOpenAiSseLine(line: string): ParsedSseLine | null {
   const trimmed = line.trim()
   if (!trimmed || trimmed.startsWith(':')) return null
   if (!trimmed.startsWith('data:')) return null
@@ -238,24 +275,104 @@ export function parseOpenAiSseLine(line: string): { delta: string; done: boolean
   try {
     const parsed = JSON.parse(payload) as {
       choices?: Array<{
-        delta?: { content?: string | null; reasoning_content?: string | null }
-        message?: { content?: string | null }
+        delta?: {
+          content?: string | null
+          reasoning_content?: string | null
+          tool_calls?: Array<{
+            index?: number
+            id?: string
+            function?: { name?: string; arguments?: string }
+          }>
+        }
+        message?: {
+          content?: string | null
+          tool_calls?: Array<{
+            id?: string
+            function?: { name?: string; arguments?: string }
+          }>
+        }
       }>
     }
     const choice = parsed.choices?.[0]
     const delta = choice?.delta?.content ?? choice?.message?.content ?? ''
-    return { delta: typeof delta === 'string' ? delta : '', done: false }
+    const rawToolCalls = choice?.delta?.tool_calls ?? choice?.message?.tool_calls
+    const toolCalls: ParsedSseToolCallDelta[] | undefined = Array.isArray(rawToolCalls) && rawToolCalls.length > 0
+      ? rawToolCalls.map((tc, idx) => ({
+          index: typeof (tc as { index?: number }).index === 'number' ? (tc as { index: number }).index : idx,
+          id: tc.id,
+          name: tc.function?.name,
+          argumentsDelta: tc.function?.arguments,
+        }))
+      : undefined
+    return {
+      delta: typeof delta === 'string' ? delta : '',
+      toolCalls,
+      done: false,
+    }
   } catch {
     return null
+  }
+}
+
+async function fetchCompletionsResponse(options: {
+  endpoint: string
+  apiKey: string
+  payload: Record<string, unknown>
+  signal?: AbortSignal | undefined
+  allowLocalProxyFallback?: boolean | undefined
+}): Promise<Response> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream, application/json',
+  }
+  if (options.apiKey !== '') {
+    headers.Authorization = `Bearer ${options.apiKey}`
+  }
+
+  try {
+    const init: RequestInit = {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(options.payload),
+    }
+    if (options.signal) init.signal = options.signal
+    return await fetch(options.endpoint, init)
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw err
+    if (options.allowLocalProxyFallback) {
+      // 浏览器直连遇 CORS/网络错误时，自动经本机 mynetd /api/v1/ai/proxy 转发（Key 不离本机）
+      const proxyInit: RequestInit = {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream, application/json',
+        },
+        body: JSON.stringify({
+          endpoint: options.endpoint,
+          api_key: options.apiKey,
+          body: options.payload,
+        }),
+      }
+      if (options.signal) proxyInit.signal = options.signal
+      const proxyResp = await fetch('/api/v1/ai/proxy', proxyInit)
+      if (proxyResp.status !== 404) {
+        return proxyResp
+      }
+    }
+    throw new Error(
+      '无法连接到模型接口（可能是网络不可达或该服务商未开放浏览器 CORS；升级本机 mynetd 后会自动走本机代理，或换用 Gemini Flash / DeepSeek / 智谱 / OpenRouter）',
+    )
   }
 }
 
 export async function streamByokChat(options: {
   config: ByokConfig
   messages: ByokMessage[]
-  signal?: AbortSignal
-  onDelta?: (chunk: string) => void
-}): Promise<{ text: string }> {
+  tools?: readonly ByokToolDefinition[] | undefined
+  signal?: AbortSignal | undefined
+  allowLocalProxyFallback?: boolean | undefined
+  onDelta?: ((chunk: string) => void) | undefined
+}): Promise<{ text: string; toolCalls: ByokToolCall[] }> {
   const endpoint = buildCompletionsEndpoint(options.config.baseUrl)
   if (!endpoint) {
     throw new Error('请先填写有效的 API Base URL')
@@ -268,32 +385,23 @@ export async function streamByokChat(options: {
     throw new Error('请先输入 API Key')
   }
 
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    Accept: 'text/event-stream, application/json',
+  const payload: Record<string, unknown> = {
+    model: options.config.model.trim(),
+    messages: options.messages,
+    stream: true,
   }
-  if (key !== '') {
-    headers.Authorization = `Bearer ${key}`
+  if (options.tools && options.tools.length > 0) {
+    payload.tools = options.tools
+    payload.tool_choice = 'auto'
   }
 
-  let response: Response
-  try {
-    response = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      signal: options.signal,
-      body: JSON.stringify({
-        model: options.config.model.trim(),
-        messages: options.messages,
-        stream: true,
-      }),
-    })
-  } catch (err) {
-    if ((err as Error)?.name === 'AbortError') throw err
-    throw new Error(
-      '无法连接到模型接口（可能是网络不可达或该服务商未开放浏览器 CORS；可换用 Gemini Flash / DeepSeek / 智谱 / OpenRouter 或本地兼容网关）',
-    )
-  }
+  const response = await fetchCompletionsResponse({
+    endpoint,
+    apiKey: key,
+    payload,
+    signal: options.signal,
+    allowLocalProxyFallback: options.allowLocalProxyFallback ?? true,
+  })
 
   if (!response.ok) {
     let body: unknown = null
@@ -308,11 +416,31 @@ export async function streamByokChat(options: {
   const contentType = response.headers.get('content-type') ?? ''
   if (contentType.includes('application/json')) {
     const json = (await response.json()) as {
-      choices?: Array<{ message?: { content?: string } }>
+      choices?: Array<{
+        message?: {
+          content?: string | null
+          tool_calls?: Array<{
+            id?: string
+            type?: 'function'
+            function?: { name?: string; arguments?: string }
+          }>
+        }
+      }>
     }
-    const text = json.choices?.[0]?.message?.content ?? ''
+    const msg = json.choices?.[0]?.message
+    const text = msg?.content ?? ''
     if (text) options.onDelta?.(text)
-    return { text }
+    const toolCalls: ByokToolCall[] = (msg?.tool_calls ?? [])
+      .filter((tc) => Boolean(tc?.function?.name))
+      .map((tc, idx) => ({
+        id: tc.id || `call_${idx}`,
+        type: 'function',
+        function: {
+          name: tc.function?.name ?? '',
+          arguments: tc.function?.arguments ?? '{}',
+        },
+      }))
+    return { text, toolCalls }
   }
 
   const reader = response.body?.getReader()
@@ -323,6 +451,18 @@ export async function streamByokChat(options: {
   const decoder = new TextDecoder()
   let buffer = ''
   let fullText = ''
+  const toolAcc = new Map<number, { id: string; name: string; arguments: string }>()
+
+  const mergeToolCalls = (deltas?: ParsedSseToolCallDelta[]): void => {
+    if (!deltas) return
+    for (const d of deltas) {
+      const cur = toolAcc.get(d.index) ?? { id: `call_${d.index}`, name: '', arguments: '' }
+      if (d.id) cur.id = d.id
+      if (d.name) cur.name += d.name
+      if (d.argumentsDelta) cur.arguments += d.argumentsDelta
+      toolAcc.set(d.index, cur)
+    }
+  }
 
   const processLines = (flush = false): boolean => {
     const lines = buffer.split('\n')
@@ -335,6 +475,7 @@ export async function streamByokChat(options: {
         fullText += parsed.delta
         options.onDelta?.(parsed.delta)
       }
+      mergeToolCalls(parsed.toolCalls)
     }
     return false
   }
@@ -348,5 +489,17 @@ export async function streamByokChat(options: {
   buffer += decoder.decode()
   processLines(true)
 
-  return { text: fullText }
+  const toolCalls: ByokToolCall[] = Array.from(toolAcc.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([, v]) => ({
+      id: v.id,
+      type: 'function' as const,
+      function: {
+        name: v.name,
+        arguments: v.arguments || '{}',
+      },
+    }))
+    .filter((tc) => tc.function.name !== '')
+
+  return { text: fullText, toolCalls }
 }
