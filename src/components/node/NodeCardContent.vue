@@ -275,25 +275,27 @@ const wanIpDisplay = computed(() => {
   return '-'
 })
 
-// 解析局域网 IP 列表（兼容数组、JSON 字符串、逗号分隔字符串）
+// 解析局域网 IP 列表（兼容数组、JSON 字符串、双重编码 JSON 字符串、逗号分隔字符串）
 function parseIpList(raw?: string[] | string): string[] {
   if (!raw) return []
   if (Array.isArray(raw)) {
     return raw.map(v => String(v).trim()).filter(Boolean)
   }
-  const s = String(raw).trim()
-  if (!s) return []
-  if (s.startsWith('[')) {
-    try {
-      const parsed = JSON.parse(s)
-      if (Array.isArray(parsed)) {
-        return parsed.map(v => String(v).trim()).filter(Boolean)
+  let cur: unknown = raw
+  for (let i = 0; i < 2 && typeof cur === 'string'; i++) {
+    const s = cur.trim()
+    if (!s) return []
+    if (s.startsWith('[') || s.startsWith('"')) {
+      try {
+        cur = JSON.parse(s)
+        continue
+      } catch {
+        break
       }
-    } catch {
-      // ignore invalid json
     }
+    return s.split(',').map(v => v.trim()).filter(Boolean)
   }
-  return s.split(',').map(v => v.trim()).filter(Boolean)
+  return Array.isArray(cur) ? cur.map(v => String(v).trim()).filter(Boolean) : []
 }
 
 const lanIpList = computed<string[]>(() => {

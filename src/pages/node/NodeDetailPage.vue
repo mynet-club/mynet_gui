@@ -180,7 +180,7 @@
                   {{ $t('nodes.detail.appInfo') }}
                 </div>
                 <div class="row q-col-gutter-md">
-                  <div class="col-6 col-sm-4">
+                  <div class="col-6 col-sm-3">
                     <div class="text-caption text-grey-6">{{ $t('nodes.detail.vpnType') }}</div>
                     <div class="text-body2">
                       <q-chip 
@@ -192,13 +192,17 @@
                       </q-chip>
                     </div>
                   </div>
-                  <div class="col-6 col-sm-4">
+                  <div class="col-6 col-sm-3">
                     <div class="text-caption text-grey-6">{{ $t('nodes.detail.appVersion') }}</div>
-                    <div class="text-body2">{{ node?.node_app_version || $t('common.unknown') }}</div>
+                    <div class="text-body2">{{ displayAppVersion }}</div>
                   </div>
-                  <div class="col-6 col-sm-4">
+                  <div class="col-6 col-sm-3">
+                    <div class="text-caption text-grey-6">GNB 版本</div>
+                    <div class="text-body2">{{ displayGnbVersion }}</div>
+                  </div>
+                  <div class="col-6 col-sm-3">
                     <div class="text-caption text-grey-6">{{ $t('nodes.detail.listenPort') }}</div>
-                    <div class="text-body2">{{ node?.node_port || node?.port || $t('common.notSet') }}</div>
+                    <div class="text-body2">{{ (networkConfig as any)?.listen_port || node?.node_port || node?.port || $t('common.notSet') }}</div>
                   </div>
                 </div>
               </div>
@@ -366,11 +370,11 @@
               </div>
               
               <!-- LAN IPs -->
-              <div v-if="networkConfig?.lan_ips && networkConfig.lan_ips.length > 0" class="col-12">
+              <div v-if="getLanIPs().length > 0" class="col-12">
                 <div class="text-caption text-grey-6">{{ $t('nodes.detail.lanIpAddress') }}</div>
                 <div class="text-body2 q-pt-xs">
                   <q-chip 
-                    v-for="(lanIp, index) in (networkConfig.lan_ips || []).filter((ip: string) => ip.trim())" 
+                    v-for="(lanIp, index) in getLanIPs()" 
                     :key="index"
                     color="blue-2" 
                     text-color="dark"
@@ -771,9 +775,14 @@ const getStatusText = (status?: NodeStatus | string | number) => {
   }
 }
 
-// VPN类型相关工具函数
-const getVpnTypeColor = (vpnType?: VpnType | string) => {
-  switch (vpnType) {
+// VPN类型相关工具函数（兼容数组形态 ["gnb"] 与字符串形态 "gnb"）
+const primaryVpnType = (vpnType?: VpnType | string | string[]): string => {
+  if (Array.isArray(vpnType)) return String(vpnType[0] || '').toLowerCase()
+  return String(vpnType || '').toLowerCase()
+}
+
+const getVpnTypeColor = (vpnType?: VpnType | string | string[]) => {
+  switch (primaryVpnType(vpnType)) {
     case 'gnb': return 'purple'
     case 'wireguard': return 'blue'
     case 'openvpn': return 'green'
@@ -781,13 +790,64 @@ const getVpnTypeColor = (vpnType?: VpnType | string) => {
   }
 }
 
-const getVpnTypeText = (vpnType?: VpnType | string) => {
-  switch (vpnType) {
+const getVpnTypeText = (vpnType?: VpnType | string | string[]) => {
+  switch (primaryVpnType(vpnType)) {
     case 'gnb': return 'GNB'
     case 'wireguard': return 'WireGuard'
     case 'openvpn': return 'OpenVPN'
     default: return t('common.unknown')
   }
+}
+
+// mynetd 应用版本（优先设备上报，回退节点表字段）
+const displayAppVersion = computed(() => {
+  const ver = (deviceInfo.value?.mynetd_version || node.value?.node_app_version || '').trim()
+  const commit = (deviceInfo.value?.mynetd_commit || '').trim()
+  const shortCommit = commit && commit !== 'unknown' ? commit.slice(0, 7) : ''
+  if (ver && ver !== 'dev') {
+    return shortCommit && !ver.includes(shortCommit) ? `${ver} (${shortCommit})` : ver
+  }
+  if (shortCommit) return `v0.0.0-${shortCommit}`
+  return ver || t('common.unknown')
+})
+
+// GNB 版本
+const displayGnbVersion = computed(() => {
+  const raw = (deviceInfo.value?.gnb_version || '').trim()
+  if (!raw) return t('common.unknown')
+  const m = raw.match(/GNB\s+version\s+(?:Dev\s+)?([0-9][^\s,;]*)/i)
+  return m && m[1] ? `GNB ${m[1]}` : raw
+})
+
+const parseLocalIpList = (raw?: string[] | string): string[] => {
+  if (!raw) return []
+  if (Array.isArray(raw)) return raw.map(v => String(v).trim()).filter(Boolean)
+  let cur: unknown = raw
+  for (let i = 0; i < 2 && typeof cur === 'string'; i++) {
+    const s = cur.trim()
+    if (!s) return []
+    if (s.startsWith('[') || s.startsWith('"')) {
+      try {
+        cur = JSON.parse(s)
+        continue
+      } catch {
+        break
+      }
+    }
+    return s.split(',').map(v => v.trim()).filter(Boolean)
+  }
+  return Array.isArray(cur) ? cur.map(v => String(v).trim()).filter(Boolean) : []
+}
+
+const getLanIPs = () => {
+  const ips: string[] = []
+  if (networkConfig.value?.lan_ips?.length) {
+    ips.push(...networkConfig.value.lan_ips.filter(ip => ip.trim()))
+  }
+  for (const ip of parseLocalIpList(deviceInfo.value?.local_ips)) {
+    if (!ips.includes(ip)) ips.push(ip)
+  }
+  return ips
 }
 
 // 节点类型相关工具函数
