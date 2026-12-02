@@ -224,6 +224,20 @@ export class NodeService {
   }
 
   /**
+   * 签发 10 分钟有效、单次消费即焚的装机引导 Token（零用户 JWT 进终端）
+   */
+  async issueNodeClaimToken(nodeId: string): Promise<ApiResponse<{
+    node_id: number
+    node_name: string
+    claim_token: string
+    expires_in: number
+    back_pub_hex: string
+  }>> {
+    const response = await api.post(`/nodes/${nodeId}/claim-token`)
+    return response.data
+  }
+
+  /**
    * 获取节点设备信息
    * @param nodeId 节点ID
    * @returns 设备信息

@@ -554,6 +554,18 @@
                   :loading="isRefreshing"
                 />
               </div>
+              <div class="row q-gutter-xs q-pt-xs">
+                <q-btn
+                  color="teal"
+                  unelevated
+                  size="sm"
+                  icon="vpn_key"
+                  label="生成装机 Token"
+                  :loading="issuingClaimToken"
+                  :disable="!node || isLoading"
+                  @click="openClaimTokenDialog"
+                />
+              </div>
             </div>
           </q-card-section>
         </q-card>
@@ -607,6 +619,54 @@
       </div>
     </div>
 
+    <!-- 一次性装机引导 Token 对话框 -->
+    <q-dialog v-model="showClaimTokenDialog">
+      <q-card style="min-width: 460px; max-width: 92vw">
+        <q-card-section class="row items-center justify-between">
+          <div class="text-h6">节点装机引导 Token</div>
+          <q-btn icon="close" flat round dense v-close-popup />
+        </q-card-section>
+        <q-card-section class="q-pt-none q-gutter-md">
+          <q-banner dense rounded class="bg-teal-1 text-teal-10">
+            此 Token 仅在 10 分钟内单次有效，用完即焚，不含账号登录态 JWT。节点在本地生成私钥，仅上传公钥完成绑定。
+          </q-banner>
+          <div v-if="claimTokenInfo">
+            <div class="text-caption text-grey-7 q-mb-xs">一次性 Token（供 OpenWrt LuCI 或终端粘贴）</div>
+            <q-input
+              :model-value="claimTokenInfo.claim_token"
+              readonly
+              outlined
+              dense
+              input-class="text-mono"
+            >
+              <template #append>
+                <q-btn flat dense icon="content_copy" @click="copyText(claimTokenInfo.claim_token, 'Token 已复制')" />
+              </template>
+            </q-input>
+
+            <div class="text-caption text-grey-7 q-mt-md q-mb-xs">终端免登录认领命令</div>
+            <q-input
+              :model-value="claimCommandText"
+              readonly
+              outlined
+              dense
+              type="textarea"
+              autogrow
+              input-class="text-mono"
+            >
+              <template #append>
+                <q-btn flat dense icon="content_copy" @click="copyText(claimCommandText, '命令已复制')" />
+              </template>
+            </q-input>
+          </div>
+        </q-card-section>
+        <q-card-actions align="right">
+          <q-btn flat label="重新签发" color="teal" :loading="issuingClaimToken" @click="openClaimTokenDialog" />
+          <q-btn flat label="关闭" v-close-popup />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
+
     <!-- 删除确认对话框 -->
     <q-dialog v-model="showDeleteDialog" persistent>
       <q-card>
@@ -657,6 +717,47 @@ const { node, loading: isLoading, loadNode, deleteNode: removeNode } = useNode()
 const showDeleteDialog = ref(false)
 const isDeleting = ref(false)
 const isRefreshing = ref(false)
+const showClaimTokenDialog = ref(false)
+const issuingClaimToken = ref(false)
+const claimTokenInfo = ref<{
+  node_id: number
+  node_name: string
+  claim_token: string
+  expires_in: number
+  back_pub_hex: string
+} | null>(null)
+const claimCommandText = computed(() => {
+  if (!claimTokenInfo.value) return ''
+  return `mynet node claim --token ${claimTokenInfo.value.claim_token}`
+})
+
+const openClaimTokenDialog = async () => {
+  if (!nodeId.value || issuingClaimToken.value) return
+  issuingClaimToken.value = true
+  try {
+    const resp = await nodeService.issueNodeClaimToken(nodeId.value)
+    if (resp?.success && resp.data?.claim_token) {
+      claimTokenInfo.value = resp.data
+      showClaimTokenDialog.value = true
+    } else {
+      notifyError('签发引导 Token 失败')
+    }
+  } catch (error: any) {
+    debug.error('签发引导 Token 失败:', error)
+    notifyError(error?.response?.data?.message || error?.response?.data?.error || '签发引导 Token 失败')
+  } finally {
+    issuingClaimToken.value = false
+  }
+}
+
+const copyText = async (text: string, okMsg: string) => {
+  try {
+    await navigator.clipboard.writeText(text)
+    notifySuccess(okMsg)
+  } catch {
+    notifyError('复制失败，请手动复制')
+  }
+}
 const indexServices = ref<NodeIndexService[]>([])
 const loadingIndexServices = ref(false)
 const networkConfig = ref<NodeNetworkConfig | null>(null)
