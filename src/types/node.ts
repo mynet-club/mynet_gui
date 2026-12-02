@@ -72,13 +72,35 @@ export interface Node {
   node_type?: NodeType | string       // 节点类型
   endpoint?: string                   // 端点
   last_seen?: string                  // 最后在线时间
+  last_heartbeat_at?: string          // 最后心跳时间
   node_config?: any                   // 节点配置
   node_traffic?: any                  // 节点流量
   
-  // 扩展字段 (前端补充，可能来自其他API)
+  // 扩展字段 (前端补充，可能来自其他API/deviceinfo合并)
+  vpn_ip?: string                     // 虚拟网IP别名
   ip_address?: string                 // 内网IP
   public_ip?: string                  // 公网IP
+  wan_ip?: string                     // WAN IP 别名
+  local_ips?: string[] | string       // 本地局域网IP列表
+  lan_ips?: string[] | string         // 局域网IP别名
+  endpoint_ip?: string                // 端点IP
+  endpoint_port?: number              // 端点端口
   port?: number                       // 端口
+  os_name?: string                    // 操作系统名称
+  os_version?: string                 // 操作系统版本
+  kernel_version?: string             // 内核版本
+  system_arch?: string                // 系统架构
+  cpu_arch?: string                   // CPU架构
+  architecture?: string               // 架构别名
+  cpu_model?: string                  // CPU型号
+  cpu_cores?: number                  // CPU核心数
+  memory_total_mb?: number            // 总内存(MB)
+  mynetd_version?: string             // mynetd 版本号
+  mynetd_commit?: string              // mynetd git commit
+  gnb_version?: string                // gnb 套件版本
+  latency?: number                    // 延迟(ms)
+  direct_connection?: boolean         // 是否直连
+  ipv6_enabled?: boolean              // 是否启用IPv6
   
   // 统计信息 (可选)
   stats?: {
@@ -86,7 +108,8 @@ export interface Node {
     bytes_received?: number           // 接收字节数
     connections_count?: number        // 连接数
     uptime?: number                   // 运行时间(秒)
-    last_seen?: string               // 最后在线时间
+    latency?: number                  // 延迟(ms)
+    last_seen?: string                // 最后在线时间
   }
 }
 
@@ -337,6 +360,18 @@ export interface NodeDeviceInfo {
   firewall_version?: string           // 防火墙版本
   firewall_enabled?: number           // 防火墙是否启用 (0/1)
   ip_forwarding?: number              // IP转发是否启用 (0/1)
+
+  // 运行时版本信息
+  mynetd_version?: string             // mynetd 版本号
+  mynetd_commit?: string              // mynetd git commit
+  gnb_version?: string                // gnb 套件版本
+
+  // 兼容/扩展字段
+  architecture?: string
+  lan_ips?: string[] | string
+  endpoint_ip?: string
+  endpoint_port?: number
+  latency?: number
   
   // 采集时间
   collected_at?: string               // 信息采集时间

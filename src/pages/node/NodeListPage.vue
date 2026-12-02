@@ -22,7 +22,7 @@
         class="btn-ghost"
         icon="refresh"
         :label="$t('common.refresh')"
-        @click="refreshNodes"
+        @click="() => refreshNodes()"
         :loading="loading"
       />
     </template>
@@ -183,14 +183,22 @@ const filteredNodes = computed(() => {
         // 设备信息字段
         os_name: deviceInfo.os_name || node.os_name,
         os_version: deviceInfo.os_version || node.os_version,
+        kernel_version: deviceInfo.kernel_version || node.kernel_version,
         architecture: deviceInfo.architecture || node.architecture,
         cpu_arch: deviceInfo.cpu_arch || node.cpu_arch,
         system_arch: deviceInfo.system_arch || node.system_arch,
+        cpu_model: deviceInfo.cpu_model || node.cpu_model,
+        cpu_cores: deviceInfo.cpu_cores || node.cpu_cores,
+        memory_total_mb: deviceInfo.memory_total_mb || node.memory_total_mb,
         public_ip: deviceInfo.public_ip || node.public_ip,
         local_ips: deviceInfo.local_ips || node.local_ips,
         lan_ips: deviceInfo.lan_ips || node.lan_ips,
         endpoint_ip: deviceInfo.endpoint_ip || node.endpoint_ip,
         endpoint_port: deviceInfo.endpoint_port || node.endpoint_port,
+        // 运行时版本信息
+        mynetd_version: deviceInfo.mynetd_version || node.mynetd_version,
+        mynetd_commit: deviceInfo.mynetd_commit || node.mynetd_commit,
+        gnb_version: deviceInfo.gnb_version || node.gnb_version,
         // 延迟信息
         latency: deviceInfo.latency || node.latency,
         stats: {
