@@ -57,6 +57,7 @@ export interface Node {
   node_remarks?: string               // 节点备注 (API字段名)
   status?: NodeStatus | number        // 节点状态 (支持字符串和数字状态码)
   node_status?: string | number       // 节点状态 (API字段名，支持字符串和数字)
+  auto_mesh?: boolean                 // 是否开启同账号节点自动全互联（默认 true）
   vpn_type?: VpnType                  // VPN类型
   created_at: string                  // 创建时间
   updated_at: string                  // 更新时间
@@ -131,6 +132,7 @@ export interface UpdateNodeRequest {
   node_app_version?: string           // 节点应用版本
   node_type?: number | NodeType | NodeType[]   // 节点类型 (支持位运算数字、单个或多个)
   node_status?: NodeStatus            // 节点状态
+  auto_mesh?: boolean                 // 是否开启同账号自动全互联
 }
 
 // 节点状态更新请求接口 (基于OpenAPI)

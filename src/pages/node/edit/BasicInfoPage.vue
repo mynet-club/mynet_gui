@@ -97,6 +97,20 @@
         />
       </div>
 
+      <!-- 全网自动互通开关 -->
+      <div class="q-mb-md">
+        <div class="text-subtitle2 q-mb-xs">全网自动互通</div>
+        <q-toggle
+          v-model="form.auto_mesh"
+          :label="form.auto_mesh ? '已开启（默认与同账号其他节点自动互通）' : '已关闭（按需触达，仅与显式路由指定的节点互通）'"
+          color="primary"
+          :disable="loading"
+        />
+        <div class="text-caption text-grey-6 q-mt-xs">
+          关闭后可减少边缘/轻量节点的对端连接数与探测开销，仅保留显式授权的对端路由。
+        </div>
+      </div>
+
       <!-- 操作按钮 -->
       <div class="row q-gutter-sm q-mt-lg">
         <q-btn
@@ -152,7 +166,8 @@ const form = ref({
   vpn_type: '' as VpnType | '',
   node_app_version: '',
   node_type: 0, // 使用数字表示位运算的节点类型
-  node_status_active: 'active' as 'active' | 'inactive'
+  node_status_active: 'active' as 'active' | 'inactive',
+  auto_mesh: true
 })
 
 // 原始数据（用于比较是否有变化）
@@ -162,7 +177,8 @@ const originalData = ref({
   vpn_type: '' as VpnType | '',
   node_app_version: '',
   node_type: 0, // 使用数字表示位运算的节点类型
-  node_status_active: 'active' as 'active' | 'inactive'
+  node_status_active: 'active' as 'active' | 'inactive',
+  auto_mesh: true
 })
 
 // 选项数据
@@ -218,10 +234,11 @@ const initializeForm = () => {
     const data = {
       node_name: node.value.node_name || '',
       description: node.value.description || '',
-      vpn_type: (node.value.vpn_type || '') as VpnType | '',
+      vpn_type: (Array.isArray(node.value.vpn_type) ? node.value.vpn_type[0] : (node.value.vpn_type || '')) as VpnType | '',
       node_app_version: node.value.node_app_version || '',
       node_type: typeof node.value.node_type === 'number' ? node.value.node_type : 0,
-      node_status_active: nodeStatus
+      node_status_active: nodeStatus,
+      auto_mesh: node.value.auto_mesh !== false
     }
     
     form.value = { ...data }
@@ -267,7 +284,8 @@ const onSubmit = async () => {
       ...(form.value.vpn_type && { vpn_type: form.value.vpn_type }),
       ...(form.value.node_app_version !== originalData.value.node_app_version && { node_app_version: form.value.node_app_version }),
       ...(form.value.node_type > 0 && { node_type: form.value.node_type }),
-      ...(form.value.node_status_active !== originalData.value.node_status_active && { status: form.value.node_status_active })
+      ...(form.value.node_status_active !== originalData.value.node_status_active && { status: form.value.node_status_active }),
+      ...(form.value.auto_mesh !== originalData.value.auto_mesh && { auto_mesh: form.value.auto_mesh })
     }
 
     const success = await updateNode(updateData)

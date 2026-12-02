@@ -31,6 +31,10 @@
         <q-icon name="vpn_key" size="18px" color="primary" />
         <span class="info-tag">虚拟网</span>
         <span class="info-value">{{ node.vpn_ip || node.node_ip || '-' }}</span>
+        <span v-if="node.auto_mesh === false" class="meta-badge isolated-badge">
+          按需触达
+          <q-tooltip>已关闭全网自动互通，仅连接显式路由指定的对端</q-tooltip>
+        </span>
         <span v-if="connectionType" class="meta-badge">{{ connectionType }}</span>
       </div>
 
