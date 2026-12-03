@@ -348,14 +348,18 @@ async function onPairIntent(peerId: number, intent: 'on' | 'off') {
     await refresh()
   } catch (e) {
     const httpStatus = (e as { response?: { status?: number } })?.response?.status
-    const hint =
-      httpStatus === 401
-        ? '（登录已过期，请重新登录后再试）'
-        : httpStatus === 403
-          ? '（请重新登录后重试）'
-          : ''
+    const rawMsg = e instanceof Error ? e.message : String(e)
+    const isAuthExpired =
+      httpStatus === 401 || /no refresh token available/i.test(rawMsg)
+    const hint = isAuthExpired
+      ? '（登录已过期，请重新登录后再试）'
+      : httpStatus === 403
+        ? '（请重新登录后重试）'
+        : ''
     await refresh()
-    errorMsg.value = `本地已记录，云端同步失败${hint}：${describeUtcError(e)}`
+    errorMsg.value = isAuthExpired
+      ? '本地已记录，云端同步失败：登录已过期，请重新登录后再试'
+      : `本地已记录，云端同步失败${hint}：${describeUtcError(e)}`
   } finally {
     pairBusy.value = null
   }

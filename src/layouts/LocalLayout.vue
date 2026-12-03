@@ -118,6 +118,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { LocalStorage } from 'quasar'
 import { useExperienceStore } from '../stores/experience'
+import { AUTH_EXPIRED_EVENT } from '../utils/tokenManager'
 import MynetStatusBanner from '../components/mynet/MynetStatusBanner.vue'
 import MynetLoginDialog from '../components/mynet/MynetLoginDialog.vue'
 import LocalByokAiAssistant from '../components/ai/LocalByokAiAssistant.vue'
@@ -283,10 +284,19 @@ function startNameWarmup() {
   onUnmounted(() => window.clearInterval(timer))
 }
 
+function onAuthExpired() {
+  loginOpen.value = true
+}
+
 onMounted(() => {
   store.refreshAll().catch(() => undefined)
   loadIdentityName()
   startNameWarmup()
+  window.addEventListener(AUTH_EXPIRED_EVENT, onAuthExpired)
+})
+
+onUnmounted(() => {
+  window.removeEventListener(AUTH_EXPIRED_EVENT, onAuthExpired)
 })
 </script>
 
