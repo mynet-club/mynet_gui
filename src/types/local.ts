@@ -188,6 +188,13 @@ export interface LocalPeer {
   route_ok?: boolean
 }
 
+export interface LocalIndexNode {
+  node_id?: string
+  addr: string
+  port?: number
+  kind?: string
+}
+
 export interface LocalNodeStatus {
   state?: string
   one_line?: string
@@ -204,6 +211,7 @@ export interface LocalNodeStatus {
   rx_bytes?: number
   tx_bytes?: number
   peers?: LocalPeer[]
+  index_nodes?: LocalIndexNode[]
   peers_total?: number
   peers_routed?: number
   missing_routes?: string[]
