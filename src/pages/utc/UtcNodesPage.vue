@@ -1,6 +1,15 @@
 <template>
-  <PageLayout title="UTC 节点" subtitle="我的 transport、加速开关与用量进度" icon="hub">
-    <template #actions>
+  <ZoneWorkspaceShell active-tab="acceleration">
+    <template #headerActions>
+      <q-btn
+        dense
+        no-caps
+        class="btn-ghost"
+        icon="refresh"
+        label="刷新"
+        :loading="loading"
+        @click="load"
+      />
       <q-btn
         unelevated
         dense
@@ -11,16 +20,23 @@
         class="q-px-md"
         @click="openRegister"
       />
-      <q-btn
-        dense
-        no-caps
-        class="btn-ghost"
-        icon="refresh"
-        label="刷新"
-        :loading="loading"
-        @click="load"
-      />
     </template>
+
+    <!-- 子视图切换：UTC 网络加速 | 服务与出口 -->
+    <div class="sub-segment-bar q-mb-md">
+      <button type="button" class="sub-segment-btn sub-segment-btn--active">
+        <q-icon name="speed" size="16px" />
+        <span>UTC 网络加速</span>
+      </button>
+      <button
+        type="button"
+        class="sub-segment-btn"
+        @click="router.push('/cloud/services')"
+      >
+        <q-icon name="apps" size="16px" />
+        <span>服务与出口</span>
+      </button>
+    </div>
 
     <UtcSourceNotice :scope="scope" :source="source" />
 
@@ -45,7 +61,7 @@
             label="加速已启用"
             :value="`${accelerationEnabled} / ${accelerationTotal}`"
             sub="只代表期望值；观测状态以 Core 上报为准"
-            :tone="accelerationEnabled > 0 ? 'ok' : undefined"
+            :tone="accelerationEnabled > 0 ? 'ok' : 'default'"
           />
         </div>
         <div class="col-12 col-sm-6 col-md-4">
@@ -59,9 +75,11 @@
 
       <UtcAccelerationPanel />
 
+      <PersonalRelayPanel />
+
       <q-card flat bordered class="q-mt-md">
         <q-card-section class="q-pb-none">
-          <div class="text-subtitle1">用量进度</div>
+          <div class="text-subtitle1 text-weight-semibold">用量进度</div>
           <div class="text-caption text-grey-7">
             只展示本账号的配额切片；计费口径（Core 签名对账）在平台后台查看。
           </div>
@@ -94,7 +112,7 @@
 
       <q-card flat bordered class="q-mt-md">
         <q-card-section class="q-pb-none">
-          <div class="text-subtitle1">transport 身份</div>
+          <div class="text-subtitle1 text-weight-semibold">transport 身份</div>
           <div class="text-caption text-grey-7">
             注册主体由认证账号决定；同一 scope 内 node_id 与 SPKI 1:1。
           </div>
@@ -151,16 +169,18 @@
         </q-card-actions>
       </q-card>
     </q-dialog>
-  </PageLayout>
+  </ZoneWorkspaceShell>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import PageLayout from '../../components/layout/PageLayout.vue'
+import { useRouter } from 'vue-router'
+import ZoneWorkspaceShell from '../../components/zone/ZoneWorkspaceShell.vue'
 import MynetMetricCard from '../../components/mynet/MynetMetricCard.vue'
 import MynetErrorPanel from '../../components/mynet/MynetErrorPanel.vue'
 import UtcSourceNotice from '../../components/utc/UtcSourceNotice.vue'
 import UtcAccelerationPanel from '../../components/utc/UtcAccelerationPanel.vue'
+import PersonalRelayPanel from '../../components/utc/PersonalRelayPanel.vue'
 import { describeUtcError, utcService } from '../../services/utc/utcService'
 import type {
   UtcAccelerationItem,
@@ -172,6 +192,7 @@ import type {
 } from '../../types/utc'
 import { formatBytes, formatUtcTime, sideLabel, usagePercent } from '../../utils/utcFormat'
 
+const router = useRouter()
 const loading = ref(false)
 const error = ref('')
 const transports = ref<UtcTransport[]>([])
@@ -273,8 +294,50 @@ async function load(): Promise<void> {
 onMounted(load)
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
+.sub-segment-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--cloud-surface, #ffffff);
+  border: 1px solid var(--cloud-border, #e2e8f0);
+}
+
+.sub-segment-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cloud-text-secondary, #475569);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+
+  &:hover {
+    color: var(--cloud-text, #0f172a);
+  }
+
+  &--active {
+    background: var(--cloud-primary-soft, #eff6ff);
+    color: var(--cloud-primary, #2563eb);
+    font-weight: 600;
+  }
+}
+
 .mono {
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: var(--cloud-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+
+.body--dark {
+  .sub-segment-btn--active {
+    background: rgba(59, 130, 246, 0.2);
+    color: #93c5fd;
+  }
 }
 </style>

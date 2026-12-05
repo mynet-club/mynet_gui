@@ -1,10 +1,15 @@
 <template>
-  <PageLayout
-    :title="$t('navigation.services.title')"
-    :subtitle="$t('zoneServices.subtitle')"
-    icon="apps"
-  >
-    <template #actions>
+  <ZoneWorkspaceShell active-tab="acceleration">
+    <template #headerActions>
+      <q-btn
+        dense
+        no-caps
+        class="btn-ghost"
+        icon="refresh"
+        :label="$t('common.refresh')"
+        @click="handleRefresh"
+        :loading="loading"
+      />
       <q-btn
         unelevated
         dense
@@ -15,119 +20,66 @@
         class="q-px-md"
         @click="navigateToMyServices"
       />
-      <q-btn
-        dense
-        no-caps
-        class="btn-ghost"
-        icon="refresh"
-        :label="$t('common.refresh')"
-        @click="handleRefresh"
-        :loading="loading"
-      />
     </template>
 
-    <!-- 服务概览统计 -->
-    <div class="row q-col-gutter-lg q-mb-xl">
-      <div class="col-12 col-sm-6 col-md-4">
-        <q-card class="overview-card">
-          <q-card-section class="text-center">
-            <q-icon name="public" size="2rem" color="primary" class="q-mb-sm" />
-            <div class="text-h4 text-weight-bold text-primary">{{ publicServices.length }}</div>
-            <div class="text-body2 text-grey-6">{{ $t('zoneServices.categories.public') }}</div>
-          </q-card-section>
-        </q-card>
-      </div>
-      
-      <div class="col-12 col-sm-6 col-md-4">
-        <q-card class="overview-card">
-          <q-card-section class="text-center">
-            <q-icon name="group" size="2rem" color="positive" class="q-mb-sm" />
-            <div class="text-h4 text-weight-bold text-positive">{{ friendServices.length }}</div>
-            <div class="text-body2 text-grey-6">{{ $t('zoneServices.categories.friend') }}</div>
-          </q-card-section>
-        </q-card>
-      </div>
-      
-      <!-- 匿名服务已移除 - 简化服务分类 -->
-      
-      <div class="col-12 col-sm-6 col-md-4">
-        <q-card class="overview-card">
-          <q-card-section class="text-center">
-            <q-icon name="person_add" size="2rem" color="accent" class="q-mb-sm" />
-            <div class="text-h4 text-weight-bold text-accent">{{ myServices.length }}</div>
-            <div class="text-body2 text-grey-6">{{ $t('zoneServices.categories.my') }}</div>
-          </q-card-section>
-        </q-card>
+    <!-- 子视图切换：UTC 网络加速 | 服务与出口 -->
+    <div class="sub-segment-bar q-mb-md">
+      <button
+        type="button"
+        class="sub-segment-btn"
+        @click="router.push('/cloud/utc/nodes')"
+      >
+        <q-icon name="speed" size="16px" />
+        <span>UTC 网络加速</span>
+      </button>
+      <button type="button" class="sub-segment-btn sub-segment-btn--active">
+        <q-icon name="apps" size="16px" />
+        <span>服务与出口</span>
+      </button>
+    </div>
+
+    <!-- 服务分类卡片 -->
+    <div class="service-nav-grid">
+      <div
+        v-for="item in navigationItems"
+        :key="item.id"
+        class="service-nav-card"
+        @click="item.action"
+      >
+        <div class="service-nav-card__head">
+          <div class="service-nav-card__icon" :class="`service-nav-card__icon--${item.tone}`">
+            <q-icon :name="item.icon" size="22px" />
+          </div>
+          <span class="service-count-pill" :class="`service-count-pill--${item.tone}`">
+            {{ item.count }}
+          </span>
+        </div>
+
+        <div class="service-nav-card__title">{{ item.title }}</div>
+        <div class="service-nav-card__desc">{{ item.description }}</div>
+
+        <div class="service-nav-card__foot">
+          <span>{{ $t('common.enter') }}</span>
+          <q-icon name="arrow_forward" size="16px" />
+        </div>
       </div>
     </div>
 
-    <!-- 服务管理导航 -->
-    <div class="section-header q-mb-md">
-      <h5 class="q-my-none">{{ $t('navigation.services.title') }}</h5>
-      <p class="text-grey-6 q-mt-xs q-mb-none">
-        {{ $t('navigation.services.description') }}
-      </p>
-    </div>
-
-    <ResponsiveCardGrid
-      :items="navigationItems"
-      :loading="false"
-      variant="standard"
-      spacing="normal"
-    >
-      <template #default="{ item }">
-        <q-card 
-          class="navigation-card cursor-pointer"
-          @click="item.action"
-          v-ripple
-        >
-          <q-card-section class="text-center q-py-lg">
-            <q-icon 
-              :name="item.icon" 
-              :color="item.color" 
-              size="3rem" 
-              class="q-mb-md" 
-            />
-            <div class="text-h6 q-mb-sm">{{ item.title }}</div>
-            <div class="text-body2 text-grey-6">{{ item.description }}</div>
-            
-            <!-- 服务数量徽章 -->
-            <q-chip 
-              v-if="item.count !== undefined"
-              :color="item.color"
-              text-color="white"
-              :label="item.count"
-              size="sm"
-              class="q-mt-sm"
-            />
-          </q-card-section>
-          
-          <q-card-actions class="justify-center q-pb-md">
-            <q-btn
-              flat
-              :color="item.color"
-              :label="$t('common.enter')"
-              no-caps
-            />
-          </q-card-actions>
-        </q-card>
-      </template>
-    </ResponsiveCardGrid>
-  </PageLayout>
+    <PersonalProxyExitPanel />
+  </ZoneWorkspaceShell>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import PageLayout from '../../components/layout/PageLayout.vue'
-import ResponsiveCardGrid from '../../components/common/ResponsiveCardGrid.vue'
+import ZoneWorkspaceShell from '../../components/zone/ZoneWorkspaceShell.vue'
+import PersonalProxyExitPanel from '../../components/services/PersonalProxyExitPanel.vue'
 import { useZoneServices } from '../../composables/useZoneServices'
 
 const router = useRouter()
 const { t } = useI18n()
 
-// 使用服务管理 composable
 const {
   loading,
   publicServices,
@@ -136,99 +88,196 @@ const {
   loadAllServices
 } = useZoneServices()
 
-// 导航项配置
 const navigationItems = computed(() => [
   {
+    id: 'public',
     title: t('navigation.services.publicServices'),
     description: t('navigation.services.publicServicesDescription'),
     icon: 'public',
-    color: 'primary',
+    tone: 'brand',
     count: publicServices.value.length,
     action: () => router.push('/cloud/services/public')
   },
   {
+    id: 'friends',
     title: t('navigation.services.friendServices'),
     description: t('navigation.services.friendServicesDescription'),
-    icon: 'group', 
-    color: 'positive',
+    icon: 'group',
+    tone: 'ok',
     count: friendServices.value.length,
     action: () => router.push('/cloud/services/friends')
   },
   {
+    id: 'my',
     title: t('navigation.services.myServices'),
     description: t('navigation.services.myServicesDescription'),
     icon: 'person_add',
-    color: 'accent',
+    tone: 'indigo',
     count: myServices.value.length,
     action: () => router.push('/cloud/services/my')
   }
 ])
 
-// 页面初始化
 onMounted(async () => {
   await handleRefresh()
 })
 
-// 刷新数据
 const handleRefresh = async () => {
   await loadAllServices()
 }
 
-// 快速导航到我的服务
 const navigateToMyServices = () => {
   router.push('/cloud/services/my')
 }
 </script>
 
 <style scoped lang="scss">
-.overview-card {
-  min-height: 120px;
-  transition: all 0.2s ease;
-  border: 1px solid transparent;
-  
-  &:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(0,0,0,0.08);
-    border-color: rgba(0,0,0,0.08);
-  }
+.sub-segment-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--cloud-surface, #ffffff);
+  border: 1px solid var(--cloud-border, #e2e8f0);
 }
 
-.navigation-card {
-  min-height: 200px;
-  transition: all 0.2s ease;
-  border: 1px solid transparent;
-  
-  &:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 6px 20px rgba(0,0,0,0.08);
-    border-color: rgba(0,0,0,0.08);
-  }
-}
+.sub-segment-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cloud-text-secondary, #475569);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
 
-.section-header {
-  h5 {
-    font-size: 1.25rem;
+  &:hover {
+    color: var(--cloud-text, #0f172a);
+  }
+
+  &--active {
+    background: var(--cloud-primary-soft, #eff6ff);
+    color: var(--cloud-primary, #2563eb);
     font-weight: 600;
-    line-height: 1.2;
-    color: var(--text-primary);
-  }
-  
-  p {
-    font-size: 0.875rem;
-    line-height: 1.5;
   }
 }
 
-:root {
-  --text-primary: rgba(0, 0, 0, 0.87);
+.service-nav-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.service-nav-card {
+  display: flex;
+  flex-direction: column;
+  padding: 20px;
+  background: var(--cloud-surface, #ffffff);
+  border: 1px solid var(--cloud-border, #e2e8f0);
+  border-radius: 14px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+
+  &:hover {
+    border-color: #93c5fd;
+    box-shadow: 0 6px 18px rgba(37, 99, 235, 0.08);
+    transform: translateY(-1px);
+  }
+}
+
+.service-nav-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.service-nav-card__icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  &--brand { background: #eff6ff; color: #2563eb; }
+  &--ok { background: #dcfce7; color: #16a34a; }
+  &--indigo { background: #eef2ff; color: #4f46e5; }
+}
+
+.service-count-pill {
+  min-width: 26px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+
+  &--brand { background: #eff6ff; color: #1d4ed8; }
+  &--ok { background: #dcfce7; color: #15803d; }
+  &--indigo { background: #eef2ff; color: #4338ca; }
+}
+
+.service-nav-card__title {
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--cloud-text, #0f172a);
+}
+
+.service-nav-card__desc {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--cloud-text-muted, #64748b);
+  margin-top: 6px;
+  flex: 1;
+}
+
+.service-nav-card__foot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cloud-primary, #2563eb);
+}
+
+@media (max-width: 900px) {
+  .service-nav-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .body--dark {
-  --text-primary: rgba(255, 255, 255, 0.87);
-  
-  .overview-card:hover,
-  .navigation-card:hover {
-    border-color: rgba(255,255,255,0.08);
+  .sub-segment-btn--active {
+    background: rgba(59, 130, 246, 0.2);
+    color: #93c5fd;
+  }
+
+  .service-nav-card__icon--brand,
+  .service-count-pill--brand {
+    background: rgba(37, 99, 235, 0.2);
+    color: #93c5fd;
+  }
+
+  .service-nav-card__icon--ok,
+  .service-count-pill--ok {
+    background: rgba(22, 163, 74, 0.2);
+    color: #4ade80;
+  }
+
+  .service-nav-card__icon--indigo,
+  .service-count-pill--indigo {
+    background: rgba(79, 70, 229, 0.22);
+    color: #a5b4fc;
   }
 }
 </style>
