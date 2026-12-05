@@ -1,39 +1,42 @@
 <template>
   <q-card flat bordered class="utc-acceleration q-mb-md">
-    <q-card-section class="row items-center q-pb-none">
+    <q-card-section class="row items-center q-pb-sm">
       <div>
-        <div class="text-subtitle1">{{ t('utcAcceleration.title') }}</div>
-        <div class="text-caption text-grey-7">{{ t('utcAcceleration.subtitle') }}</div>
+        <div class="text-subtitle1 text-weight-semibold">设备加速开关</div>
+        <div class="text-caption text-grey-7">
+          开启后，跨网传输质量不佳时会自动通过 UTC TCP 隧道加速；默认开启，关闭前需确认。
+        </div>
       </div>
       <q-space />
-      <q-badge
-        v-if="source"
-        :color="source.durable ? 'positive' : 'warning'"
-        class="q-mr-sm"
-      >
-        {{ source.mode }}
-      </q-badge>
       <q-btn
+        flat
+        dense
+        no-caps
         class="btn-ghost"
         icon="refresh"
-        :label="t('utcAcceleration.refresh')"
+        label="刷新"
         :loading="loading"
         @click="load"
       />
     </q-card-section>
 
-    <q-banner dense rounded class="utc-acceleration__notice q-mx-md q-mt-md">
+    <q-banner
+      v-if="hasPending"
+      dense
+      rounded
+      class="utc-acceleration__notice q-mx-md q-mb-sm text-caption"
+    >
       <template #avatar>
-        <q-icon name="sync_problem" />
+        <q-icon name="schedule" color="amber-9" />
       </template>
-      {{ t('utcAcceleration.pendingNotice') }}
+      部分设备正在等待网关同步最新策略，节点下次心跳后即会生效。
     </q-banner>
 
     <q-banner
       v-if="actionError"
       dense
       rounded
-      class="utc-acceleration__error q-mx-md q-mt-md"
+      class="utc-acceleration__error q-mx-md q-mb-sm"
     >
       <template #avatar>
         <q-icon name="error_outline" />
@@ -48,7 +51,7 @@
       v-if="error"
       :message="error"
       retryable
-      class="q-mx-md q-mt-md"
+      class="q-mx-md q-mb-md"
       @retry="load"
     />
 
@@ -56,26 +59,31 @@
       v-else-if="!loading && rows.length === 0"
       dense
       rounded
-      class="q-mx-md q-mt-md"
+      class="bg-grey-1 text-grey-8 q-mx-md q-mb-md"
     >
       <template #avatar>
-        <q-icon name="router" />
+        <q-icon name="devices" color="grey-6" />
       </template>
-      {{ t('utcAcceleration.empty') }}
+      暂无已接入的设备。在目标机器安装并登录 MyNet 后，设备会自动出现在这里。
     </q-banner>
 
     <q-list v-else separator>
-      <q-item v-for="row in rows" :key="row.transport_id">
+      <q-item v-for="row in rows" :key="row.transport_id" class="q-py-sm">
+        <q-item-section avatar>
+          <q-avatar size="36px" :color="avatarColorOf(row)" text-color="white" icon="dns" />
+        </q-item-section>
         <q-item-section>
-          <q-item-label class="row items-center q-gutter-xs mono">
-            <span class="mynet-status-dot" :class="dotClassOf(row)" />
-            <span>{{ row.transport_id }}</span>
+          <q-item-label class="row items-center q-gutter-xs">
+            <span class="text-weight-semibold">{{ deviceTitleOf(row) }}</span>
+            <q-chip dense size="sm" :color="metaOf(row).color" text-color="white">
+              {{ metaOf(row).label }}
+            </q-chip>
           </q-item-label>
-          <q-item-label caption>
-            {{ t('utcAcceleration.account') }} {{ row.account_id }}
-            · {{ t('utcAcceleration.revision') }} {{ row.desired_revision }}
-            <span v-if="row.updated_at">
-              · {{ t('utcAcceleration.updatedAt') }} {{ formatUtcTime(row.updated_at) }}
+          <q-item-label caption class="q-mt-xs">
+            <span v-if="deviceIpOf(row)" class="mono q-mr-sm">{{ deviceIpOf(row) }}</span>
+            <span class="mono text-grey-6">设备号 {{ row.transport_id }}</span>
+            <span v-if="row.updated_at" class="text-grey-6">
+              · 更新于 {{ formatUtcTime(row.updated_at) }}
             </span>
           </q-item-label>
           <q-item-label
@@ -86,23 +94,18 @@
             {{ gateOf(row).reason }}
             <span v-if="gateOf(row).actionHint" class="text-grey-7"> · {{ gateOf(row).actionHint }}</span>
           </q-item-label>
-          <q-item-label v-if="row.observed_detail" caption class="text-grey-6">
-            {{ t('utcAcceleration.observedDetail') }} {{ row.observed_detail }}
+          <q-item-label v-else-if="row.observed_detail" caption class="text-grey-6">
+            {{ row.observed_detail }}
           </q-item-label>
         </q-item-section>
         <q-item-section side>
-          <div class="row items-center q-gutter-sm">
-            <q-chip dense size="sm" :color="metaOf(row).color" text-color="white">
-              {{ metaOf(row).label }}
-            </q-chip>
-            <q-toggle
-              :model-value="row.desired_enabled"
-              :disable="row.saving"
-              :color="row.desired_enabled ? 'primary' : 'grey'"
-              :aria-label="t('utcAcceleration.toggleAria', { transport: row.transport_id })"
-              @update:model-value="(value: boolean) => toggle(row, value)"
-            />
-          </div>
+          <q-toggle
+            :model-value="row.desired_enabled"
+            :disable="row.saving"
+            :color="row.desired_enabled ? 'primary' : 'grey'"
+            :aria-label="t('utcAcceleration.toggleAria', { transport: deviceTitleOf(row) })"
+            @update:model-value="(value: boolean) => toggle(row, value)"
+          />
         </q-item-section>
       </q-item>
     </q-list>
@@ -112,21 +115,36 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import MynetErrorPanel from '../mynet/MynetErrorPanel.vue'
 import { describeUtcError, utcService } from '../../services/utc/utcService'
-import type { UtcAccelerationItem, UtcDataSource } from '../../types/utc'
+import type { UtcAccelerationItem } from '../../types/utc'
 import { accelerationState, formatUtcTime, type UtcAccelerationState } from '../../utils/utcFormat'
 import { resolveCapabilityGate } from '../../utils/capabilityGate'
 
+export interface DeviceDisplayInfo {
+  name: string
+  vpnIp?: string
+}
+
+const props = withDefaults(defineProps<{
+  deviceMap?: Record<string, DeviceDisplayInfo>
+}>(), {
+  deviceMap: () => ({}),
+})
+
+const emit = defineEmits<{
+  updated: []
+}>()
+
 type Row = UtcAccelerationItem & { saving: boolean }
 
-const STATE_META: Record<UtcAccelerationState, { color: string; labelKey: string }> = {
-  applied: { color: 'positive', labelKey: 'utcAcceleration.stateApplied' },
-  pending: { color: 'warning', labelKey: 'utcAcceleration.statePending' },
-  disabled: { color: 'grey', labelKey: 'utcAcceleration.stateDisabled' }
+const STATE_META: Record<UtcAccelerationState, { color: string; label: string }> = {
+  applied: { color: 'positive', label: '加速已生效' },
+  pending: { color: 'warning', label: '同步中' },
+  disabled: { color: 'grey-6', label: '已关闭' }
 }
 
 const { t } = useI18n()
@@ -136,7 +154,18 @@ const loading = ref(false)
 const error = ref('')
 const actionError = ref('')
 const rows = ref<Row[]>([])
-const source = ref<UtcDataSource | null>(null)
+
+const hasPending = computed(() =>
+  rows.value.some((row) => !gateOf(row).blocked && accelerationState(row.desired_enabled, row.observed_state) === 'pending')
+)
+
+function deviceTitleOf(row: Row): string {
+  return props.deviceMap[row.transport_id]?.name || `设备 ${row.transport_id.slice(-6)}`
+}
+
+function deviceIpOf(row: Row): string {
+  return props.deviceMap[row.transport_id]?.vpnIp || ''
+}
 
 function gateOf(row: Row) {
   return resolveCapabilityGate(row)
@@ -148,16 +177,16 @@ function metaOf(row: Row): { color: string; label: string } {
     return { color: gate.chipColor, label: gate.chipLabel }
   }
   const st = STATE_META[accelerationState(row.desired_enabled, row.observed_state)]
-  return { color: st.color, label: t(st.labelKey) }
+  return { color: st.color, label: st.label }
 }
 
-function dotClassOf(row: Row): string {
+function avatarColorOf(row: Row): string {
   const gate = gateOf(row)
-  if (gate.blocked) return gate.tone === 'err' ? 'is-err' : 'is-warn'
-  const state = accelerationState(row.desired_enabled, row.observed_state)
-  if (state === 'applied') return 'is-ok'
-  if (state === 'pending') return 'is-warn'
-  return 'is-muted'
+  if (gate.blocked) return gate.tone === 'err' ? 'negative' : 'warning'
+  const st = accelerationState(row.desired_enabled, row.observed_state)
+  if (st === 'applied') return 'primary'
+  if (st === 'pending') return 'warning'
+  return 'grey-5'
 }
 
 function isUnauthorized(e: unknown): boolean {
@@ -168,10 +197,10 @@ function isUnauthorized(e: unknown): boolean {
 function confirmDisable(row: Row): Promise<boolean> {
   return new Promise((resolve) => {
     $q.dialog({
-      title: t('utcAcceleration.confirmDisableTitle'),
-      message: t('utcAcceleration.confirmDisableMessage', { transport: row.transport_id }),
-      cancel: { label: t('common.cancel'), flat: true },
-      ok: { label: t('utcAcceleration.confirmDisable'), color: 'negative', unelevated: true },
+      title: '确认关闭加速',
+      message: `关闭后「${deviceTitleOf(row)}」将不再使用 UTC 加速，网络抖动时可能影响直连体验，确定关闭吗？`,
+      cancel: { label: '取消', flat: true },
+      ok: { label: '确认关闭', color: 'negative', unelevated: true },
       persistent: true
     })
       .onOk(() => resolve(true))
@@ -190,14 +219,13 @@ async function toggle(row: Row, next: boolean): Promise<void> {
   try {
     const updated = await utcService.setAcceleration(row.transport_id, next)
     Object.assign(row, updated, { saving: false })
+    emit('updated')
   } catch (e) {
     row.desired_enabled = previous
     row.saving = false
-    const base = next
-      ? t('utcAcceleration.enableFailed')
-      : t('utcAcceleration.disableFailed')
-    const reason = isUnauthorized(e) ? t('utcAcceleration.unauthorized') : describeUtcError(e)
-    actionError.value = `${base} ${reason}`
+    const base = next ? '开启加速失败：' : '关闭加速失败：'
+    const reason = isUnauthorized(e) ? '无权限修改该设备' : describeUtcError(e)
+    actionError.value = `${base}${reason}`
   }
 }
 
@@ -207,17 +235,18 @@ async function load(): Promise<void> {
   actionError.value = ''
   try {
     const data = await utcService.getAcceleration()
-    source.value = data.data_source
     rows.value = data.items.map((item) => ({ ...item, saving: false }))
   } catch (e) {
     rows.value = []
-    error.value = isUnauthorized(e) ? t('utcAcceleration.unauthorized') : describeUtcError(e)
+    error.value = isUnauthorized(e) ? '无权限查看加速状态，请确认登录账号。' : describeUtcError(e)
   } finally {
     loading.value = false
   }
 }
 
 onMounted(load)
+
+defineExpose({ reload: load })
 </script>
 
 <style scoped>
