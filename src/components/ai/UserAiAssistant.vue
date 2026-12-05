@@ -53,6 +53,14 @@
             </div>
             <div v-else-if="message.role === 'assistant'" class="content markdown-body" v-html="renderMd(displayContent(message))"></div>
             <div v-else class="content">{{ displayContent(message) }}</div>
+            <div v-if="message.role === 'assistant' && message.proposals && message.proposals.length > 0" class="proposal-list q-mt-sm">
+              <ActionProposalCardView
+                v-for="card in message.proposals"
+                :key="card.id"
+                :card="card"
+                @execute="onExecuteProposal"
+              />
+            </div>
             <div v-if="actionMarkers && message.role === 'assistant'" class="action-row">
               <q-btn
                 v-for="id in messageActionIds(message)"
@@ -118,9 +126,16 @@ import { askUserAi, resolveTenantSlug, streamUserAiChat, shouldFallback, type Ch
 import { tokenManager } from '../../utils/tokenManager'
 import { extractActionIds, stripActionMarkers } from '../../services/ai/actionMarkers'
 import { renderAssistantMarkdown } from '../../services/ai/markdown'
+import {
+  executeActionProposal,
+  extractProposalFromToolResult,
+  type ActionProposalCard,
+} from '../../services/ai/actionProposals'
+import ActionProposalCardView from './ActionProposalCard.vue'
 
 interface UiMessage extends ChatMessage {
   pending?: boolean
+  proposals?: ActionProposalCard[]
 }
 
 const props = withDefaults(defineProps<{
@@ -229,6 +244,11 @@ const TOOL_LABELS: Record<string, string> = {
   'mynet_user_connections_list': '查询你的连接',
   'mynet_user_services_list': '查询你的服务',
   'mynet_user_utc_status': '查询 UTC 状态',
+  'mynet_user_ip_pools_list': '查询 IP 资源池',
+  'mynet_user_friends_list': '查询好友与可发现节点',
+  'mynet_user_tenants_list': '查询所属网络区',
+  'mynet_user_pending_approvals': '查询待审批请求',
+  'mynet_user_propose_action': '生成操作确认卡片',
   'mynet_user_kb_search': '查阅使用手册',
   knowledge_search: '查阅资料',
 }
@@ -261,7 +281,7 @@ async function send(): Promise<void> {
   messages.value.push({ role: 'user', content: question })
   draft.value = ''
 
-  const reply: UiMessage = { role: 'assistant', content: '', pending: true }
+  const reply: UiMessage = { role: 'assistant', content: '', pending: true, proposals: [] }
   messages.value.push(reply)
   streaming.value = true
   scrollToBottom()
@@ -311,6 +331,10 @@ async function send(): Promise<void> {
             )
             trace.state = failed ? 'error' : 'done'
           }
+          const proposal = extractProposalFromToolResult(event.result)
+          if (proposal && !reply.proposals?.some((p) => p.id === proposal.id)) {
+            reply.proposals = [...(reply.proposals ?? []), proposal]
+          }
         }
         scrollToBottom()
       },
@@ -355,6 +379,19 @@ async function send(): Promise<void> {
     streaming.value = false
     controller = null
     scrollToBottom()
+  }
+}
+
+async function onExecuteProposal(card: ActionProposalCard, confirmed: boolean): Promise<void> {
+  card.status = 'running'
+  card.errorText = ''
+  card.resultText = ''
+  try {
+    card.resultText = await executeActionProposal(card, confirmed)
+    card.status = 'done'
+  } catch (e) {
+    card.status = 'error'
+    card.errorText = (e as Error).message || '执行失败'
   }
 }
 

@@ -8,35 +8,19 @@
  *   展示精确参数与影响说明，必须由用户勾选确认后才执行。
  */
 import { api } from '../api'
-import { localApi, localGatewayApi, localHttp, listCloudNodes, LocalApiError } from '../local/localApi'
+import { localApi, localGatewayApi, localHttp, listCloudNodes } from '../local/localApi'
 import { REPAIR_ACTIONS, getRepairAction, runRepairAction } from '../local/repairActions'
 import { redactDiagnosticText } from './localContext'
+import { searchPublicKbLocalFirst } from './publicKbSync'
+import {
+  executeActionProposal,
+  type ActionProposalCard,
+  type ActionProposalKind,
+  type ActionProposalParamRow,
+} from './actionProposals'
 import type { ByokToolDefinition } from './byokChat'
 
-export type ActionProposalKind =
-  | 'local_repair'
-  | 'update_auto_mesh'
-  | 'update_mesh_peers'
-  | 'create_claim_token'
-
-export interface ActionProposalParamRow {
-  label: string
-  value: string
-}
-
-export interface ActionProposalCard {
-  id: string
-  kind: ActionProposalKind
-  title: string
-  summary: string
-  impact: string
-  paramsPreview: ActionProposalParamRow[]
-  payload: Record<string, unknown>
-  mutating: boolean
-  status: 'pending' | 'running' | 'done' | 'error'
-  resultText?: string
-  errorText?: string
-}
+export { executeActionProposal, type ActionProposalCard, type ActionProposalKind, type ActionProposalParamRow }
 
 export interface ToolExecutionResult {
   /** 回填给模型的脱敏 JSON 字符串 */
@@ -52,9 +36,16 @@ export const LOCAL_AI_TOOL_LABELS: Record<string, string> = {
   run_local_check: '运行本机健康检查 (mynet check)',
   run_local_parity: '检查对端配置一致性 (parity)',
   get_local_logs: '查阅本机脱敏运行日志',
+  search_mynet_kb: '检索本地同步的 MyNet 知识库',
   list_cloud_nodes: '获取云端节点列表',
   get_node_mesh_peers: '查询节点按需互通白名单',
+  list_cloud_services: '获取云端服务列表',
+  list_cloud_friends: '获取好友与可发现节点',
+  list_cloud_pending_approvals: '获取待审批路由与好友请求',
+  list_cloud_ip_pools: '获取云端 IP 资源池',
+  list_cloud_tenants: '获取所属网络区列表',
   propose_local_repair: '生成本机修复确认卡片',
+  propose_cloud_action: '生成云端操作确认卡片',
   propose_update_auto_mesh: '生成节点互通模式变更卡片',
   propose_update_mesh_peers: '生成节点互通白名单变更卡片',
   propose_create_claim_token: '生成一次性装机 Token 卡片',
@@ -101,6 +92,21 @@ export const LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
   {
     type: 'function',
     function: {
+      name: 'search_mynet_kb',
+      description: '在本地同步的 MyNet 官方知识库（JSONL）中检索使用手册与排错指南（只读、离线可用）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: '自然语言检索问题' },
+          top_k: { type: 'integer', description: '返回条数（默认 5，上限 10）' },
+        },
+        required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'list_cloud_nodes',
       description: '列出当前用户云端所有节点（含节点 ID、名称、在线状态、VPN IP，只读）。',
       parameters: { type: 'object', properties: {} },
@@ -117,6 +123,75 @@ export const LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
           node_id: { type: 'string', description: '目标节点 ID' },
         },
         required: ['node_id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_cloud_services',
+      description: '列出当前用户在当前网络区发布的服务列表（只读）。',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_cloud_friends',
+      description: '列出当前用户的好友及好友可发现节点（只读，供发起连接申请、分享服务或授权代理出口使用）。',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_cloud_pending_approvals',
+      description: '列出当前用户待审批的路由连接请求与好友申请（只读）。',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_cloud_ip_pools',
+      description: '列出当前用户在当前网络区的 IP 资源池与配额统计（只读）。',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_cloud_tenants',
+      description: '列出当前用户归属的所有网络区（只读，供切换网络区使用）。',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'propose_cloud_action',
+      description: '提案执行任意云端登录态操作（生成 HITL 确认卡片由用户勾选确认后执行，绝不自动改库）。支持 create_node / rename_node / update_node_status / publish_node_bundle / delete_node / send_route_request / approve_route_request / reject_route_request / delete_route / create_service / delete_service / share_service_with_friends / update_proxy_exit / revoke_proxy_exit / approve_friend_request / reject_friend_request / remove_friend / allocate_ip_pool / release_ip_pool / switch_tenant。',
+      parameters: {
+        type: 'object',
+        properties: {
+          action_kind: {
+            type: 'string',
+            enum: [
+              'create_node', 'rename_node', 'update_node_status', 'publish_node_bundle', 'delete_node',
+              'send_route_request', 'approve_route_request', 'reject_route_request', 'delete_route',
+              'create_service', 'delete_service', 'share_service_with_friends',
+              'update_proxy_exit', 'revoke_proxy_exit',
+              'approve_friend_request', 'reject_friend_request', 'remove_friend',
+              'allocate_ip_pool', 'release_ip_pool', 'switch_tenant',
+            ],
+            description: '云端操作类型',
+          },
+          title: { type: 'string', description: '确认卡片标题（简洁中文）' },
+          summary: { type: 'string', description: '操作摘要说明' },
+          impact: { type: 'string', description: '影响范围说明' },
+          payload: { type: 'object', description: '对应操作的参数对象（如 node_id / request_id / service_id / friend_ids / tenant_id 等）' },
+        },
+        required: ['action_kind', 'title', 'summary', 'payload'],
       },
     },
   },
@@ -260,6 +335,19 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
       }
     }
 
+    case 'search_mynet_kb': {
+      const query = String(args.query ?? '').trim()
+      if (!query) return { content: JSON.stringify({ error: 'query required' }) }
+      const reqTopK = Number(args.top_k ?? 5)
+      const topK = Number.isFinite(reqTopK) ? Math.min(10, Math.max(1, Math.floor(reqTopK))) : 5
+      try {
+        const res = await searchPublicKbLocalFirst(query, topK)
+        return { content: truncateRedacted(res) }
+      } catch (e) {
+        return { content: truncateRedacted({ error: (e as Error).message }) }
+      }
+    }
+
     case 'list_cloud_nodes': {
       try {
         const nodes = await listCloudNodes()
@@ -284,6 +372,103 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
         return { content: truncateRedacted(resp.data?.data ?? resp.data) }
       } catch (e) {
         return { content: truncateRedacted({ error: (e as Error).message }) }
+      }
+    }
+
+    case 'list_cloud_services': {
+      try {
+        const resp = await api.get('/services/my')
+        return { content: truncateRedacted(resp.data?.data ?? resp.data) }
+      } catch (e) {
+        return { content: truncateRedacted({ error: (e as Error).message }) }
+      }
+    }
+
+    case 'list_cloud_friends': {
+      try {
+        const [friendsResp, nodesResp] = await Promise.all([
+          api.get('/social/friends').catch(() => ({ data: { data: [] } })),
+          api.get('/social/friends/all/nodes').catch(() => ({ data: { data: [] } })),
+        ])
+        return {
+          content: truncateRedacted({
+            friends: friendsResp.data?.data ?? friendsResp.data,
+            friend_nodes: nodesResp.data?.data ?? nodesResp.data,
+          }),
+        }
+      } catch (e) {
+        return { content: truncateRedacted({ error: (e as Error).message }) }
+      }
+    }
+
+    case 'list_cloud_pending_approvals': {
+      try {
+        const [routeResp, socialResp] = await Promise.all([
+          api.get('/route/requests').catch(() => ({ data: { data: {} } })),
+          api.get('/social/data').catch(() => ({ data: { data: {} } })),
+        ])
+        return {
+          content: truncateRedacted({
+            route_requests: routeResp.data?.data ?? routeResp.data,
+            friend_requests: socialResp.data?.data?.pending_requests ?? [],
+          }),
+        }
+      } catch (e) {
+        return { content: truncateRedacted({ error: (e as Error).message }) }
+      }
+    }
+
+    case 'list_cloud_ip_pools': {
+      try {
+        const [listResp, statsResp] = await Promise.all([
+          api.get('/ippools').catch(() => ({ data: { data: [] } })),
+          api.get('/ippools/statistics').catch(() => ({ data: { data: {} } })),
+        ])
+        return {
+          content: truncateRedacted({
+            pools: listResp.data?.data ?? listResp.data,
+            statistics: statsResp.data?.data ?? statsResp.data,
+          }),
+        }
+      } catch (e) {
+        return { content: truncateRedacted({ error: (e as Error).message }) }
+      }
+    }
+
+    case 'list_cloud_tenants': {
+      try {
+        const resp = await api.get('/user/tenants')
+        return { content: truncateRedacted(resp.data?.data ?? resp.data) }
+      } catch (e) {
+        return { content: truncateRedacted({ error: (e as Error).message }) }
+      }
+    }
+
+    case 'propose_cloud_action': {
+      const kind = String(args.action_kind ?? '').trim() as ActionProposalKind
+      const payload = (args.payload && typeof args.payload === 'object')
+        ? (args.payload as Record<string, unknown>)
+        : {}
+      const title = String(args.title ?? '').trim() || `执行 ${kind}`
+      const summary = String(args.summary ?? '').trim() || title
+      const impact = String(args.impact ?? '').trim() || '将调用云端控制面接口变更配置，请核对参数后确认执行。'
+      const paramsPreview = Object.entries(payload)
+        .filter(([, v]) => v !== undefined && v !== null && v !== '')
+        .map(([k, v]) => ({ label: k, value: Array.isArray(v) ? v.join(', ') : String(v) }))
+      const proposal: ActionProposalCard = {
+        id: makeProposalId(),
+        kind,
+        title,
+        summary,
+        impact,
+        paramsPreview,
+        payload,
+        mutating: true,
+        status: 'pending',
+      }
+      return {
+        content: JSON.stringify({ proposed: true, proposal_id: proposal.id, status: 'awaiting_user_confirmation' }),
+        proposal,
       }
     }
 
@@ -395,53 +580,4 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
   }
 }
 
-/**
- * 用户在确认卡片点击确认后执行提案（服务层强制二次校验 confirmed === true）。
- */
-export async function executeActionProposal(
-  proposal: ActionProposalCard,
-  confirmed: boolean,
-): Promise<string> {
-  if (proposal.mutating && !confirmed) {
-    throw new Error('写操作必须先勾选确认后才能执行')
-  }
 
-  switch (proposal.kind) {
-    case 'local_repair': {
-      const actionId = String(proposal.payload.action_id ?? '')
-      try {
-        const res = await runRepairAction(actionId, { confirmed: true })
-        return ((res.stdout || '') + (res.stderr ? `\n${res.stderr}` : '')).trim() || '执行完成'
-      } catch (e) {
-        if (e instanceof LocalApiError) {
-          throw new Error(e.stdout || e.stderr || e.message)
-        }
-        throw e
-      }
-    }
-
-    case 'update_auto_mesh': {
-      const nodeId = String(proposal.payload.node_id ?? '')
-      const autoMesh = Boolean(proposal.payload.auto_mesh)
-      await api.put(`/nodes/${encodeURIComponent(nodeId)}`, { auto_mesh: autoMesh })
-      return `已将节点 ${nodeId} 的 auto_mesh 更新为 ${autoMesh ? '默认全网互通' : '按需触达'}，拓扑配置将自动刷新。`
-    }
-
-    case 'update_mesh_peers': {
-      const nodeId = String(proposal.payload.node_id ?? '')
-      const peerIds = Array.isArray(proposal.payload.peer_node_ids) ? proposal.payload.peer_node_ids : []
-      await api.put(`/nodes/${encodeURIComponent(nodeId)}/mesh-peers`, { peer_node_ids: peerIds })
-      return `已更新节点 ${nodeId} 的按需互通白名单（${peerIds.length} 个对端）。`
-    }
-
-    case 'create_claim_token': {
-      const nodeId = String(proposal.payload.node_id ?? '')
-      const resp = await api.post(`/nodes/${encodeURIComponent(nodeId)}/claim-token`)
-      const data = resp.data?.data ?? resp.data ?? {}
-      const token = String(data.claim_token ?? '')
-      const expiresAt = String(data.expires_at ?? '10 分钟后')
-      if (!token) throw new Error('服务端未返回 claim_token')
-      return `一次性装机命令（有效期至 ${expiresAt}，用后即焚）：\nmynet node claim --token ${token}`
-    }
-  }
-}

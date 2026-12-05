@@ -97,6 +97,14 @@
             class="q-mb-sm"
           />
 
+          <q-checkbox
+            v-model="form.sessionOnly"
+            dense
+            size="sm"
+            class="q-mb-xs"
+            label="仅本次会话记住 Key（关闭页面即清除，不落本机磁盘）"
+          />
+
           <div class="row items-center q-gutter-xs">
             <q-btn
               v-if="form.provider !== 'custom'"
@@ -112,6 +120,28 @@
             <q-btn unelevated dense color="primary" label="保存配置" @click="onSaveConfig" />
           </div>
           <div class="text-caption text-grey-6 q-mt-xs">{{ currentPreset.hint }}</div>
+
+          <q-separator class="q-my-sm" />
+          <div class="row items-center no-wrap text-caption text-grey-7">
+            <q-icon name="menu_book" size="16px" class="q-mr-xs" />
+            <div class="col">
+              本地知识库（JSONL）：
+              <span v-if="kbStatus.synced">
+                已同步 {{ kbStatus.docCount }} 篇 / {{ kbStatus.chunkCount }} 块（{{ kbStatus.version || '最新' }}）
+              </span>
+              <span v-else>尚未同步</span>
+            </div>
+            <q-btn
+              flat
+              dense
+              size="sm"
+              color="primary"
+              icon="sync"
+              :loading="kbSyncing"
+              label="同步"
+              @click="onSyncKb(true)"
+            />
+          </div>
         </div>
       </q-slide-transition>
 
@@ -171,63 +201,14 @@
             <div v-else-if="message.role === 'assistant'" class="content md-body" v-html="renderAssistantHtml(message)" />
             <div v-else class="content">{{ message.content }}</div>
 
-            <!-- 结构化 HITL 动作确认卡片（UI Card Protocol v1） -->
+            <!-- 结构化 HITL 动作确认卡片（云端与本机共享组件） -->
             <div v-if="message.role === 'assistant' && message.proposals && message.proposals.length > 0" class="proposal-list q-mt-sm">
-              <q-card v-for="card in message.proposals" :key="card.id" flat bordered class="proposal-card q-mb-sm">
-                <q-card-section class="q-pa-sm">
-                  <div class="row items-center no-wrap q-mb-xs">
-                    <q-icon name="verified_user" size="18px" color="primary" class="q-mr-xs" />
-                    <div class="text-subtitle2 col">{{ card.title }}</div>
-                    <q-badge
-                      :color="card.status === 'done' ? 'positive' : card.status === 'error' ? 'negative' : 'warning'"
-                      :label="card.status === 'done' ? '已执行' : card.status === 'error' ? '失败' : card.status === 'running' ? '执行中' : '待确认'"
-                    />
-                  </div>
-                  <div class="text-caption text-grey-7 q-mb-xs">{{ card.summary }}</div>
-                  <div v-for="row in card.paramsPreview" :key="row.label" class="param-row text-caption">
-                    <span class="text-grey-7">{{ row.label }}：</span>
-                    <span class="mono">{{ row.value }}</span>
-                  </div>
-                  <div class="text-caption text-orange-9 q-mt-xs">影响：{{ card.impact }}</div>
-
-                  <q-checkbox
-                    v-if="card.mutating && card.status !== 'done'"
-                    v-model="proposalChecks[card.id]"
-                    dense
-                    size="sm"
-                    class="q-mt-xs"
-                    label="我已核对参数与影响，确认执行"
-                  />
-
-                  <div v-if="card.resultText" class="q-mt-xs">
-                    <pre class="raw mono compact">{{ card.resultText }}</pre>
-                  </div>
-                  <div v-if="card.errorText" class="text-negative text-caption q-mt-xs">{{ card.errorText }}</div>
-
-                  <div class="row justify-end q-mt-xs q-gutter-xs">
-                    <q-btn
-                      v-if="card.resultText"
-                      flat
-                      dense
-                      size="sm"
-                      icon="content_copy"
-                      label="复制结果"
-                      @click="copyText(card.resultText)"
-                    />
-                    <q-btn
-                      v-if="card.status !== 'done'"
-                      unelevated
-                      dense
-                      size="sm"
-                      color="primary"
-                      :loading="card.status === 'running'"
-                      :disable="card.mutating && !proposalChecks[card.id]"
-                      label="确认执行"
-                      @click="onExecuteProposal(card)"
-                    />
-                  </div>
-                </q-card-section>
-              </q-card>
+              <ActionProposalCardView
+                v-for="card in message.proposals"
+                :key="card.id"
+                :card="card"
+                @execute="onExecuteProposal"
+              />
             </div>
 
             <!-- 兼容旧 [[action:<id>]] 文本标记 -->
@@ -335,6 +316,8 @@ import {
   executeActionProposal,
   type ActionProposalCard,
 } from '../../services/ai/localToolBridge'
+import { getCachedKbStatus, syncPublicKb, type PublicKbSyncStatus } from '../../services/ai/publicKbSync'
+import ActionProposalCardView from './ActionProposalCard.vue'
 import { localApi, localGatewayApi, listCloudNodes, LocalApiError } from '../../services/local/localApi'
 import {
   REPAIR_ACTIONS,
@@ -421,8 +404,26 @@ const streaming = ref(false)
 const error = ref('')
 const scrollRef = ref<any>(null)
 const localSnapshot = ref('')
-const proposalChecks = reactive<Record<string, boolean>>({})
+const kbStatus = ref<PublicKbSyncStatus>(getCachedKbStatus())
+const kbSyncing = ref(false)
 let controller: AbortController | null = null
+
+async function onSyncKb(force = false): Promise<void> {
+  kbSyncing.value = true
+  try {
+    const res = await syncPublicKb({ force })
+    kbStatus.value = res
+    if (force) {
+      $q.notify({
+        type: res.error ? 'warning' : 'positive',
+        message: res.error ? res.error : `知识库已同步（${res.docCount} 篇 / ${res.chunkCount} 块）`,
+        timeout: 2000,
+      })
+    }
+  } finally {
+    kbSyncing.value = false
+  }
+}
 
 const knownActionIds = REPAIR_ACTIONS.map((a) => a.id)
 const quickQuestions = [
@@ -460,15 +461,6 @@ function scrollToBottom(): void {
       target.setScrollPercentage('vertical', 1, 0)
     }
   })
-}
-
-async function copyText(text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text)
-    $q.notify({ type: 'positive', message: '已复制到剪贴板', timeout: 1500 })
-  } catch {
-    $q.notify({ type: 'warning', message: '复制失败，请手动选中复制', timeout: 1800 })
-  }
 }
 
 async function refreshLocalSnapshot(): Promise<void> {
@@ -665,12 +657,12 @@ function stop(): void {
   streaming.value = false
 }
 
-async function onExecuteProposal(card: ActionProposalCard): Promise<void> {
+async function onExecuteProposal(card: ActionProposalCard, confirmed: boolean): Promise<void> {
   card.status = 'running'
   card.errorText = ''
   card.resultText = ''
   try {
-    const output = await executeActionProposal(card, card.mutating ? Boolean(proposalChecks[card.id]) : true)
+    const output = await executeActionProposal(card, confirmed)
     card.status = 'done'
     card.resultText = output
     await refreshLocalSnapshot()
@@ -722,6 +714,7 @@ async function confirmRepair(): Promise<void> {
 watch(() => props.modelValue, (visible) => {
   if (visible) {
     refreshLocalSnapshot().catch(() => undefined)
+    onSyncKb(false).catch(() => undefined)
     scrollToBottom()
   }
 })

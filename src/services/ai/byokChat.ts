@@ -93,6 +93,8 @@ export interface ByokConfig {
   model: string
   apiKey: string
   baseUrl: string
+  /** 勾选后 API Key 仅存 sessionStorage（关闭页面即焚），不落 localStorage */
+  sessionOnly?: boolean
 }
 
 export interface ByokToolDefinition {
@@ -122,6 +124,7 @@ export interface ByokMessage {
 }
 
 export const BYOK_STORAGE_KEY = 'mynet_local_byok_ai_v1'
+export const BYOK_SESSION_KEY_STORAGE = 'mynet_local_byok_session_key_v1'
 export const BYOK_HISTORY_STORAGE_KEY = 'mynet_local_byok_history_v1'
 const MAX_HISTORY_MESSAGES = 50
 
@@ -141,6 +144,7 @@ export function defaultByokConfig(): ByokConfig {
     model: preset.defaultModel,
     apiKey: '',
     baseUrl: preset.baseUrl,
+    sessionOnly: false,
   }
 }
 
@@ -148,14 +152,20 @@ export function loadByokConfig(): ByokConfig {
   const fallback = defaultByokConfig()
   try {
     const raw = localStorage.getItem(BYOK_STORAGE_KEY)
-    if (!raw) return fallback
+    const sessionKey = (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(BYOK_SESSION_KEY_STORAGE) : '') ?? ''
+    if (!raw) {
+      return { ...fallback, apiKey: sessionKey.trim() }
+    }
     const parsed = JSON.parse(raw) as Partial<ByokConfig>
     const preset = getProviderPreset(parsed.provider ?? fallback.provider)
+    const sessionOnly = parsed.sessionOnly === true
+    const persistedKey = typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : ''
     return {
       provider: preset.id,
       model: typeof parsed.model === 'string' && parsed.model.trim() !== '' ? parsed.model.trim() : preset.defaultModel,
-      apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '',
+      apiKey: sessionOnly ? sessionKey.trim() : (persistedKey || sessionKey.trim()),
       baseUrl: typeof parsed.baseUrl === 'string' && parsed.baseUrl.trim() !== '' ? parsed.baseUrl.trim() : preset.baseUrl,
+      sessionOnly,
     }
   } catch {
     return fallback
@@ -163,15 +173,36 @@ export function loadByokConfig(): ByokConfig {
 }
 
 export function saveByokConfig(config: ByokConfig): void {
+  const sessionOnly = config.sessionOnly === true
+  const trimmedKey = config.apiKey.trim()
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      if (sessionOnly && trimmedKey) {
+        sessionStorage.setItem(BYOK_SESSION_KEY_STORAGE, trimmedKey)
+      } else {
+        sessionStorage.removeItem(BYOK_SESSION_KEY_STORAGE)
+      }
+    }
+  } catch {
+    /* 隐私模式忽略 sessionStorage */
+  }
   localStorage.setItem(BYOK_STORAGE_KEY, JSON.stringify({
     provider: config.provider,
     model: config.model.trim(),
-    apiKey: config.apiKey.trim(),
+    apiKey: sessionOnly ? '' : trimmedKey,
     baseUrl: config.baseUrl.trim(),
+    sessionOnly,
   }))
 }
 
 export function clearByokApiKey(): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(BYOK_SESSION_KEY_STORAGE)
+    }
+  } catch {
+    /* ignore */
+  }
   const current = loadByokConfig()
   saveByokConfig({ ...current, apiKey: '' })
 }
@@ -225,7 +256,7 @@ export function buildLocalSystemPrompt(diagnosticSnapshot?: string): string {
   const parts = [
     '你是 MyNet 本机客户端 AI 排障与配置助手，使用简洁清晰的中文回答用户问题。',
     '工具使用原则：',
-    '1. 需要核实本机状态、健康检查、对端一致性、运行日志或云端节点/互通白名单时，优先调用只读工具获取真实数据，不要凭空猜测。',
+    '1. 需要核实本机状态、健康检查、对端一致性、运行日志或云端节点/互通白名单时，优先调用只读工具获取真实数据；遇到 MyNet 概念、配置含义或排错步骤时，调用 search_mynet_kb 检索本地同步的官方手册，不要凭空猜测。',
     '2. 涉及修改本机或云端配置（重启隧道、刷新路由、切换按需触达 auto_mesh、调整互通白名单、生成一次性装机 Token）时，调用对应的 propose_* 工具生成结构化确认卡片，等待用户点击确认后执行。',
     '安全红线：',
     '1. 绝不要求用户粘贴私钥、密码或凭据。',
@@ -252,14 +283,14 @@ function extractErrorMessage(body: unknown, status: number): string {
 
 export interface ParsedSseToolCallDelta {
   index: number
-  id?: string
-  name?: string
-  argumentsDelta?: string
+  id?: string | undefined
+  name?: string | undefined
+  argumentsDelta?: string | undefined
 }
 
 export interface ParsedSseLine {
   delta: string
-  toolCalls?: ParsedSseToolCallDelta[]
+  toolCalls?: ParsedSseToolCallDelta[] | undefined
   done: boolean
 }
 
