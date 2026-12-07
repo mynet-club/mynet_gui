@@ -126,11 +126,111 @@ export interface ByokMessage {
 export const BYOK_STORAGE_KEY = 'mynet_local_byok_ai_v1'
 export const BYOK_SESSION_KEY_STORAGE = 'mynet_local_byok_session_key_v1'
 export const BYOK_HISTORY_STORAGE_KEY = 'mynet_local_byok_history_v1'
+export const BYOK_USAGE_STORAGE_KEY = 'mynet_local_byok_usage_v1'
+export const BYOK_UPDATED_EVENT = 'mynet:byok-updated'
 const MAX_HISTORY_MESSAGES = 50
 
 export interface ByokHistoryItem {
   role: 'user' | 'assistant'
   content: string
+}
+
+export interface ByokTokenUsage {
+  promptTokens: number
+  completionTokens: number
+  totalTokens: number
+  requests: number
+  updatedAt: string | null
+}
+
+export interface ByokUsageDelta {
+  promptTokens?: number
+  completionTokens?: number
+  totalTokens?: number
+}
+
+function dispatchByokUpdated(): void {
+  try {
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent(BYOK_UPDATED_EVENT))
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+export function isByokConfigured(config: ByokConfig = loadByokConfig()): boolean {
+  if (!config.baseUrl?.trim() || !config.model?.trim()) return false
+  if (config.provider === 'custom') return true
+  return Boolean(config.apiKey?.trim())
+}
+
+export function emptyByokTokenUsage(): ByokTokenUsage {
+  return {
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    requests: 0,
+    updatedAt: null,
+  }
+}
+
+export function loadByokTokenUsage(): ByokTokenUsage {
+  try {
+    const raw = localStorage.getItem(BYOK_USAGE_STORAGE_KEY)
+    if (!raw) return emptyByokTokenUsage()
+    const parsed = JSON.parse(raw) as Partial<ByokTokenUsage>
+    const promptTokens = Number.isFinite(Number(parsed.promptTokens)) ? Math.max(0, Math.floor(Number(parsed.promptTokens))) : 0
+    const completionTokens = Number.isFinite(Number(parsed.completionTokens)) ? Math.max(0, Math.floor(Number(parsed.completionTokens))) : 0
+    const totalTokens = Number.isFinite(Number(parsed.totalTokens)) ? Math.max(0, Math.floor(Number(parsed.totalTokens))) : promptTokens + completionTokens
+    const requests = Number.isFinite(Number(parsed.requests)) ? Math.max(0, Math.floor(Number(parsed.requests))) : 0
+    return {
+      promptTokens,
+      completionTokens,
+      totalTokens,
+      requests,
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : null,
+    }
+  } catch {
+    return emptyByokTokenUsage()
+  }
+}
+
+export function addByokTokenUsage(delta: ByokUsageDelta): ByokTokenUsage {
+  const current = loadByokTokenUsage()
+  const promptAdd = Math.max(0, Math.floor(Number(delta.promptTokens ?? 0) || 0))
+  const completionAdd = Math.max(0, Math.floor(Number(delta.completionTokens ?? 0) || 0))
+  const totalAdd = Math.max(0, Math.floor(Number(delta.totalTokens ?? (promptAdd + completionAdd)) || 0))
+  const next: ByokTokenUsage = {
+    promptTokens: current.promptTokens + promptAdd,
+    completionTokens: current.completionTokens + completionAdd,
+    totalTokens: current.totalTokens + (totalAdd || (promptAdd + completionAdd)),
+    requests: current.requests + 1,
+    updatedAt: new Date().toISOString(),
+  }
+  try {
+    localStorage.setItem(BYOK_USAGE_STORAGE_KEY, JSON.stringify(next))
+  } catch {
+    /* ignore */
+  }
+  dispatchByokUpdated()
+  return next
+}
+
+export function resetByokTokenUsage(): void {
+  try {
+    localStorage.removeItem(BYOK_USAGE_STORAGE_KEY)
+  } catch {
+    /* ignore */
+  }
+  dispatchByokUpdated()
+}
+
+export function formatTokenCount(count: number): string {
+  const n = Math.max(0, Math.floor(Number(count) || 0))
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`
+  if (n >= 10_000) return `${(n / 1_000).toFixed(1)}K`
+  return n.toLocaleString('zh-CN')
 }
 
 export function getProviderPreset(id: string): ByokProviderPreset {
@@ -172,7 +272,7 @@ export function loadByokConfig(): ByokConfig {
   }
 }
 
-export function saveByokConfig(config: ByokConfig): void {
+export function saveByokConfig(config: ByokConfig, options?: { resetUsage?: boolean }): void {
   const sessionOnly = config.sessionOnly === true
   const trimmedKey = config.apiKey.trim()
   try {
@@ -193,6 +293,14 @@ export function saveByokConfig(config: ByokConfig): void {
     baseUrl: config.baseUrl.trim(),
     sessionOnly,
   }))
+  if (options?.resetUsage) {
+    try {
+      localStorage.removeItem(BYOK_USAGE_STORAGE_KEY)
+    } catch {
+      /* ignore */
+    }
+  }
+  dispatchByokUpdated()
 }
 
 export function clearByokApiKey(): void {
@@ -204,7 +312,7 @@ export function clearByokApiKey(): void {
     /* ignore */
   }
   const current = loadByokConfig()
-  saveByokConfig({ ...current, apiKey: '' })
+  saveByokConfig({ ...current, apiKey: '' }, { resetUsage: true })
 }
 
 export function loadByokHistory(): ByokHistoryItem[] {
@@ -254,13 +362,17 @@ export function buildCompletionsEndpoint(baseUrl: string): string {
 
 export function buildLocalSystemPrompt(diagnosticSnapshot?: string): string {
   const parts = [
-    '你是 MyNet 本机客户端 AI 排障与配置助手，使用简洁清晰的中文回答用户问题。',
-    '工具使用原则：',
-    '1. 需要核实本机状态、健康检查、对端一致性、运行日志或云端节点/互通白名单时，优先调用只读工具获取真实数据；遇到 MyNet 概念、配置含义或排错步骤时，调用 search_mynet_kb 检索本地同步的官方手册，不要凭空猜测。',
-    '2. 涉及修改本机或云端配置（重启隧道、刷新路由、切换按需触达 auto_mesh、调整互通白名单、生成一次性装机 Token）时，调用对应的 propose_* 工具生成结构化确认卡片，等待用户点击确认后执行。',
+    '你是 MyNet 本机客户端 AI 助手（BYO 模式），同时负责「新手上手引导」与「本机运维排障」，使用简洁清晰的中文回答用户问题。',
+    '职责边界（本机全权 + 离线知识库 + 云端精简只读）：',
+    '1. 新手上手与功能引导：当用户询问如何注册、登录、添加好友、申请第一个 IP 资源池、创建/配置节点、管理密钥、添加好友节点或分享域名加速时，优先调用 get_onboarding_status 查看真实进度，并调用 search_mynet_kb 检索最新官方指南；根据当前进度只重点推进下一步 1～2 个动作，并给出准确的页面路径（如 /auth/register、/cloud/ip-resources、/cloud/nodes、/local/node、/cloud/social/friends、/cloud/routes/friends、/cloud/services、/local/acceleration/proxy）。',
+    '2. 本机状态与管理：核实本机状态、健康检查、对端一致性、运行日志、加速/UTC 中转/远程指令策略时，优先调用 get_local_* / run_local_check / run_local_parity；遇到概念或排错步骤调用 search_mynet_kb。',
+    '3. 云端只读协同（省 Token + 限流）：仅在排查对端是否在线、路由/互通白名单或云端 UTC 状态且用户已登录时，按需调用 get_cloud_*_summary / get_cloud_node_detail（不要无故重复刷云端接口）；需要修改云端配置时，提示用户前往对应云端页面或切换到云端助手操作。',
+    '4. 本机直接执行：当用户明确要求管理本机状态或修复本机网络（如开启/关闭 DNS 加速、启停本机个人 UTC 中转、应用配置、刷新路由、重启 gnb/wireguard 隧道）时，直接调用 set_local_acceleration / set_local_utc_relay / run_local_repair 执行并汇报结果。',
+    '5. 高危安全边界：切换 remote-monitor 远程指令接收策略时，必须调用 propose_local_remote_monitor_policy 生成高危确认卡片，由用户亲自勾选确认。',
     '安全红线：',
-    '1. 绝不要求用户粘贴私钥、密码或凭据。',
-    '2. 无法调用函数工具时，才退回使用下方「可用修复动作」目录中的 [[action:<id>]] 标记；不要编造目录外的动作 id。',
+    '1. 私钥一律在本机生成与保管，绝不要求用户粘贴私钥或向云端上传私钥，云端仅保存与交换公钥（需要导入旧设备备份私钥时，仅引导在本机「节点配置 → 密钥工具」写入本机并同步公钥）。',
+    '2. 域名加速出口（Proxy Exit）仅支持 Linux / OpenWrt，且仅支持 self_only / friends（严禁公开共享），0 计费。',
+    '3. 无法调用函数工具时，才退回使用下方「可用修复动作」目录中的 [[action:<id>]] 标记；不要编造目录外的动作 id。',
   ]
   if (diagnosticSnapshot && diagnosticSnapshot.trim() !== '') {
     parts.push('', diagnosticSnapshot.trim())
@@ -291,7 +403,32 @@ export interface ParsedSseToolCallDelta {
 export interface ParsedSseLine {
   delta: string
   toolCalls?: ParsedSseToolCallDelta[] | undefined
+  usage?: ByokUsageDelta | undefined
   done: boolean
+}
+
+function parseUsageObject(raw: unknown): ByokUsageDelta | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const u = raw as Record<string, unknown>
+  const promptTokens = Number(u.prompt_tokens ?? u.input_tokens ?? 0) || 0
+  const completionTokens = Number(u.completion_tokens ?? u.output_tokens ?? 0) || 0
+  const totalTokens = Number(u.total_tokens ?? (promptTokens + completionTokens)) || 0
+  if (promptTokens <= 0 && completionTokens <= 0 && totalTokens <= 0) return undefined
+  return { promptTokens, completionTokens, totalTokens }
+}
+
+function estimateTextTokens(text: string): number {
+  if (!text) return 0
+  return Math.max(1, Math.ceil(text.length / 3))
+}
+
+function estimateMessagesTokens(messages: ByokMessage[]): number {
+  let chars = 0
+  for (const msg of messages) {
+    if (typeof msg.content === 'string') chars += msg.content.length
+    if (msg.tool_calls) chars += JSON.stringify(msg.tool_calls).length
+  }
+  return Math.max(1, Math.ceil(chars / 3))
 }
 
 export function parseOpenAiSseLine(line: string): ParsedSseLine | null {
@@ -305,6 +442,7 @@ export function parseOpenAiSseLine(line: string): ParsedSseLine | null {
 
   try {
     const parsed = JSON.parse(payload) as {
+      usage?: Record<string, unknown>
       choices?: Array<{
         delta?: {
           content?: string | null
@@ -335,11 +473,14 @@ export function parseOpenAiSseLine(line: string): ParsedSseLine | null {
           argumentsDelta: tc.function?.arguments,
         }))
       : undefined
-    return {
+    const usage = parseUsageObject(parsed.usage)
+    const result: ParsedSseLine = {
       delta: typeof delta === 'string' ? delta : '',
-      toolCalls,
       done: false,
     }
+    if (toolCalls) result.toolCalls = toolCalls
+    if (usage) result.usage = usage
+    return result
   } catch {
     return null
   }
@@ -447,6 +588,7 @@ export async function streamByokChat(options: {
   const contentType = response.headers.get('content-type') ?? ''
   if (contentType.includes('application/json')) {
     const json = (await response.json()) as {
+      usage?: Record<string, unknown>
       choices?: Array<{
         message?: {
           content?: string | null
@@ -471,6 +613,12 @@ export async function streamByokChat(options: {
           arguments: tc.function?.arguments ?? '{}',
         },
       }))
+    const reportedUsage = parseUsageObject(json.usage)
+    const usageDelta: ByokUsageDelta = reportedUsage ?? {
+      promptTokens: estimateMessagesTokens(options.messages),
+      completionTokens: estimateTextTokens(text + (toolCalls.length ? JSON.stringify(toolCalls) : '')),
+    }
+    addByokTokenUsage(usageDelta)
     return { text, toolCalls }
   }
 
@@ -482,6 +630,7 @@ export async function streamByokChat(options: {
   const decoder = new TextDecoder()
   let buffer = ''
   let fullText = ''
+  let reportedUsage: ByokUsageDelta | undefined
   const toolAcc = new Map<number, { id: string; name: string; arguments: string }>()
 
   const mergeToolCalls = (deltas?: ParsedSseToolCallDelta[]): void => {
@@ -501,6 +650,7 @@ export async function streamByokChat(options: {
     for (const line of lines) {
       const parsed = parseOpenAiSseLine(line)
       if (!parsed) continue
+      if (parsed.usage) reportedUsage = parsed.usage
       if (parsed.done) return true
       if (parsed.delta) {
         fullText += parsed.delta
@@ -531,6 +681,12 @@ export async function streamByokChat(options: {
       },
     }))
     .filter((tc) => tc.function.name !== '')
+
+  const usageDelta: ByokUsageDelta = reportedUsage ?? {
+    promptTokens: estimateMessagesTokens(options.messages),
+    completionTokens: estimateTextTokens(fullText + (toolCalls.length ? JSON.stringify(toolCalls) : '')),
+  }
+  addByokTokenUsage(usageDelta)
 
   return { text: fullText, toolCalls }
 }

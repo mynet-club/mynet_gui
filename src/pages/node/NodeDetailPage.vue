@@ -1,86 +1,49 @@
 <template>
-  <PageLayout
-    :title="$t('nodes.detail.title')"
-    :subtitle="node?.node_name || $t('common.loading')"
-    icon="device_hub"
-  >
-    <template #actions>
-      <div class="row q-gutter-sm">
-        <!-- 编辑下拉菜单 -->
-        <q-btn-dropdown
-          flat
-          color="primary"
-          icon="edit"
-          :label="$t('common.edit')"
-          :disable="!node || isLoading"
-        >
-          <q-list>
-            <q-item clickable v-close-popup @click="goToEditBasic">
-              <q-item-section avatar>
-                <q-icon name="info" />
-              </q-item-section>
-              <q-item-section>
-                <q-item-label>{{ $t('nodes.detail.basicInfo') }}</q-item-label>
-              </q-item-section>
-            </q-item>
-            <q-item clickable v-close-popup @click="goToEditConfig">
-              <q-item-section avatar>
-                <q-icon name="settings" />
-              </q-item-section>
-              <q-item-section>
-                <q-item-label>{{ $t('nodes.detail.nodeConfig') }}</q-item-label>
-              </q-item-section>
-            </q-item>
-            <q-item clickable v-close-popup @click="goToEditNetwork">
-              <q-item-section avatar>
-                <q-icon name="router" />
-              </q-item-section>
-              <q-item-section>
-                <q-item-label>{{ $t('nodes.detail.networkConfig') }}</q-item-label>
-              </q-item-section>
-            </q-item>
-            <q-item clickable v-close-popup @click="goToEditKeys">
-              <q-item-section avatar>
-                <q-icon name="vpn_key" />
-              </q-item-section>
-              <q-item-section>
-                <q-item-label>{{ $t('nodes.detail.keyManagement') }}</q-item-label>
-              </q-item-section>
-            </q-item>
-          </q-list>
-        </q-btn-dropdown>
-
-        <!-- 刷新按钮 -->
-        <q-btn
-          flat
-          color="grey-8"
-          icon="refresh"
-          :label="$t('common.refresh')"
-          @click="refreshData"
-          :loading="isRefreshing"
-          :disable="isLoading"
-        />
-
-        <!-- 删除按钮 -->
-        <q-btn
-          flat
-          color="negative"
-          icon="delete"
-          :label="$t('common.delete')"
-          @click="showDeleteDialog = true"
-          :disable="!node || isLoading"
-        />
-        
-        <!-- 返回按钮 -->
-        <q-btn
-          flat
-          color="grey-7"
-          icon="arrow_back"
-          :label="$t('common.back')"
-          @click="$router.push('/cloud/nodes')"
-        />
-      </div>
-    </template>
+  <q-page class="cloud-page-pad">
+    <div class="ui-page-shell">
+      <AppPageHeader
+        :title="node?.node_name || $t('nodes.detail.title')"
+        :subtitle="node ? `设备 ID：${node.node_id}` : $t('common.loading')"
+        :badge="node ? getStatusText(node.node_status ?? node.status) : ''"
+        :badge-tone="node && (node.node_status === NODE_STATUS.ONLINE || node.status === 'online') ? 'ok' : 'muted'"
+        :badge-dot="Boolean(node)"
+      >
+        <template #actions>
+          <button type="button" class="ui-btn ui-btn--primary ui-btn--sm" :disabled="!node || isLoading">
+            <q-icon name="edit" size="15px" />
+            <span>{{ $t('common.edit') }}</span>
+            <q-icon name="expand_more" size="15px" />
+            <q-menu anchor="bottom right" self="top right">
+              <q-list dense style="min-width: 156px; padding: 4px">
+                <q-item clickable v-close-popup @click="goToEditBasic">
+                  <q-item-section>{{ $t('nodes.detail.basicInfo') }}</q-item-section>
+                </q-item>
+                <q-item clickable v-close-popup @click="goToEditConfig">
+                  <q-item-section>{{ $t('nodes.detail.nodeConfig') }}</q-item-section>
+                </q-item>
+                <q-item clickable v-close-popup @click="goToEditNetwork">
+                  <q-item-section>{{ $t('nodes.detail.networkConfig') }}</q-item-section>
+                </q-item>
+                <q-item clickable v-close-popup @click="goToEditKeys">
+                  <q-item-section>{{ $t('nodes.detail.keyManagement') }}</q-item-section>
+                </q-item>
+              </q-list>
+            </q-menu>
+          </button>
+          <button type="button" class="ui-btn ui-btn--outline ui-btn--sm" :disabled="isLoading || isRefreshing" @click="refreshData">
+            <q-spinner v-if="isRefreshing" size="13px" />
+            <q-icon v-else name="refresh" size="15px" />
+            <span>{{ $t('common.refresh') }}</span>
+          </button>
+          <button type="button" class="ui-btn ui-btn--danger-ghost ui-btn--sm" :disabled="!node || isLoading" @click="showDeleteDialog = true">
+            {{ $t('common.delete') }}
+          </button>
+          <router-link to="/cloud/nodes" class="ui-btn ui-btn--ghost ui-btn--sm">
+            <q-icon name="arrow_back" size="15px" />
+            <span>{{ $t('common.back') }}</span>
+          </router-link>
+        </template>
+      </AppPageHeader>
 
     <div class="row q-gutter-md">
       <!-- 左侧：基本信息和应用信息 -->
@@ -556,7 +519,7 @@
               </div>
               <div class="row q-gutter-xs q-pt-xs">
                 <q-btn
-                  color="teal"
+                  color="primary"
                   unelevated
                   size="sm"
                   icon="vpn_key"
@@ -627,7 +590,7 @@
           <q-btn icon="close" flat round dense v-close-popup />
         </q-card-section>
         <q-card-section class="q-pt-none q-gutter-md">
-          <q-banner dense rounded class="bg-teal-1 text-teal-10">
+          <q-banner dense rounded class="bg-blue-1 text-blue-10">
             此 Token 仅在 10 分钟内单次有效，用完即焚，不含账号登录态 JWT。节点在本地生成私钥，仅上传公钥完成绑定。
           </q-banner>
           <div v-if="claimTokenInfo">
@@ -661,7 +624,7 @@
           </div>
         </q-card-section>
         <q-card-actions align="right">
-          <q-btn flat label="重新签发" color="teal" :loading="issuingClaimToken" @click="openClaimTokenDialog" />
+          <q-btn flat label="重新签发" color="primary" :loading="issuingClaimToken" @click="openClaimTokenDialog" />
           <q-btn flat label="关闭" v-close-popup />
         </q-card-actions>
       </q-card>
@@ -686,7 +649,8 @@
         </q-card-actions>
       </q-card>
     </q-dialog>
-  </PageLayout>
+    </div>
+  </q-page>
 </template>
 
 <script setup lang="ts">
@@ -699,7 +663,7 @@ import { useNode, useNotify } from '../../composables'
 import { NodeStatus, VpnType, NODE_STATUS, NODE_TYPE, NODE_TYPE_NAMES, type NodeIndexService, type NodeDeviceInfo } from '../../types/node'
 import { nodeService } from '../../services/node/nodeService'
 import type { NodeNetworkConfig } from '../../types/node'
-import PageLayout from '../../components/layout/PageLayout.vue'
+import AppPageHeader from '../../components/ui/AppPageHeader.vue'
 
 const { t } = useI18n()
 const route = useRoute()

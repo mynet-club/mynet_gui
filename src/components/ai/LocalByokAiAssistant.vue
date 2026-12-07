@@ -3,9 +3,9 @@
     <q-card class="ai-card column no-wrap">
       <q-toolbar class="ai-toolbar">
         <q-icon name="smart_toy" size="22px" class="q-mr-sm" />
-        <div class="column">
-          <div class="text-subtitle1">本机 AI 助手</div>
-          <div class="text-caption subtitle-text">
+        <div class="column ai-title-col">
+          <div class="text-subtitle1 ellipsis">本机 AI 助手</div>
+          <div class="text-caption subtitle-text ellipsis">
             {{ activeModelBadge }}
           </div>
         </div>
@@ -14,11 +14,24 @@
           flat
           round
           dense
-          :icon="showSettings ? 'expand_less' : 'tune'"
-          aria-label="模型与 Key 设置"
-          @click="showSettings = !showSettings"
+          icon="tune"
+          aria-label="智能助手配置"
+          @click="configDialogOpen = true"
         >
-          <q-tooltip>模型与 Key 设置</q-tooltip>
+          <q-tooltip>智能助手配置</q-tooltip>
+        </q-btn>
+        <q-btn
+          flat
+          round
+          dense
+          icon="menu_book"
+          aria-label="同步本地知识库"
+          :loading="kbSyncing"
+          @click="onSyncKb(true)"
+        >
+          <q-tooltip>
+            {{ kbStatus.synced ? `本地知识库已同步（${kbStatus.docCount} 篇 / ${kbStatus.chunkCount} 块），点击重新同步` : '同步本地知识库' }}
+          </q-tooltip>
         </q-btn>
         <q-btn flat round dense icon="restart_alt" aria-label="清空对话" :disable="streaming" @click="reset">
           <q-tooltip>清空对话</q-tooltip>
@@ -26,129 +39,22 @@
         <q-btn flat round dense icon="close" aria-label="关闭" @click="open = false" />
       </q-toolbar>
 
-      <!-- 模型与 API Key 配置区（Key 仅存本机浏览器 localStorage） -->
-      <q-slide-transition>
-        <div v-show="showSettings" class="settings-panel q-pa-md">
-          <div class="text-caption text-grey-7 q-mb-sm">
-            选择 Flash / 轻量模型并填写你自己的 API Key（仅保存在本机浏览器，不上传 MyNet 服务器；遇 CORS 自动经本机 mynetd 代理转发）。
-          </div>
-
-          <q-select
-            v-model="form.provider"
-            :options="providerOptions"
-            emit-value
-            map-options
-            outlined
-            dense
-            label="模型提供商"
-            class="q-mb-sm"
-            @update:model-value="onProviderChange"
-          />
-
-          <q-select
-            v-if="currentPreset.models.length > 0"
-            v-model="form.model"
-            :options="currentPreset.models"
-            use-input
-            hide-selected
-            fill-input
-            new-value-mode="add"
-            outlined
-            dense
-            label="模型（可直接选 Flash 模型或手动输入）"
-            class="q-mb-sm"
-            @input-value="(val: string) => { if (val) form.model = val }"
-          />
-          <q-input
-            v-else
-            v-model="form.model"
-            outlined
-            dense
-            label="模型名称"
-            placeholder="例如：gemini-2.5-flash / qwen-flash / deepseek-chat"
-            class="q-mb-sm"
-          />
-
-          <q-input
-            v-model="form.apiKey"
-            :type="showKey ? 'text' : 'password'"
-            outlined
-            dense
-            label="API Key"
-            :placeholder="currentPreset.keyPlaceholder"
-            class="q-mb-sm"
-          >
-            <template #append>
-              <q-icon
-                :name="showKey ? 'visibility_off' : 'visibility'"
-                class="cursor-pointer"
-                @click="showKey = !showKey"
-              />
-            </template>
-          </q-input>
-
-          <q-input
-            v-if="form.provider === 'custom' || showAdvancedUrl"
-            v-model="form.baseUrl"
-            outlined
-            dense
-            label="API Base URL（OpenAI 兼容）"
-            placeholder="https://api.example.com/v1"
-            class="q-mb-sm"
-          />
-
-          <q-checkbox
-            v-model="form.sessionOnly"
-            dense
-            size="sm"
-            class="q-mb-xs"
-            label="仅本次会话记住 Key（关闭页面即清除，不落本机磁盘）"
-          />
-
-          <div class="row items-center q-gutter-xs">
-            <q-btn
-              v-if="form.provider !== 'custom'"
-              flat
-              dense
-              size="sm"
-              color="grey-7"
-              :label="showAdvancedUrl ? '隐藏地址' : '自定义地址'"
-              @click="showAdvancedUrl = !showAdvancedUrl"
-            />
-            <q-space />
-            <q-btn v-if="form.apiKey" flat dense size="sm" color="negative" label="清除 Key" @click="onClearKey" />
-            <q-btn unelevated dense color="primary" label="保存配置" @click="onSaveConfig" />
-          </div>
-          <div class="text-caption text-grey-6 q-mt-xs">{{ currentPreset.hint }}</div>
-
-          <q-separator class="q-my-sm" />
-          <div class="row items-center no-wrap text-caption text-grey-7">
-            <q-icon name="menu_book" size="16px" class="q-mr-xs" />
-            <div class="col">
-              本地知识库（JSONL）：
-              <span v-if="kbStatus.synced">
-                已同步 {{ kbStatus.docCount }} 篇 / {{ kbStatus.chunkCount }} 块（{{ kbStatus.version || '最新' }}）
-              </span>
-              <span v-else>尚未同步</span>
-            </div>
-            <q-btn
-              flat
-              dense
-              size="sm"
-              color="primary"
-              icon="sync"
-              :loading="kbSyncing"
-              label="同步"
-              @click="onSyncKb(true)"
-            />
-          </div>
-        </div>
-      </q-slide-transition>
-
       <q-separator />
 
       <q-banner v-if="!isConfigured" dense class="bg-warning text-dark">
-        请先在上方选择模型并输入你的 API Key 后即可开始对话。
+        <div class="row items-center justify-between no-wrap q-gutter-sm">
+          <span>尚未配置智能助手模型，点击右侧配置 API Key 后即可开始对话。</span>
+          <q-btn
+            unelevated
+            dense
+            no-caps
+            size="sm"
+            color="dark"
+            text-color="white"
+            label="去配置"
+            @click="configDialogOpen = true"
+          />
+        </div>
       </q-banner>
       <q-banner v-else-if="error" dense class="bg-negative text-white">
         <div class="row items-start no-wrap">
@@ -158,7 +64,7 @@
         </div>
       </q-banner>
 
-      <q-scroll-area ref="scrollRef" class="col q-pa-md">
+      <q-scroll-area ref="scrollRef" class="col q-pa-md" @scroll="onMessagesScroll">
         <div v-if="messages.length === 0" class="empty">
           <div class="text-subtitle2 q-mb-sm">本机智能排障与配置助手</div>
           <div class="text-caption text-grey-7 q-mb-md">
@@ -171,7 +77,7 @@
               clickable
               outline
               color="primary"
-              :disable="streaming || !isConfigured"
+              :disable="streaming || sendCooldown || !isConfigured"
               @click="askQuick(question)"
             >{{ question }}</q-chip>
           </div>
@@ -179,18 +85,41 @@
 
         <div v-for="(message, index) in messages" :key="index" class="message" :class="message.role">
           <div class="bubble" :class="message.role">
-            <!-- 工具执行轨迹 -->
+            <!-- 可折叠工具调用轨迹胶囊 -->
             <div v-if="message.role === 'assistant' && message.toolTraces && message.toolTraces.length > 0" class="tool-traces q-mb-xs">
-              <div v-for="trace in message.toolTraces" :key="trace.id" class="tool-trace-row text-caption">
-                <q-spinner v-if="trace.state === 'running'" size="12px" class="q-mr-xs" />
+              <button
+                type="button"
+                class="tool-capsule"
+                :aria-expanded="isTracesExpanded(index)"
+                @click="toggleTraces(index)"
+              >
+                <q-spinner v-if="hasRunningTrace(message.toolTraces)" size="12px" class="q-mr-xs" />
                 <q-icon
                   v-else
-                  :name="trace.state === 'error' ? 'error_outline' : 'check_circle'"
+                  :name="hasErrorTrace(message.toolTraces) ? 'error_outline' : 'check_circle'"
                   size="14px"
                   class="q-mr-xs"
-                  :class="trace.state === 'error' ? 'text-negative' : 'text-positive'"
+                  :class="hasErrorTrace(message.toolTraces) ? 'text-negative' : 'text-positive'"
                 />
-                <span>{{ trace.label }}</span>
+                <span class="tool-capsule__text">{{ traceSummaryText(message.toolTraces) }}</span>
+                <q-icon
+                  :name="isTracesExpanded(index) ? 'expand_less' : 'expand_more'"
+                  size="15px"
+                  class="q-ml-xs"
+                />
+              </button>
+              <div v-if="isTracesExpanded(index)" class="tool-trace-list q-mt-xs">
+                <div v-for="trace in message.toolTraces" :key="trace.id" class="tool-trace-row text-caption">
+                  <q-spinner v-if="trace.state === 'running'" size="11px" class="q-mr-xs" />
+                  <q-icon
+                    v-else
+                    :name="trace.state === 'error' ? 'error_outline' : 'check_circle'"
+                    size="13px"
+                    class="q-mr-xs"
+                    :class="trace.state === 'error' ? 'text-negative' : 'text-positive'"
+                  />
+                  <span>{{ trace.label }}</span>
+                </div>
               </div>
             </div>
 
@@ -198,7 +127,12 @@
               <q-spinner-dots size="18px" />
               <span class="q-ml-sm text-caption">思考中…</span>
             </div>
-            <div v-else-if="message.role === 'assistant'" class="content md-body" v-html="renderAssistantHtml(message)" />
+            <div
+              v-else-if="message.role === 'assistant'"
+              class="content md-body"
+              @click="onMarkdownClick"
+              v-html="renderAssistantHtml(message)"
+            />
             <div v-else class="content">{{ message.content }}</div>
 
             <!-- 结构化 HITL 动作确认卡片（云端与本机共享组件） -->
@@ -225,6 +159,67 @@
                 @click="openRepairById(id)"
               />
             </div>
+
+            <!-- /list 常见操作按钮分组卡片 -->
+            <div v-if="message.role === 'assistant' && message.actionGroups && message.actionGroups.length > 0" class="action-groups q-mt-sm">
+              <div v-for="group in message.actionGroups" :key="group.title" class="action-group">
+                <div class="action-group__title text-caption">{{ group.title }}</div>
+                <div class="action-group__btns">
+                  <q-btn
+                    v-for="btn in group.items"
+                    :key="btn.id"
+                    outline
+                    dense
+                    no-caps
+                    size="sm"
+                    :color="btn.kind === 'route' ? 'secondary' : 'primary'"
+                    :icon="btn.icon"
+                    :label="btn.label"
+                    :disable="btn.kind === 'prompt' && (streaming || sendCooldown || !isConfigured)"
+                    @click="onSuggestionClick(btn)"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <!-- 回答结束后的推荐下一步操作按钮 -->
+            <div
+              v-if="message.role === 'assistant' && !message.pending && message.suggestions && message.suggestions.length > 0"
+              class="follow-up-actions q-mt-sm"
+            >
+              <q-btn
+                v-for="btn in message.suggestions"
+                :key="btn.id"
+                outline
+                dense
+                no-caps
+                size="xs"
+                class="follow-up-btn"
+                :color="btn.kind === 'route' ? 'secondary' : 'primary'"
+                :icon="btn.icon"
+                :label="btn.label"
+                :disable="btn.kind === 'prompt' && (streaming || sendCooldown || !isConfigured)"
+                @click="onSuggestionClick(btn)"
+              />
+            </div>
+
+            <!-- 助手消息底部：复制全文 -->
+            <div
+              v-if="message.role === 'assistant' && !message.pending && stripActionMarkers(message.content).trim() !== ''"
+              class="msg-footer"
+            >
+              <q-btn
+                flat
+                dense
+                no-caps
+                size="xs"
+                class="copy-full-btn"
+                :icon="copiedMessageIndex === index ? 'check' : 'content_copy'"
+                :color="copiedMessageIndex === index ? 'positive' : 'grey-7'"
+                :label="copiedMessageIndex === index ? '已复制' : '复制全文'"
+                @click="copyFullMessage(message, index)"
+              />
+            </div>
           </div>
         </div>
       </q-scroll-area>
@@ -232,6 +227,28 @@
       <q-separator />
 
       <div class="compose q-pa-md">
+        <!-- / 斜杠命令快捷提示面板 -->
+        <div v-if="slashMenuOpen" class="slash-menu" role="listbox" aria-label="快捷命令">
+          <div class="slash-menu__header">
+            <span>快捷命令</span>
+            <span class="slash-menu__hint">↑↓ 选择 · Enter 确认 · Esc 关闭</span>
+          </div>
+          <button
+            v-for="(cmd, idx) in matchedSlashCommands"
+            :key="cmd.command"
+            type="button"
+            class="slash-item"
+            :class="{ 'slash-item--active': idx === slashSelectedIndex }"
+            @mouseenter="slashSelectedIndex = idx"
+            @mousedown.prevent="executeSlashCommand(cmd)"
+          >
+            <q-icon :name="cmd.icon" size="16px" class="slash-item__icon" />
+            <span class="slash-item__cmd">{{ cmd.command }}</span>
+            <span class="slash-item__title">{{ cmd.title }}</span>
+            <span class="slash-item__desc">{{ cmd.description }}</span>
+          </button>
+        </div>
+
         <q-input
           v-model="draft"
           type="textarea"
@@ -239,15 +256,28 @@
           outlined
           dense
           :maxlength="2000"
-          placeholder="例如：帮我检查本机为什么连不上对端，或把某节点改成按需触达"
+          placeholder="输入 / 查看快捷命令（如 /list），或直接描述排障需求…"
           :disable="!isConfigured"
-          @keydown.enter.exact.prevent="send"
+          @keydown="onInputKeydown"
+          @keydown.enter.exact.prevent="onInputEnter"
         />
         <div class="row items-center q-mt-sm">
+          <q-btn
+            flat
+            dense
+            no-caps
+            size="xs"
+            color="primary"
+            icon="apps"
+            label="/list 常见操作"
+            class="q-mr-sm"
+            :disable="streaming"
+            @click="pushCommonActionsMessage"
+          />
           <span class="text-caption text-grey-7">{{ draft.length }} / 2000</span>
           <q-space />
           <q-btn v-if="streaming" outline color="negative" icon="stop" label="停止" @click="stop" />
-          <q-btn v-else color="primary" unelevated icon="send" label="发送" :disable="!canSend" @click="send" />
+          <q-btn v-else color="primary" unelevated icon="send" label="发送" :disable="!canSend" @click="onInputEnter" />
         </div>
       </div>
     </q-card>
@@ -286,29 +316,48 @@
       </q-card-actions>
     </q-card>
   </q-dialog>
+
+  <!-- 独立 BYO 模型配置弹窗 -->
+  <ByokConfigDialog v-model="configDialogOpen" @saved="syncByokState" />
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
 import {
-  BYOK_PROVIDER_PRESETS,
+  BYOK_UPDATED_EVENT,
   buildLocalSystemPrompt,
-  clearByokApiKey,
   clearByokHistory,
+  formatTokenCount,
   getProviderPreset,
+  isByokConfigured,
   loadByokConfig,
   loadByokHistory,
-  saveByokConfig,
+  loadByokTokenUsage,
   saveByokHistory,
   streamByokChat,
   type ByokConfig,
   type ByokMessage,
-  type ByokProviderId,
 } from '../../services/ai/byokChat'
+import ByokConfigDialog from './ByokConfigDialog.vue'
 import { buildLocalDiagnosticSnapshot } from '../../services/ai/localContext'
 import { extractActionIds, stripActionMarkers } from '../../services/ai/actionMarkers'
-import { renderAiMarkdown } from '../../services/ai/markdown'
+import {
+  copyTextToClipboard,
+  createThrottledRunner,
+  handleMarkdownCodeCopy,
+  renderAiMarkdown,
+} from '../../services/ai/markdown'
+import {
+  buildCommonActionGroups,
+  buildFollowUpSuggestions,
+  matchSlashCommands,
+  resolveExactSlashCommand,
+  type ActionButtonGroup,
+  type SlashCommandItem,
+  type SuggestedActionButton,
+} from '../../services/ai/slashCommands'
 import {
   LOCAL_AI_TOOL_LABELS,
   LOCAL_BYO_TOOLS,
@@ -339,7 +388,12 @@ interface UiMessage {
   pending?: boolean
   toolTraces?: ToolTraceItem[]
   proposals?: ActionProposalCard[]
+  actionGroups?: ActionButtonGroup[]
+  suggestions?: SuggestedActionButton[]
 }
+
+const SEND_THROTTLE_MS = 500
+const NEAR_BOTTOM_PX = 80
 
 const props = defineProps<{
   modelValue: boolean
@@ -350,63 +404,48 @@ const emit = defineEmits<{
 }>()
 
 const $q = useQuasar()
+const router = useRouter()
 
 const open = computed({
   get: () => props.modelValue,
   set: (value: boolean) => emit('update:modelValue', value),
 })
 
-const initial = loadByokConfig()
-const form = reactive<ByokConfig>({ ...initial })
-const showKey = ref(false)
-const showAdvancedUrl = ref(false)
-const showSettings = ref(!form.apiKey && form.provider !== 'custom')
+const configDialogOpen = ref(false)
+const form = reactive<ByokConfig>({ ...loadByokConfig() })
+const usage = ref(loadByokTokenUsage())
 
-const providerOptions = BYOK_PROVIDER_PRESETS.map((p) => ({ label: p.label, value: p.id }))
 const currentPreset = computed(() => getProviderPreset(form.provider))
-
-const isConfigured = computed(() => {
-  if (!form.baseUrl.trim() || !form.model.trim()) return false
-  if (form.provider === 'custom') return true
-  return form.apiKey.trim() !== ''
-})
+const isConfigured = computed(() => isByokConfigured(form))
 
 const activeModelBadge = computed(() => {
-  if (!isConfigured.value) return '未配置模型 Key · 点击右上角设置'
-  return `${currentPreset.value.label} · ${form.model}`
+  if (!isConfigured.value) return '未配置智能助手 · 点击右上角配置'
+  const tokenText = usage.value.totalTokens > 0 ? ` · ${formatTokenCount(usage.value.totalTokens)} Tokens` : ''
+  return `${currentPreset.value.label} · ${form.model}${tokenText}`
 })
 
-function onProviderChange(providerId: ByokProviderId): void {
-  const preset = getProviderPreset(providerId)
-  form.baseUrl = preset.baseUrl
-  form.model = preset.defaultModel
-}
-
-function onSaveConfig(): void {
-  saveByokConfig(form)
-  if (isConfigured.value) {
-    showSettings.value = false
-    $q.notify({ type: 'positive', message: `已保存模型配置（${form.model}）`, timeout: 1800 })
-  } else {
-    $q.notify({ type: 'warning', message: '请填全模型名称、接口地址与 API Key', timeout: 2200 })
-  }
-}
-
-function onClearKey(): void {
-  form.apiKey = ''
-  clearByokApiKey()
-  $q.notify({ type: 'info', message: '已清除本机保存的 API Key', timeout: 1800 })
+function syncByokState(): void {
+  Object.assign(form, loadByokConfig())
+  usage.value = loadByokTokenUsage()
 }
 
 const messages = ref<UiMessage[]>(loadByokHistory())
 const draft = ref('')
 const streaming = ref(false)
+const sendCooldown = ref(false)
 const error = ref('')
 const scrollRef = ref<any>(null)
+const isNearBottom = ref(true)
 const localSnapshot = ref('')
 const kbStatus = ref<PublicKbSyncStatus>(getCachedKbStatus())
 const kbSyncing = ref(false)
+const expandedTraceIndices = ref<Record<number, boolean>>({})
+const copiedMessageIndex = ref<number | null>(null)
+
 let controller: AbortController | null = null
+let lastSendAt = 0
+let cooldownTimer: ReturnType<typeof setTimeout> | null = null
+let copyResetTimer: ReturnType<typeof setTimeout> | null = null
 
 async function onSyncKb(force = false): Promise<void> {
   kbSyncing.value = true
@@ -427,12 +466,86 @@ async function onSyncKb(force = false): Promise<void> {
 
 const knownActionIds = REPAIR_ACTIONS.map((a) => a.id)
 const quickQuestions = [
+  '新手上手：检查我的进度，一步步带我完成注册、建节点和分享加速',
   '帮我深度检查本机健康状态、对端一致性和最近日志',
   '列出我云端所有节点，看看哪些节点开启了按需触达',
-  '帮我为本机节点生成一个一次性装机 Token',
+  '怎么添加好友节点并把我的域名加速分享给好友？',
 ]
 
-const canSend = computed(() => isConfigured.value && !streaming.value && draft.value.trim() !== '')
+const slashMenuDismissed = ref(false)
+const slashSelectedIndex = ref(0)
+const matchedSlashCommands = computed(() => matchSlashCommands(draft.value, 'local'))
+const slashMenuOpen = computed(
+  () => !streaming.value && !slashMenuDismissed.value && matchedSlashCommands.value.length > 0,
+)
+
+watch(draft, () => {
+  slashMenuDismissed.value = false
+  slashSelectedIndex.value = 0
+})
+
+const canSend = computed(
+  () => isConfigured.value && !streaming.value && !sendCooldown.value && draft.value.trim() !== '',
+)
+
+function startSendCooldown(): void {
+  lastSendAt = Date.now()
+  sendCooldown.value = true
+  if (cooldownTimer) clearTimeout(cooldownTimer)
+  cooldownTimer = setTimeout(() => {
+    sendCooldown.value = false
+    cooldownTimer = null
+  }, SEND_THROTTLE_MS)
+}
+
+function isTracesExpanded(index: number): boolean {
+  return Boolean(expandedTraceIndices.value[index])
+}
+
+function toggleTraces(index: number): void {
+  expandedTraceIndices.value = {
+    ...expandedTraceIndices.value,
+    [index]: !expandedTraceIndices.value[index],
+  }
+}
+
+function hasRunningTrace(traces: ToolTraceItem[]): boolean {
+  return traces.some((t) => t.state === 'running')
+}
+
+function hasErrorTrace(traces: ToolTraceItem[]): boolean {
+  return traces.some((t) => t.state === 'error')
+}
+
+function traceSummaryText(traces: ToolTraceItem[]): string {
+  const running = traces.filter((t) => t.state === 'running')
+  const latest = traces[traces.length - 1]
+  if (running.length > 0) {
+    const active = running[running.length - 1]
+    return `执行中 · ${active?.label ?? ''} (${traces.length - running.length}/${traces.length})`
+  }
+  return `已调用 ${traces.length} 个工具 · ${latest?.label ?? ''}`
+}
+
+function onMarkdownClick(event: MouseEvent): void {
+  handleMarkdownCodeCopy(event).catch(() => undefined)
+}
+
+async function copyFullMessage(message: UiMessage, index: number): Promise<void> {
+  const plain = stripActionMarkers(message.content).trim()
+  if (!plain) return
+  const ok = await copyTextToClipboard(plain)
+  if (!ok) {
+    $q.notify({ type: 'warning', message: '复制失败，请手动选中复制', timeout: 1800 })
+    return
+  }
+  copiedMessageIndex.value = index
+  if (copyResetTimer) clearTimeout(copyResetTimer)
+  copyResetTimer = setTimeout(() => {
+    copiedMessageIndex.value = null
+    copyResetTimer = null
+  }, 1800)
+}
 
 function persistHistory(): void {
   saveByokHistory(
@@ -454,7 +567,17 @@ function actionTitle(id: string): string {
   return getRepairAction(id)?.title ?? id
 }
 
-function scrollToBottom(): void {
+function onMessagesScroll(info: {
+  verticalPosition: number
+  verticalSize: number
+  verticalContainerSize: number
+}): void {
+  const distanceToBottom = info.verticalSize - info.verticalPosition - info.verticalContainerSize
+  isNearBottom.value = distanceToBottom <= NEAR_BOTTOM_PX
+}
+
+function scrollToBottom(force = false): void {
+  if (!force && !isNearBottom.value) return
   nextTick(() => {
     const target = scrollRef.value
     if (target && typeof target.setScrollPercentage === 'function') {
@@ -508,21 +631,115 @@ function reset(): void {
   controller?.abort()
   controller = null
   messages.value = []
+  expandedTraceIndices.value = {}
+  copiedMessageIndex.value = null
   clearByokHistory()
   error.value = ''
   streaming.value = false
+  isNearBottom.value = true
 }
 
 function askQuick(question: string): void {
+  if (streaming.value || sendCooldown.value || !isConfigured.value) return
   draft.value = question
-  send()
+  send().catch(() => undefined)
+}
+
+function pushCommonActionsMessage(): void {
+  if (streaming.value) return
+  draft.value = ''
+  slashMenuDismissed.value = true
+  messages.value.push({
+    role: 'assistant',
+    content: '以下是常见快捷操作，点击任意按钮即可直接执行或跳转对应页面：',
+    actionGroups: buildCommonActionGroups('local'),
+  })
+  isNearBottom.value = true
+  scrollToBottom(true)
+}
+
+function executeSlashCommand(cmd: SlashCommandItem): void {
+  slashMenuDismissed.value = true
+  if (cmd.action.type === 'list') {
+    pushCommonActionsMessage()
+    return
+  }
+  if (cmd.action.type === 'clear') {
+    draft.value = ''
+    reset()
+    return
+  }
+  if (cmd.action.type === 'route') {
+    draft.value = ''
+    open.value = false
+    router.push(cmd.action.route).catch(() => undefined)
+    return
+  }
+  if (cmd.action.type === 'prompt') {
+    askQuick(cmd.action.prompt)
+  }
+}
+
+function onSuggestionClick(btn: SuggestedActionButton): void {
+  if (btn.kind === 'route' && btn.route) {
+    open.value = false
+    router.push(btn.route).catch(() => undefined)
+    return
+  }
+  if (btn.kind === 'command' && btn.command) {
+    const cmd = resolveExactSlashCommand(btn.command, 'local')
+    if (cmd) executeSlashCommand(cmd)
+    return
+  }
+  if (btn.kind === 'prompt' && btn.prompt) {
+    askQuick(btn.prompt)
+  }
+}
+
+function onInputKeydown(event: KeyboardEvent): void {
+  if (!slashMenuOpen.value) return
+  const len = matchedSlashCommands.value.length
+  if (len === 0) return
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    slashSelectedIndex.value = (slashSelectedIndex.value + 1) % len
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    slashSelectedIndex.value = (slashSelectedIndex.value - 1 + len) % len
+  } else if (event.key === 'Escape') {
+    event.preventDefault()
+    slashMenuDismissed.value = true
+  } else if (event.key === 'Tab') {
+    const picked = matchedSlashCommands.value[slashSelectedIndex.value]
+    if (picked) {
+      event.preventDefault()
+      draft.value = picked.command
+    }
+  }
+}
+
+function onInputEnter(): void {
+  if (slashMenuOpen.value) {
+    const picked = matchedSlashCommands.value[slashSelectedIndex.value] ?? matchedSlashCommands.value[0]
+    if (picked) {
+      executeSlashCommand(picked)
+      return
+    }
+  }
+  const exact = resolveExactSlashCommand(draft.value, 'local')
+  if (exact) {
+    executeSlashCommand(exact)
+    return
+  }
+  send().catch(() => undefined)
 }
 
 async function send(): Promise<void> {
   const question = draft.value.trim()
   if (!canSend.value || question === '') return
+  if (Date.now() - lastSendAt < SEND_THROTTLE_MS) return
 
-  saveByokConfig(form)
+  startSendCooldown()
   error.value = ''
   controller?.abort()
   controller = new AbortController()
@@ -534,16 +751,17 @@ async function send(): Promise<void> {
   messages.value.push({ role: 'user', content: question })
   draft.value = ''
 
-  const reply: UiMessage = {
+  const reply = reactive<UiMessage>({
     role: 'assistant',
     content: '',
     pending: true,
     toolTraces: [],
     proposals: [],
-  }
+  })
   messages.value.push(reply)
   streaming.value = true
-  scrollToBottom()
+  isNearBottom.value = true
+  scrollToBottom(true)
 
   const conversation: ByokMessage[] = [
     { role: 'system', content: buildLocalSystemPrompt(localSnapshot.value) },
@@ -551,6 +769,12 @@ async function send(): Promise<void> {
       .filter((m) => !m.pending && m.content.trim() !== '')
       .map((m): ByokMessage => ({ role: m.role, content: m.content })),
   ]
+
+  let streamedText = ''
+  const flushRender = createThrottledRunner(() => {
+    reply.content = streamedText
+    scrollToBottom(false)
+  }, 60)
 
   const MAX_TOOL_ROUNDS = 4
   let useTools = true
@@ -566,8 +790,8 @@ async function send(): Promise<void> {
           signal: controller.signal,
           allowLocalProxyFallback: true,
           onDelta: (chunk) => {
-            reply.content += chunk
-            scrollToBottom()
+            streamedText += chunk
+            flushRender.schedule()
           },
         })
       } catch (toolErr: any) {
@@ -580,14 +804,16 @@ async function send(): Promise<void> {
             signal: controller.signal,
             allowLocalProxyFallback: true,
             onDelta: (chunk) => {
-              reply.content += chunk
-              scrollToBottom()
+              streamedText += chunk
+              flushRender.schedule()
             },
           })
         } else {
           throw toolErr
         }
       }
+
+      flushRender.flush()
 
       if (!result.toolCalls || result.toolCalls.length === 0) {
         if (reply.content === '') reply.content = result.text
@@ -601,13 +827,13 @@ async function send(): Promise<void> {
       })
 
       for (const tc of result.toolCalls) {
-        const trace: ToolTraceItem = {
+        const trace: ToolTraceItem = reactive({
           id: `${tc.id}_${round}`,
           label: LOCAL_AI_TOOL_LABELS[tc.function.name] ?? tc.function.name,
           state: 'running',
-        }
+        })
         reply.toolTraces!.push(trace)
-        scrollToBottom()
+        scrollToBottom(false)
 
         try {
           const execRes = await dispatchLocalAiTool(tc.function.name, tc.function.arguments)
@@ -630,24 +856,34 @@ async function send(): Promise<void> {
             content: JSON.stringify({ error: toolRunErr?.message || '工具执行失败' }),
           })
         }
-        scrollToBottom()
+        scrollToBottom(false)
       }
     }
 
+    flushRender.flush()
     reply.pending = false
     if (reply.content.trim() === '' && (!reply.proposals || reply.proposals.length === 0)) {
       error.value = '模型未返回任何内容，请检查模型名称与 Key 配额。'
+    } else {
+      reply.suggestions = buildFollowUpSuggestions({
+        scope: 'local',
+        toolNames: (reply.toolTraces ?? []).map((tr) => tr.label),
+        answerText: reply.content,
+        userPrompt: question,
+      })
     }
   } catch (cause: any) {
+    flushRender.flush()
     reply.pending = false
     if (cause?.name !== 'AbortError') {
       error.value = cause?.message || '调用模型接口失败'
     }
   } finally {
+    flushRender.cancel()
     streaming.value = false
     controller = null
     persistHistory()
-    scrollToBottom()
+    scrollToBottom(false)
   }
 }
 
@@ -713,51 +949,172 @@ async function confirmRepair(): Promise<void> {
 
 watch(() => props.modelValue, (visible) => {
   if (visible) {
+    syncByokState()
     refreshLocalSnapshot().catch(() => undefined)
     onSyncKb(false).catch(() => undefined)
-    scrollToBottom()
+    isNearBottom.value = true
+    scrollToBottom(true)
   }
+})
+
+onMounted(() => {
+  window.addEventListener(BYOK_UPDATED_EVENT, syncByokState)
+})
+
+onBeforeUnmount(() => {
+  if (cooldownTimer) clearTimeout(cooldownTimer)
+  if (copyResetTimer) clearTimeout(copyResetTimer)
+  window.removeEventListener(BYOK_UPDATED_EVENT, syncByokState)
 })
 </script>
 
 <style scoped>
-.ai-card { width: 540px; max-width: 96vw; height: 100vh; }
-.ai-toolbar { background: var(--q-primary); color: #fff; }
-.subtitle-text { color: rgba(255, 255, 255, 0.8); }
+.ai-card { width: 540px; max-width: 92vw; height: 100vh; overflow: hidden; }
+.ai-toolbar { background: var(--q-primary); color: #fff; min-width: 0; }
+.ai-title-col { min-width: 0; flex: 1; }
+.subtitle-text { color: rgba(255, 255, 255, 0.85); }
+.ai-card :deep(.q-scrollarea__content) { width: 100% !important; max-width: 100% !important; box-sizing: border-box; }
 .settings-panel { background: rgba(15, 23, 42, 0.03); }
 .body--dark .settings-panel { background: rgba(255, 255, 255, 0.04); }
 .empty { padding: 24px 8px; text-align: center; }
-.message { display: flex; margin-bottom: 12px; }
+.message { display: flex; width: 100%; min-width: 0; margin-bottom: 12px; }
 .message.user { justify-content: flex-end; }
 .message.assistant { justify-content: flex-start; }
-.bubble { max-width: 88%; padding: 10px 12px; border-radius: 12px; word-break: break-word; }
-.bubble.user { background: var(--q-primary); color: #fff; border-bottom-right-radius: 4px; white-space: pre-wrap; }
-.bubble.assistant { background: #f1f5f9; color: #0f172a; border-bottom-left-radius: 4px; }
+.bubble { max-width: 96%; min-width: 0; padding: 10px 12px; border-radius: 12px; word-break: break-word; overflow-wrap: anywhere; box-sizing: border-box; overflow: hidden; }
+.bubble.user { max-width: 88%; background: var(--q-primary); color: #fff; border-bottom-right-radius: 4px; white-space: pre-wrap; }
+.bubble.assistant { width: 100%; max-width: 100%; background: #f1f5f9; color: #0f172a; border-bottom-left-radius: 4px; }
 .body--dark .bubble.assistant { background: #1e293b; color: #e2e8f0; }
-.tool-traces { border-bottom: 1px dashed rgba(148, 163, 184, 0.4); padding-bottom: 4px; color: #64748b; }
-.tool-trace-row { display: flex; align-items: center; gap: 2px; }
-.proposal-card { background: #fff; border-radius: 8px; }
-.body--dark .proposal-card { background: #0f172a; border-color: #334155; }
-.param-row { margin: 2px 0; }
-.md-body { line-height: 1.6; font-size: 13.5px; }
+
+.tool-traces { margin-bottom: 6px; }
+.tool-capsule {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: rgba(255, 255, 255, 0.65);
+  color: #475569;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.tool-capsule:hover { background: rgba(255, 255, 255, 0.95); }
+.body--dark .tool-capsule {
+  background: rgba(15, 23, 42, 0.55);
+  border-color: rgba(148, 163, 184, 0.3);
+  color: #cbd5e1;
+}
+.body--dark .tool-capsule:hover { background: rgba(15, 23, 42, 0.85); }
+.tool-capsule__text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-trace-list {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.04);
+  border: 1px dashed rgba(148, 163, 184, 0.4);
+  color: #475569;
+}
+.body--dark .tool-trace-list { background: rgba(15, 23, 42, 0.45); color: #cbd5e1; }
+.tool-trace-row { display: flex; align-items: center; gap: 2px; padding: 1px 0; }
+
+.msg-footer { display: flex; justify-content: flex-end; margin-top: 6px; padding-top: 4px; border-top: 1px solid rgba(148, 163, 184, 0.2); }
+.copy-full-btn { opacity: 0.78; font-size: 11.5px; }
+.copy-full-btn:hover { opacity: 1; }
+
+.md-body { line-height: 1.62; font-size: 13.5px; }
 .md-body :deep(p) { margin: 0 0 8px; }
 .md-body :deep(p:last-child) { margin-bottom: 0; }
 .md-body :deep(h1), .md-body :deep(h2), .md-body :deep(h3), .md-body :deep(h4) { margin: 10px 0 6px; font-weight: 600; line-height: 1.35; }
 .md-body :deep(h1) { font-size: 16px; }
 .md-body :deep(h2) { font-size: 15px; }
 .md-body :deep(h3) { font-size: 14px; }
-.md-body :deep(ul), .md-body :deep(ol) { margin: 4px 0 8px; padding-left: 18px; }
-.md-body :deep(li) { margin: 2px 0; }
-.md-body :deep(code) { padding: 1px 4px; border-radius: 4px; background: rgba(15, 23, 42, 0.08); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
-.body--dark .md-body :deep(code) { background: rgba(255, 255, 255, 0.12); }
-.md-body :deep(pre) { margin: 8px 0; padding: 10px; border-radius: 8px; background: #0f172a; color: #e2e8f0; overflow-x: auto; }
-.md-body :deep(pre code) { padding: 0; background: transparent; color: inherit; }
-.md-body :deep(blockquote) { margin: 6px 0; padding: 4px 10px; border-left: 3px solid var(--q-primary); background: rgba(15, 23, 42, 0.04); }
-.md-body :deep(table) { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 12.5px; }
-.md-body :deep(th), .md-body :deep(td) { border: 1px solid rgba(148, 163, 184, 0.4); padding: 4px 8px; text-align: left; }
-.md-body :deep(a) { color: var(--q-primary); text-decoration: underline; }
+.md-body :deep(ul), .md-body :deep(ol) { margin: 4px 0 8px; padding-left: 20px; }
+.md-body :deep(li) { margin: 3px 0; }
+.md-body :deep(code) { padding: 1px 5px; border-radius: 4px; background: rgba(15, 23, 42, 0.09); color: #0f172a; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.body--dark .md-body :deep(code) { background: rgba(255, 255, 255, 0.14); color: #f8fafc; }
+
+.md-body :deep(.md-code-block) { margin: 8px 0; border-radius: 8px; overflow: hidden; background: #0f172a; border: 1px solid rgba(148, 163, 184, 0.28); }
+.md-body :deep(.md-code-header) { display: flex; align-items: center; justify-content: space-between; padding: 4px 10px; background: #1e293b; color: #94a3b8; font-size: 11.5px; }
+.md-body :deep(.md-code-lang) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: lowercase; }
+.md-body :deep(.copy-code-btn) { border: 1px solid rgba(148, 163, 184, 0.35); background: transparent; color: #e2e8f0; border-radius: 4px; padding: 1px 8px; font-size: 11px; cursor: pointer; transition: all 0.15s ease; }
+.md-body :deep(.copy-code-btn:hover) { background: rgba(255, 255, 255, 0.12); }
+.md-body :deep(.copy-code-btn[data-copy-state='copied']) { border-color: #22c55e; color: #86efac; }
+.md-body :deep(.md-code-block pre) { margin: 0; padding: 10px 12px; background: transparent; color: #e2e8f0; overflow-x: auto; font-size: 12.2px; line-height: 1.5; }
+.md-body :deep(.md-code-block pre code) { padding: 0; background: transparent; color: inherit; }
+
+.md-body :deep(blockquote) { margin: 8px 0; padding: 6px 10px; border-left: 3px solid var(--q-primary); border-radius: 0 6px 6px 0; background: rgba(37, 99, 235, 0.06); color: #334155; }
+.body--dark .md-body :deep(blockquote) { background: rgba(59, 130, 246, 0.14); color: #cbd5e1; }
+
+.md-body :deep(.md-table-wrap) { width: 100%; overflow-x: auto; margin: 8px 0; border-radius: 6px; border: 1px solid rgba(148, 163, 184, 0.35); }
+.md-body :deep(table) { width: 100%; border-collapse: collapse; margin: 0; font-size: 12.5px; min-width: 260px; }
+.md-body :deep(th), .md-body :deep(td) { border-bottom: 1px solid rgba(148, 163, 184, 0.3); border-right: 1px solid rgba(148, 163, 184, 0.22); padding: 6px 9px; text-align: left; }
+.md-body :deep(th:last-child), .md-body :deep(td:last-child) { border-right: none; }
+.md-body :deep(th) { background: rgba(15, 23, 42, 0.06); font-weight: 600; }
+.md-body :deep(tbody tr:nth-child(even)) { background: rgba(15, 23, 42, 0.025); }
+.body--dark .md-body :deep(th) { background: rgba(255, 255, 255, 0.08); }
+.body--dark .md-body :deep(tbody tr:nth-child(even)) { background: rgba(255, 255, 255, 0.03); }
+
+.md-body :deep(a) { color: var(--q-primary); text-decoration: underline; word-break: break-all; }
+.body--dark .md-body :deep(a) { color: #93c5fd; }
+
+.action-groups { display: flex; flex-direction: column; gap: 8px; }
+.action-group__title { font-weight: 600; color: #475569; margin-bottom: 4px; }
+.body--dark .action-group__title { color: #94a3b8; }
+.action-group__btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.follow-up-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 6px; border-top: 1px dashed rgba(148, 163, 184, 0.35); }
+.follow-up-btn { font-size: 11.5px; }
+
 .typing { display: flex; align-items: center; }
-.compose { background: var(--q-card-background, #fff); }
+.compose { position: relative; background: var(--q-card-background, #fff); }
+.slash-menu {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: calc(100% - 8px);
+  z-index: 20;
+  max-height: 260px;
+  overflow-y: auto;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+  padding: 6px;
+}
+.body--dark .slash-menu {
+  background: #1e293b;
+  border-color: rgba(148, 163, 184, 0.3);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.slash-menu__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 8px 6px;
+  font-size: 11px;
+  color: #64748b;
+}
+.slash-menu__hint { font-size: 10.5px; opacity: 0.85; }
+.slash-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font-size: 12.5px;
+}
+.slash-item--active, .slash-item:hover { background: rgba(37, 99, 235, 0.1); }
+.body--dark .slash-item--active, .body--dark .slash-item:hover { background: rgba(59, 130, 246, 0.2); }
+.slash-item__icon { color: var(--q-primary); flex-shrink: 0; }
+.slash-item__cmd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; color: var(--q-primary); flex-shrink: 0; }
+.slash-item__title { font-weight: 500; flex-shrink: 0; }
+.slash-item__desc { color: #64748b; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.body--dark .slash-item__desc { color: #94a3b8; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .command-preview { padding: 6px 10px; border-radius: 6px; background: #f1f5f9; color: #0f172a; }
 .body--dark .command-preview { background: #1e293b; color: #e2e8f0; }

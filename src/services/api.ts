@@ -194,9 +194,10 @@ export const apiService = {
   // 认证相关
   // zone：未传时由后端按网关二级域名自动识别（如 gw.mynet.club -> 9007199254740991，
   // luoyueliang.mynet.club -> 对应租户）；若显式输入数字区 ID 或邀请码则覆盖。
-  async login(credentials: { email: string; password: string; device_name?: string; zone?: string }) {
+  async login(credentials: { email: string; password: string; device_name?: string; zone?: string; gatewayHost?: string }) {
     try {
       const zone = (credentials.zone || '').trim();
+      const gatewayHost = (credentials.gatewayHost || '').trim();
       const isZoneId = /^\d+$/.test(zone);
 
       const loginData: Record<string, unknown> = {
@@ -208,8 +209,16 @@ export const apiService = {
         loginData.invite_code = zone;
       }
 
-      const response = await api.post('/auth/login', loginData, isZoneId
-        ? { headers: { 'X-Tenant-ID': zone } }
+      const headers: Record<string, string> = {};
+      if (isZoneId) {
+        headers['X-Tenant-ID'] = zone;
+      }
+      if (gatewayHost) {
+        headers['X-Original-Host'] = gatewayHost;
+      }
+
+      const response = await api.post('/auth/login', loginData, Object.keys(headers).length > 0
+        ? { headers }
         : undefined);
 
       debug.log('🔧 [API] Raw login response:', response.data);

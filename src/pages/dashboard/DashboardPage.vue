@@ -1,331 +1,338 @@
 <template>
-  <q-page class="cloud-dashboard q-pa-md">
-    <div class="dashboard-shell">
-      <!-- 顶部标题栏（紧凑，与本机页视觉密度对齐） -->
-      <div class="dash-header row items-center justify-between q-mb-md">
-        <div>
-          <div class="dash-title">{{ $t('dashboard.title') }}</div>
-          <div class="dash-subtitle">
-            <span v-if="currentTenantName">网络区：{{ currentTenantName }}</span>
-            <span v-if="currentTenantName" class="q-mx-xs">·</span>
-            <span>最后更新 {{ lastUpdateText }}</span>
-          </div>
-        </div>
-        <div class="row items-center q-gutter-sm">
-          <q-btn
-            flat
-            dense
-            no-caps
-            color="grey-7"
-            icon="refresh"
-            :label="$t('common.refresh')"
-            :loading="pageLoading"
+  <q-page class="cloud-page-pad">
+    <div class="ui-page-shell cloud-dashboard">
+      <AppPageHeader
+        title="控制中心"
+        :subtitle="headerSubtitle"
+        :badge="currentTenantName || ''"
+        badge-tone="brand"
+      >
+        <template #actions>
+          <button
+            type="button"
+            class="ui-btn ui-btn--outline ui-btn--sm"
+            :disabled="pageLoading"
             @click="handleRefresh"
-          />
-          <q-btn
-            unelevated
-            dense
-            no-caps
-            color="primary"
-            icon="add"
-            :label="$t('nodes.createNode')"
-            to="/cloud/nodes/create"
-            class="q-px-md"
-          />
-        </div>
-      </div>
+          >
+            <q-spinner v-if="pageLoading" size="13px" />
+            <q-icon v-else name="refresh" size="15px" />
+            <span>{{ $t('common.refresh') }}</span>
+          </button>
+          <router-link to="/cloud/nodes/create" class="ui-btn ui-btn--primary ui-btn--sm">
+            <q-icon name="add" size="16px" />
+            <span>{{ $t('nodes.createNode') }}</span>
+          </router-link>
+        </template>
+      </AppPageHeader>
 
       <!-- 首次创建设备引导（仅 0 设备时展示） -->
-      <div v-if="!pageLoading && dashboardData.totalNodes === 0" class="empty-hero q-mb-md">
-        <div class="row items-center justify-between q-col-gutter-md">
-          <div class="col-12 col-sm">
-            <div class="text-subtitle1 text-weight-bold">{{ $t('workflow.createFirstDevice') }}</div>
-            <div class="text-body2 text-grey-7 q-mt-xs">{{ $t('workflow.automaticDefaults') }}</div>
-          </div>
-          <div class="col-auto">
-            <q-btn
-              unelevated
-              color="primary"
-              icon="add"
-              :label="$t('nodes.createNode')"
-              to="/cloud/nodes/create"
-            />
-          </div>
-        </div>
-      </div>
+      <AppNoticeBanner
+        v-if="!pageLoading && dashboardData.totalNodes === 0"
+        tone="info"
+        :message="$t('workflow.createFirstDevice')"
+        :detail="$t('workflow.automaticDefaults')"
+      >
+        <template #actions>
+          <router-link to="/cloud/nodes/create" class="ui-btn ui-btn--primary ui-btn--sm">
+            {{ $t('nodes.createNode') }}
+          </router-link>
+        </template>
+      </AppNoticeBanner>
 
-      <!-- 待关注事项集中条（仅存在异常或待处理时出现，不重复堆叠卡片） -->
-      <div v-if="attentionItems.length > 0" class="attention-bar q-mb-md">
-        <div class="attention-label">
-          <q-icon name="notifications_active" size="16px" />
-          <span>待关注</span>
-        </div>
-        <div class="attention-chips">
+      <!-- 待关注事项集中条 -->
+      <AppNoticeBanner
+        v-if="attentionItems.length > 0"
+        tone="warn"
+        message="待关注事项"
+      >
+        <div class="cloud-dash__attention">
+          <span class="cloud-dash__attention-label">待关注：</span>
           <button
             v-for="item in attentionItems"
             :key="item.key"
             type="button"
-            class="attention-chip"
-            :class="`attention-chip--${item.tone}`"
+            class="cloud-dash__chip"
+            :class="`cloud-dash__chip--${item.tone}`"
             @click="router.push(item.to)"
           >
-            <q-icon :name="item.icon" size="14px" />
+            <q-icon :name="item.icon" size="13px" />
             <span>{{ item.text }}</span>
-            <q-icon name="chevron_right" size="14px" class="chip-arrow" />
+            <q-icon name="chevron_right" size="13px" />
           </button>
         </div>
-      </div>
+      </AppNoticeBanner>
 
-      <!-- 第一行：4 张紧凑横向资产 KPI 卡 -->
-      <div class="row q-col-gutter-md q-mb-md">
-        <!-- 1. 我的设备 -->
-        <div class="col-12 col-sm-6 col-lg-3">
-          <div class="kpi-card" @click="router.push('/cloud/nodes')">
-            <div class="kpi-top">
-              <span class="kpi-label">我的设备</span>
-              <span class="kpi-icon kpi-icon--blue">
-                <q-icon name="devices" size="18px" />
-              </span>
-            </div>
-            <div class="kpi-value-row">
-              <span class="kpi-value">{{ dashboardData.onlineNodes }}</span>
-              <span class="kpi-denom">/ {{ dashboardData.totalNodes }} 在线</span>
-            </div>
-            <div class="kpi-foot">
-              <span class="status-dot" :class="dashboardData.onlineNodes > 0 ? 'dot--ok' : 'dot--muted'" />
+      <!-- 第一行：4 张资产 KPI 卡（快速入口直接融入各卡片底部） -->
+      <div class="cloud-dash__kpis">
+        <div class="ui-card cloud-dash__kpi" @click="router.push('/cloud/nodes')">
+          <div class="cloud-dash__kpi-top">
+            <span class="cloud-dash__kpi-label">我的设备</span>
+            <span class="cloud-dash__kpi-icon">
+              <q-icon name="devices" size="17px" />
+            </span>
+          </div>
+          <div class="cloud-dash__kpi-val-row">
+            <span class="cloud-dash__kpi-val ui-mono">{{ dashboardData.onlineNodes }}</span>
+            <span class="cloud-dash__kpi-denom">/ {{ dashboardData.totalNodes }} 在线</span>
+          </div>
+          <div class="cloud-dash__kpi-foot">
+            <span class="cloud-dash__kpi-status">
+              <span class="ui-dot" :class="dashboardData.onlineNodes > 0 ? 'ui-dot--ok' : 'ui-dot--muted'" />
               <span>在线率 {{ onlineRate }}%</span>
-            </div>
+            </span>
+            <router-link to="/cloud/nodes/create" class="cloud-dash__kpi-action" @click.stop>
+              + 新增设备
+            </router-link>
           </div>
         </div>
 
-        <!-- 2. 连接与路由 -->
-        <div class="col-12 col-sm-6 col-lg-3">
-          <div class="kpi-card" @click="router.push('/cloud/routes')">
-            <div class="kpi-top">
-              <span class="kpi-label">连接与路由</span>
-              <span class="kpi-icon kpi-icon--indigo">
-                <q-icon name="alt_route" size="18px" />
-              </span>
-            </div>
-            <div class="kpi-value-row">
-              <span class="kpi-value">{{ dashboardData.activeRoutes }}</span>
-              <span class="kpi-denom">活跃路由</span>
-            </div>
-            <div class="kpi-foot">
-              <span v-if="pendingConnections.length > 0" class="text-warning text-weight-medium">
-                {{ pendingConnections.length }} 个待处理连接申请
-              </span>
-              <span v-else>已连对端 {{ dashboardData.totalRoutes }} 台</span>
-            </div>
+        <div class="ui-card cloud-dash__kpi" @click="router.push('/cloud/routes')">
+          <div class="cloud-dash__kpi-top">
+            <span class="cloud-dash__kpi-label">连接与路由</span>
+            <span class="cloud-dash__kpi-icon">
+              <q-icon name="alt_route" size="17px" />
+            </span>
+          </div>
+          <div class="cloud-dash__kpi-val-row">
+            <span class="cloud-dash__kpi-val ui-mono">{{ dashboardData.activeRoutes }}</span>
+            <span class="cloud-dash__kpi-denom">活跃路由</span>
+          </div>
+          <div class="cloud-dash__kpi-foot">
+            <span v-if="pendingConnections.length > 0" class="cloud-dash__warn">
+              {{ pendingConnections.length }} 条待审批
+            </span>
+            <span v-else>已连 {{ dashboardData.totalRoutes }} 台</span>
+            <router-link to="/cloud/routes/create" class="cloud-dash__kpi-action" @click.stop>
+              发起连接
+            </router-link>
           </div>
         </div>
 
-        <!-- 3. IP 资源 -->
-        <div class="col-12 col-sm-6 col-lg-3">
-          <div class="kpi-card" @click="router.push('/cloud/ip-resources')">
-            <div class="kpi-top">
-              <span class="kpi-label">IP 资源</span>
-              <span class="kpi-icon kpi-icon--teal">
-                <q-icon name="layers" size="18px" />
-              </span>
-            </div>
-            <div class="kpi-value-row">
-              <span class="kpi-value">{{ ipStats.allocated_pools }}</span>
-              <span class="kpi-denom">/ {{ ipStats.user_quota || 3 }} 资源包</span>
-            </div>
-            <div class="kpi-foot">
-              <span v-if="ipStats.blocked_by === 'quota'" class="text-negative text-weight-medium">
-                配额已满 · 可扩容
-              </span>
-              <span v-else-if="ipStats.blocked_by === 'platform'" class="text-negative text-weight-medium">
-                平台维护停用
-              </span>
-              <span v-else>
-                已用 {{ ipStats.allocated_ips }} / {{ ipStats.total_ips }} IP
-              </span>
-            </div>
+        <div class="ui-card cloud-dash__kpi" @click="router.push('/cloud/ip-resources')">
+          <div class="cloud-dash__kpi-top">
+            <span class="cloud-dash__kpi-label">IP 资源</span>
+            <span class="cloud-dash__kpi-icon">
+              <q-icon name="layers" size="17px" />
+            </span>
+          </div>
+          <div class="cloud-dash__kpi-val-row">
+            <span class="cloud-dash__kpi-val ui-mono">{{ ipStats.allocated_pools }}</span>
+            <span class="cloud-dash__kpi-denom">/ {{ ipStats.user_quota || 3 }} 资源包</span>
+          </div>
+          <div class="cloud-dash__kpi-foot">
+            <span v-if="ipStats.blocked_by === 'quota'" class="cloud-dash__err">配额已满</span>
+            <span v-else-if="ipStats.blocked_by === 'platform'" class="cloud-dash__err">平台维护中</span>
+            <span v-else>已用 {{ ipStats.allocated_ips }}/{{ ipStats.total_ips }} IP</span>
+            <router-link to="/cloud/ip-resources" class="cloud-dash__kpi-action" @click.stop>
+              管理资源包
+            </router-link>
           </div>
         </div>
 
-        <!-- 4. 网络加速 -->
-        <div class="col-12 col-sm-6 col-lg-3">
-          <div class="kpi-card" @click="router.push('/cloud/utc/nodes')">
-            <div class="kpi-top">
-              <span class="kpi-label">网络加速</span>
-              <span class="kpi-icon kpi-icon--amber">
-                <q-icon name="speed" size="18px" />
-              </span>
-            </div>
-            <div class="kpi-value-row">
-              <span class="kpi-value">{{ utcSummary.effective }}</span>
-              <span class="kpi-denom">/ {{ utcSummary.total }} 已生效</span>
-            </div>
-            <div class="kpi-foot">
-              <span v-if="utcSummary.blockedLabel" class="text-warning text-weight-medium">
-                {{ utcSummary.blockedLabel }}
-              </span>
-              <span v-else-if="utcSummary.total === 0">暂未开启加速节点</span>
-              <span v-else>UTC 加速通道正常</span>
-            </div>
+        <div class="ui-card cloud-dash__kpi" @click="router.push('/cloud/utc/nodes')">
+          <div class="cloud-dash__kpi-top">
+            <span class="cloud-dash__kpi-label">加速与服务</span>
+            <span class="cloud-dash__kpi-icon">
+              <q-icon name="speed" size="17px" />
+            </span>
+          </div>
+          <div class="cloud-dash__kpi-val-row">
+            <span class="cloud-dash__kpi-val ui-mono">{{ utcSummary.effective }}</span>
+            <span class="cloud-dash__kpi-denom">/ {{ utcSummary.total }} 已生效</span>
+          </div>
+          <div class="cloud-dash__kpi-foot">
+            <span v-if="utcSummary.blockedLabel" class="cloud-dash__warn">{{ utcSummary.blockedLabel }}</span>
+            <span v-else-if="utcSummary.total === 0">暂未开启</span>
+            <span v-else>通道正常</span>
+            <router-link to="/cloud/utc/nodes" class="cloud-dash__kpi-action" @click.stop>
+              配置加速
+            </router-link>
           </div>
         </div>
       </div>
 
-      <!-- 第二行：核心工作区（左：我的设备速览，右：好友协作 + 快捷入口） -->
-      <div class="row q-col-gutter-md">
-        <!-- 左栏：我的设备速览 -->
-        <div class="col-12 col-lg-8">
-          <div class="panel-card">
-            <div class="panel-head">
-              <div class="panel-title">
-                <q-icon name="devices" size="18px" class="q-mr-xs text-primary" />
-                <span>我的设备</span>
-                <span class="panel-count">{{ dashboardData.totalNodes }}</span>
-              </div>
-              <q-btn
-                flat
-                dense
-                no-caps
-                size="sm"
-                color="primary"
-                label="查看全部"
-                icon-right="arrow_forward"
-                to="/cloud/nodes"
-              />
+      <!-- 第二行：左 2/3 部分节点速览 + 右 1/3 社交信息 / 社区群 / AI 机器人 BYO 引导 -->
+      <div class="cloud-dash__main">
+        <section class="ui-card cloud-dash__panel">
+          <div class="ui-table-toolbar">
+            <div class="cloud-dash__panel-title">
+              <span>我的设备</span>
+              <span class="ui-pill ui-pill--muted">{{ dashboardData.totalNodes }}</span>
             </div>
+            <router-link to="/cloud/nodes" class="ui-btn ui-btn--ghost ui-btn--sm">
+              <span>查看全部</span>
+              <q-icon name="arrow_forward" size="14px" />
+            </router-link>
+          </div>
 
-            <div v-if="pageLoading && sortedNodes.length === 0" class="q-pa-lg text-center">
-              <q-spinner color="primary" size="28px" />
-            </div>
+          <div v-if="pageLoading && sortedNodes.length === 0" class="cloud-dash__center">
+            <q-spinner color="primary" size="26px" />
+          </div>
 
-            <div v-else-if="sortedNodes.length === 0" class="panel-empty">
-              <q-icon name="devices_other" size="36px" color="grey-5" />
-              <div class="text-body2 text-grey-6 q-mt-sm">当前网络区还没有设备</div>
-              <q-btn
-                outline
-                dense
-                no-caps
-                color="primary"
-                label="立即创建"
-                to="/cloud/nodes/create"
-                class="q-mt-sm"
-              />
-            </div>
+          <div v-else-if="sortedNodes.length === 0" class="cloud-dash__center">
+            <div class="cloud-dash__muted">当前网络区还没有设备</div>
+            <router-link to="/cloud/nodes/create" class="ui-btn ui-btn--outline ui-btn--sm q-mt-sm">
+              立即创建
+            </router-link>
+          </div>
 
-            <div v-else class="device-list">
-              <div
+          <table v-else class="ui-table">
+            <thead>
+              <tr>
+                <th>设备名称</th>
+                <th>虚拟 IP</th>
+                <th>状态</th>
+                <th class="col-actions">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
                 v-for="node in sortedNodes"
                 :key="node.id"
-                class="device-row"
+                class="cloud-dash__row"
                 @click="router.push(`/cloud/nodes/${node.id}`)"
               >
-                <div class="device-main">
-                  <span class="status-dot" :class="nodeStatusDotClass(node.node_status)" />
-                  <div class="device-info">
-                    <div class="device-name ellipsis">{{ node.node_name || `节点 ${node.id}` }}</div>
-                    <div class="device-meta mono">
-                      <span>{{ formatNodeIp(node) }}</span>
-                      <span v-if="node.last_seen" class="q-ml-sm">· {{ formatSeen(node.last_seen) }}</span>
-                    </div>
-                  </div>
-                </div>
-                <div class="device-right">
-                  <span class="node-status-pill" :class="nodeStatusPillClass(node.node_status)">
+                <td>
+                  <div class="cloud-dash__name">{{ node.node_name || `节点 ${node.id}` }}</div>
+                  <div v-if="node.last_seen" class="cloud-dash__muted">最近活跃 {{ formatSeen(node.last_seen) }}</div>
+                </td>
+                <td class="ui-mono">{{ formatNodeIp(node) }}</td>
+                <td>
+                  <span class="ui-pill" :class="nodeStatusPillClass(node.node_status)">
+                    <span class="ui-dot" :class="nodeStatusDotClass(node.node_status)" />
                     {{ nodeStatusText(node.node_status) }}
                   </span>
-                  <q-icon name="chevron_right" size="18px" class="row-arrow" />
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+                </td>
+                <td class="col-actions">
+                  <button
+                    type="button"
+                    class="ui-btn ui-btn--ghost ui-btn--sm"
+                    @click.stop="router.push(`/cloud/nodes/${node.id}`)"
+                  >
+                    详情
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
 
-        <!-- 右栏：好友协作摘要 + 快捷操作 -->
-        <div class="col-12 col-lg-4 column q-gutter-md">
-          <!-- 好友与协作摘要 -->
-          <div class="panel-card">
-            <div class="panel-head">
-              <div class="panel-title">
-                <q-icon name="people" size="18px" class="q-mr-xs text-primary" />
-                <span>好友与协作</span>
-              </div>
-              <q-btn
-                flat
-                dense
-                no-caps
-                size="sm"
-                color="primary"
-                label="进入好友"
-                to="/cloud/social/friends"
-              />
+        <!-- 右栏：社交协作 + 电报/微信群 + AI 机器人 BYO 引导 -->
+        <div class="cloud-dash__side">
+          <!-- 1. 好友与协作 -->
+          <section class="ui-card cloud-dash__panel">
+            <div class="ui-table-toolbar">
+              <div class="cloud-dash__panel-title">好友与协作</div>
+              <router-link to="/cloud/social/friends" class="ui-btn ui-btn--ghost ui-btn--sm">
+                进入好友
+              </router-link>
             </div>
-
-            <div class="social-stats-row">
-              <div class="social-stat" @click="router.push('/cloud/social/friends')">
-                <div class="social-stat__val">{{ socialSummary.friendsCount }}</div>
-                <div class="social-stat__lbl">好友</div>
+            <div class="cloud-dash__social-stats">
+              <div class="cloud-dash__social-item" @click="router.push('/cloud/social/friends')">
+                <div class="cloud-dash__social-val ui-mono">{{ socialSummary.friendsCount }}</div>
+                <div class="cloud-dash__muted">好友</div>
               </div>
-              <div class="social-stat-divider" />
-              <div class="social-stat" @click="router.push('/cloud/social/requests')">
+              <div class="cloud-dash__social-sep" />
+              <div class="cloud-dash__social-item" @click="router.push('/cloud/social/requests')">
                 <div
-                  class="social-stat__val"
-                  :class="{ 'text-warning': socialSummary.pendingRequests > 0 }"
+                  class="cloud-dash__social-val ui-mono"
+                  :class="{ 'cloud-dash__warn': socialSummary.pendingRequests > 0 }"
                 >
                   {{ socialSummary.pendingRequests }}
                 </div>
-                <div class="social-stat__lbl">待处理申请</div>
+                <div class="cloud-dash__muted">待处理申请</div>
               </div>
             </div>
-
-            <div class="row q-gutter-xs q-pa-sm q-pt-none">
-              <q-btn
-                outline
-                dense
-                no-caps
-                size="sm"
-                color="primary"
-                icon="hub"
-                label="发起连接"
-                to="/cloud/routes/create"
-                class="col"
-              />
-              <q-btn
-                outline
-                dense
-                no-caps
-                size="sm"
-                color="grey-7"
-                icon="send"
-                label="邀请码"
-                to="/cloud/social/invitations"
-                class="col"
-              />
+            <div class="cloud-dash__social-actions">
+              <router-link to="/cloud/routes/create" class="ui-btn ui-btn--outline ui-btn--sm cloud-dash__flex1">
+                发起连接
+              </router-link>
+              <router-link to="/cloud/social/invitations" class="ui-btn ui-btn--outline ui-btn--sm cloud-dash__flex1">
+                邀请码
+              </router-link>
             </div>
-          </div>
+          </section>
 
-          <!-- 快捷入口 2×2 -->
-          <div class="panel-card">
-            <div class="panel-head">
-              <div class="panel-title">
-                <q-icon name="bolt" size="18px" class="q-mr-xs text-primary" />
-                <span>快捷入口</span>
-              </div>
+          <!-- 2. 社区交流（Telegram + 微信群） -->
+          <section class="ui-card cloud-dash__panel">
+            <div class="ui-table-toolbar">
+              <div class="cloud-dash__panel-title">社区与交流</div>
+              <span class="ui-pill ui-pill--muted">官方社群</span>
             </div>
-            <div class="quick-grid">
-              <button
-                v-for="act in quickActions"
-                :key="act.to"
-                type="button"
-                class="quick-tile"
-                @click="router.push(act.to)"
+            <div class="cloud-dash__community-list">
+              <a
+                href="https://t.me/+QjdreEYp2ZRkMjc1"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="cloud-dash__community-row"
               >
-                <q-icon :name="act.icon" size="20px" class="quick-tile__icon" />
-                <span class="quick-tile__label">{{ act.label }}</span>
+                <span class="cloud-dash__community-icon">
+                  <q-icon name="send" size="16px" />
+                </span>
+                <div class="cloud-dash__community-body">
+                  <div class="cloud-dash__community-name">Telegram 交流群</div>
+                  <div class="cloud-dash__muted">版本发布、技术讨论与故障互助</div>
+                </div>
+                <q-icon name="open_in_new" size="15px" class="cloud-dash__muted" />
+              </a>
+
+              <button
+                type="button"
+                class="cloud-dash__community-row"
+                @click="wechatDialogOpen = true"
+              >
+                <span class="cloud-dash__community-icon">
+                  <q-icon name="forum" size="16px" />
+                </span>
+                <div class="cloud-dash__community-body">
+                  <div class="cloud-dash__community-name">微信交流群</div>
+                  <div class="cloud-dash__muted">查看扫码入群方式与群内答疑</div>
+                </div>
+                <q-icon name="qr_code_2" size="16px" class="cloud-dash__muted" />
               </button>
             </div>
-          </div>
+          </section>
+
         </div>
       </div>
+
+      <!-- 微信交流群弹窗 -->
+      <q-dialog v-model="wechatDialogOpen">
+        <div class="dash-modal">
+          <div class="dash-modal__head">
+            <div>
+              <h2 class="dash-modal__title">加入 MyNet 微信交流群</h2>
+              <div class="cloud-dash__muted">获取最新内测通知、OpenWrt / 桌面端配置交流</div>
+            </div>
+            <button type="button" class="ui-btn ui-btn--ghost dash-modal__close" @click="wechatDialogOpen = false">
+              <q-icon name="close" size="18px" />
+            </button>
+          </div>
+          <div class="dash-modal__body">
+            <div class="dash-modal__qr-box">
+              <q-icon name="qr_code_2" size="48px" class="cloud-dash__muted" />
+              <div class="dash-modal__qr-title">微信群二维码定期更新</div>
+              <div class="cloud-dash__muted">
+                为防止群二维码过期，可通过官网文档或 Telegram 群置顶消息获取最新微信入群码。
+              </div>
+            </div>
+          </div>
+          <div class="dash-modal__foot">
+            <a
+              href="https://t.me/+QjdreEYp2ZRkMjc1"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="ui-btn ui-btn--outline ui-btn--sm"
+            >
+              前往 Telegram 群
+            </a>
+            <button type="button" class="ui-btn ui-btn--primary ui-btn--sm" @click="wechatDialogOpen = false">
+              知道了
+            </button>
+          </div>
+        </div>
+      </q-dialog>
+
     </div>
   </q-page>
 </template>
@@ -340,6 +347,8 @@ import { utcService } from '../../services/utc/utcService'
 import { socialService } from '../../services/social/socialService'
 import { formatRelativeTime } from '../../utils/dateFormat'
 import { NODE_STATUS, type Node } from '../../types/node'
+import AppPageHeader from '../../components/ui/AppPageHeader.vue'
+import AppNoticeBanner from '../../components/ui/AppNoticeBanner.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -357,14 +366,17 @@ const { statistics: ipStats, fetchStatistics } = useIPPools()
 
 const extraLoading = ref(false)
 const pageLoading = computed(() => isLoading.value || extraLoading.value)
-
 const currentTenantName = computed(() => authStore.currentTenant?.name || '')
+
+const wechatDialogOpen = ref(false)
 
 const lastUpdateText = computed(() => {
   const d = dashboardData.value.lastUpdate
   if (!d) return '—'
   return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
 })
+
+const headerSubtitle = computed(() => `当前网络区资产与状态概览 · 最后更新 ${lastUpdateText.value}`)
 
 const utcSummary = reactive({
   total: 0,
@@ -376,13 +388,6 @@ const socialSummary = reactive({
   friendsCount: 0,
   pendingRequests: 0
 })
-
-const quickActions = [
-  { label: '新增设备', icon: 'add_circle_outline', to: '/cloud/nodes/create' },
-  { label: '发起连接', icon: 'alt_route', to: '/cloud/routes/create' },
-  { label: 'IP 资源包', icon: 'layers', to: '/cloud/ip-resources' },
-  { label: '服务与出口', icon: 'apps', to: '/cloud/services' }
-]
 
 const attentionItems = computed(() => {
   const items: Array<{ key: string; icon: string; text: string; tone: 'warn' | 'err'; to: string }> = []
@@ -428,7 +433,6 @@ const attentionItems = computed(() => {
   return items
 })
 
-// 按在线 > 离线 > 未配置排序，最多展示 6 台
 const sortedNodes = computed(() => {
   const weight = (status: number) => {
     if (status === NODE_STATUS.ONLINE) return 0
@@ -466,15 +470,15 @@ function nodeStatusText(status: number): string {
 }
 
 function nodeStatusDotClass(status: number): string {
-  if (status === NODE_STATUS.ONLINE) return 'dot--ok'
-  if (status === NODE_STATUS.ENABLED) return 'dot--warn'
-  return 'dot--muted'
+  if (status === NODE_STATUS.ONLINE) return 'ui-dot--ok'
+  if (status === NODE_STATUS.ENABLED) return 'ui-dot--warn'
+  return 'ui-dot--muted'
 }
 
 function nodeStatusPillClass(status: number): string {
-  if (status === NODE_STATUS.ONLINE) return 'pill--ok'
-  if (status === NODE_STATUS.ENABLED) return 'pill--warn'
-  return 'pill--muted'
+  if (status === NODE_STATUS.ONLINE) return 'ui-pill--ok'
+  if (status === NODE_STATUS.ENABLED) return 'ui-pill--warn'
+  return 'ui-pill--muted'
 }
 
 async function fetchSecondaryAssets() {
@@ -512,60 +516,19 @@ onMounted(() => {
 </script>
 
 <style lang="scss" scoped>
-.dashboard-shell {
-  max-width: 1280px;
-  margin: 0 auto;
-  width: 100%;
-}
-
-.dash-title {
-  font-size: 20px;
-  font-weight: 700;
-  color: #0f172a;
-  line-height: 1.3;
-}
-
-.dash-subtitle {
-  font-size: 12.5px;
-  color: #64748b;
-  margin-top: 2px;
-}
-
-.empty-hero {
-  padding: 18px 20px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%);
-  border: 1px solid #bfdbfe;
-}
-
-.attention-bar {
+.cloud-dash__attention {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-}
-
-.attention-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: #b45309;
-  flex-shrink: 0;
-}
-
-.attention-chips {
-  display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-.attention-chip {
+.cloud-dash__attention-label {
+  font-weight: 700;
+  font-size: 12.5px;
+}
+
+.cloud-dash__chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -573,150 +536,224 @@ onMounted(() => {
   padding: 0 10px;
   border-radius: 999px;
   font-size: 12px;
-  font-weight: 500;
-  border: 1px solid transparent;
+  font-weight: 600;
+  border: 1px solid var(--ui-border-strong);
+  background: var(--ui-bg-surface);
+  color: var(--ui-text-primary);
   cursor: pointer;
-  transition: transform 0.12s ease, background-color 0.15s ease;
-
-  &:hover {
-    transform: translateY(-1px);
-  }
 
   &--err {
-    background: #fef2f2;
-    border-color: #fecaca;
-    color: #b91c1c;
+    color: var(--ui-err-text);
+    border-color: rgba(220, 38, 38, 0.35);
   }
 
   &--warn {
-    background: #ffffff;
-    border-color: #fcd34d;
-    color: #92400e;
-  }
-
-  .chip-arrow {
-    opacity: 0.7;
+    color: var(--ui-warn-text);
+    border-color: rgba(217, 119, 6, 0.35);
   }
 }
 
-.kpi-card {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 16px;
+.cloud-dash__kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.cloud-dash__kpi {
+  margin-bottom: 0;
+  padding: 15px 16px 13px;
   cursor: pointer;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+  transition: border-color 0.15s ease;
 
   &:hover {
-    border-color: #93c5fd;
-    box-shadow: 0 4px 14px rgba(37, 99, 235, 0.08);
-    transform: translateY(-1px);
+    border-color: var(--ui-accent-border);
   }
 }
 
-.kpi-top {
+.cloud-dash__kpi-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 
-.kpi-label {
-  font-size: 13px;
-  font-weight: 500;
-  color: #64748b;
+.cloud-dash__kpi-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ui-text-muted);
 }
 
-.kpi-icon {
-  width: 32px;
-  height: 32px;
+.cloud-dash__kpi-icon {
+  width: 30px;
+  height: 30px;
   border-radius: 8px;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-
-  &--blue { background: #eff6ff; color: #2563eb; }
-  &--indigo { background: #eef2ff; color: #4f46e5; }
-  &--teal { background: #f0fdfa; color: #0f766e; }
-  &--amber { background: #fffbeb; color: #d97706; }
 }
 
-.kpi-value-row {
+.cloud-dash__kpi-val-row {
   display: flex;
   align-items: baseline;
   gap: 6px;
   margin-top: 10px;
 }
 
-.kpi-value {
-  font-size: 26px;
+.cloud-dash__kpi-val {
+  font-size: 24px;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--ui-text-primary);
   line-height: 1.1;
 }
 
-.kpi-denom {
-  font-size: 12.5px;
-  color: #64748b;
-}
-
-.kpi-foot {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 8px;
+.cloud-dash__kpi-denom {
   font-size: 12px;
-  color: #64748b;
+  color: var(--ui-text-muted);
 }
 
-.panel-card {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  overflow: hidden;
-}
-
-.panel-head {
+.cloud-dash__kpi-foot {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--ui-border-subtle);
+  font-size: 12px;
+  color: var(--ui-text-muted);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
-  border-bottom: 1px solid #f1f5f9;
+  gap: 8px;
 }
 
-.panel-title {
+.cloud-dash__kpi-status {
   display: inline-flex;
   align-items: center;
+  gap: 5px;
+}
+
+.cloud-dash__kpi-action {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-accent);
+  text-decoration: none;
+  white-space: nowrap;
+
+  &:hover {
+    color: var(--ui-accent-hover);
+    text-decoration: underline;
+  }
+}
+
+.cloud-dash__main {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.cloud-dash__panel {
+  overflow: hidden;
+}
+
+.cloud-dash__panel-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-size: 14px;
-  font-weight: 600;
-  color: #0f172a;
+  font-weight: 700;
+  color: var(--ui-text-primary);
 }
 
-.panel-count {
-  margin-left: 6px;
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: #f1f5f9;
-  color: #475569;
-}
-
-.panel-empty {
-  padding: 36px 16px;
+.cloud-dash__center {
+  padding: 36px 20px;
   text-align: center;
 }
 
-.device-list {
+.cloud-dash__row {
+  cursor: pointer;
+}
+
+.cloud-dash__name {
+  font-weight: 600;
+  color: var(--ui-text-primary);
+}
+
+.cloud-dash__muted {
+  font-size: 12px;
+  color: var(--ui-text-muted);
+}
+
+.cloud-dash__warn {
+  color: var(--ui-warn-text);
+  font-weight: 600;
+}
+
+.cloud-dash__err {
+  color: var(--ui-err-text);
+  font-weight: 600;
+}
+
+.cloud-dash__side {
   display: flex;
   flex-direction: column;
 }
 
-.device-row {
+.cloud-dash__social-stats {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  padding: 14px 16px;
+}
+
+.cloud-dash__social-item {
+  flex: 1;
+  text-align: center;
+  cursor: pointer;
+  padding: 4px 0;
+  border-radius: 8px;
+
+  &:hover {
+    background: var(--ui-bg-hover);
+  }
+}
+
+.cloud-dash__social-val {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ui-text-primary);
+}
+
+.cloud-dash__social-sep {
+  width: 1px;
+  height: 28px;
+  background: var(--ui-border);
+}
+
+.cloud-dash__social-actions {
+  display: flex;
+  gap: 8px;
+  padding: 0 16px 14px;
+}
+
+.cloud-dash__flex1 {
+  flex: 1;
+}
+
+.cloud-dash__community-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.cloud-dash__community-row {
+  width: 100%;
   padding: 12px 16px;
-  border-bottom: 1px solid #f1f5f9;
+  border: none;
+  border-bottom: 1px solid var(--ui-border-subtle);
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-align: left;
+  text-decoration: none;
   cursor: pointer;
   transition: background-color 0.12s ease;
 
@@ -725,194 +762,124 @@ onMounted(() => {
   }
 
   &:hover {
-    background: #f8fafc;
+    background: var(--ui-bg-hover);
   }
 }
 
-.device-main {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.device-info {
-  min-width: 0;
-}
-
-.device-name {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: #0f172a;
-}
-
-.device-meta {
-  font-size: 12px;
-  color: #64748b;
-  margin-top: 2px;
-}
-
-.device-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
-
-  &.dot--ok { background: #16a34a; }
-  &.dot--warn { background: #f59e0b; }
-  &.dot--muted { background: #cbd5e1; }
-}
-
-.node-status-pill {
-  font-size: 11.5px;
-  font-weight: 500;
-  padding: 2px 8px;
-  border-radius: 999px;
-
-  &.pill--ok { background: #dcfce7; color: #166534; }
-  &.pill--warn { background: #fef3c7; color: #92400e; }
-  &.pill--muted { background: #f1f5f9; color: #475569; }
-}
-
-.row-arrow {
-  color: #94a3b8;
-}
-
-.social-stats-row {
-  display: flex;
-  align-items: center;
-  padding: 14px 16px;
-}
-
-.social-stat {
-  flex: 1;
-  text-align: center;
-  cursor: pointer;
-  padding: 4px 0;
+.cloud-dash__community-icon {
+  width: 32px;
+  height: 32px;
   border-radius: 8px;
-  transition: background-color 0.12s ease;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
 
-  &:hover {
-    background: #f8fafc;
-  }
+.cloud-dash__community-body {
+  flex: 1;
+  min-width: 0;
+}
 
-  &__val {
-    font-size: 22px;
-    font-weight: 700;
-    color: #0f172a;
-    line-height: 1.2;
-  }
+.cloud-dash__community-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ui-text-primary);
+}
 
-  &__lbl {
-    font-size: 12px;
-    color: #64748b;
-    margin-top: 2px;
+.cloud-dash__byo-body {
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cloud-dash__byo-model {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ui-text-secondary);
+
+  strong {
+    color: var(--ui-text-primary);
   }
 }
 
-.social-stat-divider {
-  width: 1px;
+.cloud-dash__byo-btn {
+  width: 100%;
+}
+
+.dash-modal {
+  width: 440px;
+  max-width: calc(100vw - 32px);
+  background: var(--ui-bg-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: 14px;
+  box-shadow: var(--ui-shadow-modal);
+  overflow: hidden;
+}
+
+.dash-modal__head {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--ui-border);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dash-modal__title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ui-text-primary);
+}
+
+.dash-modal__close {
+  width: 30px;
   height: 30px;
-  background: #e2e8f0;
+  padding: 0;
 }
 
-.quick-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
-  padding: 12px;
+.dash-modal__body {
+  padding: 18px 20px;
 }
 
-.quick-tile {
+.dash-modal__qr-box {
+  padding: 24px 16px;
+  border-radius: 10px;
+  background: var(--ui-bg-canvas);
+  border: 1px dashed var(--ui-border-strong);
+  text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 14px 8px;
-  border-radius: 10px;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
-  color: #334155;
-  cursor: pointer;
-  transition: all 0.15s ease;
-
-  &:hover {
-    border-color: #93c5fd;
-    background: #eff6ff;
-    color: #1d4ed8;
-  }
-
-  &__icon {
-    color: #2563eb;
-  }
-
-  &__label {
-    font-size: 12.5px;
-    font-weight: 500;
-  }
+  gap: 8px;
 }
 
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+.dash-modal__qr-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ui-text-primary);
 }
 
-.body--dark {
-  .dash-title,
-  .kpi-value,
-  .panel-title,
-  .device-name,
-  .social-stat__val {
-    color: #f8fafc;
+.dash-modal__foot {
+  padding: 12px 20px;
+  border-top: 1px solid var(--ui-border);
+  background: var(--ui-bg-canvas);
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 960px) {
+  .cloud-dash__kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .dash-subtitle,
-  .kpi-label,
-  .kpi-denom,
-  .kpi-foot,
-  .device-meta,
-  .social-stat__lbl {
-    color: #94a3b8;
-  }
-
-  .kpi-card,
-  .panel-card {
-    background: #0f172a;
-    border-color: #1e293b;
-  }
-
-  .panel-head,
-  .device-row {
-    border-color: #1e293b;
-  }
-
-  .device-row:hover,
-  .social-stat:hover {
-    background: #1e293b;
-  }
-
-  .quick-tile {
-    background: #1e293b;
-    border-color: #334155;
-    color: #e2e8f0;
-
-    &:hover {
-      border-color: #3b82f6;
-      background: rgba(59, 130, 246, 0.16);
-      color: #93c5fd;
-    }
-  }
-
-  .attention-bar {
-    background: rgba(245, 158, 11, 0.12);
-    border-color: rgba(245, 158, 11, 0.3);
+  .cloud-dash__main {
+    grid-template-columns: 1fr;
   }
 }
 </style>

@@ -131,6 +131,15 @@ export async function streamUserAiChat(options: {
     throw error
   }
 
+  // 通道未接线时（mynetd 无 /gui/ai-stream 路由、SPA 兜底回 HTML，或服务端引擎 410）
+  // 不能落成「空回答」，按“Node 未部署”抛 503 让调用方退同步 ask（shouldFallback(503)）。
+  const contentType = response.headers.get('content-type') ?? ''
+  if (contentType.includes('text/html')) {
+    const error = new Error('AI 流式通道未接线') as Error & { status?: number }
+    error.status = 503
+    throw error
+  }
+
   const reader = response.body?.getReader()
   if (!reader) {
     throw new Error('AI 服务未返回可读流')
@@ -142,8 +151,10 @@ export async function streamUserAiChat(options: {
   let text = ''
   let conversationId: number | null = options.conversationId ?? null
   let streamError: string | null = null
+  let sawFrame = false
 
   const handle = (events: AiStreamEvent[]): void => {
+    if (events.length > 0) sawFrame = true
     for (const event of events) {
       options.onEvent?.(event)
 
@@ -196,6 +207,13 @@ export async function streamUserAiChat(options: {
   }
   handle(parser.push(decoder.decode()))
   handle(parser.flush())
+
+  // 一帧都没有（空响应/非数据流垃圾）同样按“通道未接线”处理，避免落成 errorGeneric。
+  if (!sawFrame && text === '' && streamError === null) {
+    const error = new Error('AI 流式通道未返回数据') as Error & { status?: number }
+    error.status = 503
+    throw error
+  }
 
   return { text, conversationId, tools, error: streamError }
 }

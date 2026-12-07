@@ -1,158 +1,310 @@
 <template>
-  <div class="local-diagnostics">
-    <div class="row items-center q-mb-sm">
-      <div class="text-h5">诊断</div>
-      <q-space />
-      <span v-if="lastRun" class="text-caption text-grey-7 q-mr-sm">最近运行 {{ lastRun }}</span>
-      <q-btn class="q-mr-sm" color="primary" unelevated dense icon="smart_toy" label="AI 排障" @click="aiOpen = true" />
-      <q-btn outline color="primary" dense label="全部重跑" :loading="busy" @click="runAll" />
-    </div>
+  <div class="ui-page-shell local-diag">
+    <AppPageHeader
+      title="故障诊断"
+      subtitle="执行健康检查、配置一致性校验、运行事实核查与受控修复动作"
+      :badge="lastRun ? `最近运行 ${lastRun}` : ''"
+      badge-tone="muted"
+    >
+      <template #actions>
+        <button
+          type="button"
+          class="ui-btn ui-btn--primary ui-btn--sm"
+          @click="aiOpen = true"
+        >
+          <q-icon name="smart_toy" size="15px" />
+          <span>AI 排障</span>
+        </button>
+        <button
+          type="button"
+          class="ui-btn ui-btn--outline ui-btn--sm"
+          :disabled="busy"
+          @click="runAll"
+        >
+          <q-spinner v-if="busy" size="13px" />
+          <q-icon v-else name="refresh" size="15px" />
+          <span>全部重跑</span>
+        </button>
+      </template>
+    </AppPageHeader>
 
-    <q-tabs v-model="tab" dense align="left" active-color="primary" indicator-color="primary" class="q-mb-none">
-      <q-tab name="check" label="健康检查" />
-      <q-tab name="parity" label="一致性" />
-      <q-tab name="facts" label="运行事实" />
-      <q-tab name="raw" label="原始状态 / 导出" />
-      <q-tab name="repair" label="修复动作" />
-    </q-tabs>
-    <q-separator />
-
-    <q-tab-panels v-model="tab" animated class="bg-transparent">
-      <q-tab-panel name="check" class="panel-pad">
-        <div class="row items-center q-gutter-sm q-mb-md">
-          <q-btn color="primary" outline dense label="运行检查" :loading="checking" @click="runCheck" />
-          <span class="text-caption text-grey-7">mynet check：配置、驱动与路由是否一致</span>
+    <section class="ui-card local-diag__card">
+      <div class="ui-table-toolbar">
+        <div class="ui-segmented" role="tablist">
+          <button type="button" role="tab" :class="{ 'is-active': tab === 'check' }" @click="tab = 'check'">
+            健康检查
+          </button>
+          <button type="button" role="tab" :class="{ 'is-active': tab === 'parity' }" @click="tab = 'parity'">
+            一致性
+          </button>
+          <button type="button" role="tab" :class="{ 'is-active': tab === 'facts' }" @click="tab = 'facts'">
+            运行事实
+          </button>
+          <button type="button" role="tab" :class="{ 'is-active': tab === 'raw' }" @click="tab = 'raw'">
+            原始状态 / 导出
+          </button>
+          <button type="button" role="tab" :class="{ 'is-active': tab === 'repair' }" @click="tab = 'repair'">
+            修复动作
+          </button>
         </div>
-        <pre v-if="checkOut" class="raw mono q-mt-sm">{{ checkOut }}</pre>
-        <MynetEmpty v-else text="尚未运行健康检查" icon="fact_check" action-label="运行检查" :busy="checking" @action="runCheck" />
-      </q-tab-panel>
 
-      <q-tab-panel name="parity" class="panel-pad">
-        <div class="row items-center q-gutter-sm q-mb-md">
-          <q-btn color="primary" outline dense label="检查 parity" :loading="checkingParity" @click="runParity" />
-          <span class="text-caption text-grey-7">node.conf 与对端约定是否一致</span>
+        <div class="local-diag__tool-actions">
+          <button
+            v-if="tab === 'check'"
+            type="button"
+            class="ui-btn ui-btn--outline ui-btn--sm"
+            :disabled="checking"
+            @click="runCheck"
+          >
+            <q-spinner v-if="checking" size="13px" />
+            <span>运行检查</span>
+          </button>
+          <button
+            v-else-if="tab === 'parity'"
+            type="button"
+            class="ui-btn ui-btn--outline ui-btn--sm"
+            :disabled="checkingParity"
+            @click="runParity"
+          >
+            <q-spinner v-if="checkingParity" size="13px" />
+            <span>检查一致性</span>
+          </button>
+          <template v-else-if="tab === 'raw'">
+            <router-link to="/local/logs" class="ui-btn ui-btn--ghost ui-btn--sm">
+              查看运行日志
+            </router-link>
+            <button
+              type="button"
+              class="ui-btn ui-btn--outline ui-btn--sm"
+              :disabled="exporting"
+              @click="onExport"
+            >
+              <q-spinner v-if="exporting" size="13px" />
+              <span>导出 system.json</span>
+            </button>
+          </template>
         </div>
-        <!-- 结果以 block / key / value 呈现（不裸甩 JSON） -->
+      </div>
+
+      <!-- Tab 1: 健康检查 -->
+      <div v-if="tab === 'check'" class="local-diag__pad">
+        <div class="local-diag__hint">mynet check：检查配置完整性、隧道驱动状态与内核路由是否一致</div>
+        <pre v-if="checkOut" class="local-diag__raw ui-mono">{{ checkOut }}</pre>
+        <div v-else class="local-diag__empty">
+          <div class="local-diag__empty-title">尚未运行健康检查</div>
+          <button type="button" class="ui-btn ui-btn--primary ui-btn--sm q-mt-sm" :disabled="checking" @click="runCheck">
+            立即运行检查
+          </button>
+        </div>
+      </div>
+
+      <!-- Tab 2: 一致性 -->
+      <div v-else-if="tab === 'parity'">
         <template v-if="parity">
-          <div class="info-card q-mb-sm">
-            <div class="info-head">
-              <div>
-                <div class="info-title">结论</div>
-                <div class="info-value">{{ parity.ok ? '一致' : '存在不一致' }}</div>
-              </div>
-              <span v-if="!parity.ok" class="text-negative text-caption">critical 需处理</span>
-            </div>
-            <dl class="kv q-mt-sm">
-              <dt>配置文件</dt><dd class="mono">{{ parity.node_conf || '—' }}</dd>
-              <dt v-if="parity.critical_miss?.length">严重项</dt>
-              <dd v-if="parity.critical_miss?.length">{{ parity.critical_miss.join('、') }}</dd>
-              <dt v-if="parity.warnings?.length">警告项</dt>
-              <dd v-if="parity.warnings?.length">{{ parity.warnings.join('、') }}</dd>
-              <dt>说明</dt><dd>{{ parity.hint || '—' }}</dd>
-            </dl>
-          </div>
-          <div v-if="parity.error" class="info-card q-mb-sm">
-            <div class="info-title">错误</div>
-            <div class="info-value text-negative">{{ parity.error }}</div>
-          </div>
-          <div v-for="it in parity.items" :key="it.key" class="info-card q-mb-sm">
-            <div class="info-head">
-              <div>
-                <div class="info-title">key</div>
-                <div class="info-value mono">{{ it.key }}</div>
-              </div>
-              <span class="text-caption" :class="it.match ? 'text-positive' : it.critical ? 'text-negative' : 'text-warning'">
-                {{ it.match ? '✓ 一致' : it.critical ? '✗ 不一致（critical）' : '⚠ 不一致' }}
+          <div class="local-diag__parity-summary">
+            <div class="local-diag__parity-head">
+              <span class="ui-pill" :class="parity.ok ? 'ui-pill--ok' : 'ui-pill--err'">
+                {{ parity.ok ? '配置一致' : '存在不一致' }}
               </span>
+              <span v-if="parity.node_conf" class="ui-mono local-diag__muted">{{ parity.node_conf }}</span>
             </div>
-            <dl class="kv q-mt-sm">
-              <dt>local</dt><dd class="mono">{{ it.local || '—' }}</dd>
-              <dt>remote</dt><dd class="mono">{{ it.remote || '—' }}</dd>
-              <dt v-if="it.source">来源</dt><dd v-if="it.source">{{ it.source }}</dd>
-              <dt v-if="it.hint">提示</dt><dd v-if="it.hint">{{ it.hint }}</dd>
-            </dl>
+            <div v-if="parity.hint || parity.error" class="local-diag__muted q-mt-xs">
+              {{ parity.error || parity.hint }}
+            </div>
+            <div v-if="parity.critical_miss?.length" class="local-diag__err-text q-mt-xs">
+              严重项：{{ parity.critical_miss.join('、') }}
+            </div>
+            <div v-if="parity.warnings?.length" class="local-diag__warn-text q-mt-xs">
+              警告项：{{ parity.warnings.join('、') }}
+            </div>
+          </div>
+
+          <div class="local-diag__table-wrap">
+            <table class="ui-table">
+              <thead>
+                <tr>
+                  <th>配置项</th>
+                  <th>本机值 (local)</th>
+                  <th>约定值 (remote)</th>
+                  <th>来源 / 提示</th>
+                  <th>状态</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="it in parity.items" :key="it.key">
+                  <td class="ui-mono local-diag__strong">{{ it.key }}</td>
+                  <td class="ui-mono">{{ it.local || '—' }}</td>
+                  <td class="ui-mono">{{ it.remote || '—' }}</td>
+                  <td class="local-diag__muted">{{ it.hint || it.source || '—' }}</td>
+                  <td>
+                    <span
+                      class="ui-pill"
+                      :class="it.match ? 'ui-pill--ok' : it.critical ? 'ui-pill--err' : 'ui-pill--warn'"
+                    >
+                      {{ it.match ? '一致' : it.critical ? '严重不一致' : '不一致' }}
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </template>
-        <pre v-else-if="parityOut" class="raw mono q-mt-sm">{{ parityOut }}</pre>
-        <MynetEmpty v-else text="尚未运行一致性检查" icon="rule" action-label="检查 parity" :busy="checkingParity" @action="runParity" />
-      </q-tab-panel>
-
-      <q-tab-panel name="facts" class="panel-pad">
-        <dl class="kv">
-          <dt>状态</dt><dd>{{ status.state || '—' }}</dd>
-          <dt>一句话</dt><dd>{{ status.one_line || status.detail || '—' }}</dd>
-          <dt>接口 / IP</dt><dd class="mono">{{ status.tun_iface || '—' }} · {{ status.overlay_ip || '—' }}</dd>
-          <dt>驱动进程</dt><dd>{{ status.process_up ? '运行中' : '未运行' }}</dd>
-          <dt>系统路由</dt><dd>{{ status.routes_ok ? '正常' : '未就绪' }}（缺失 {{ (status.missing_routes || []).length }}）</dd>
-          <dt>对端</dt><dd>{{ status.peers_routed ?? 0 }} / {{ status.peers_total ?? 0 }}</dd>
-        </dl>
-      </q-tab-panel>
-
-      <q-tab-panel name="raw" class="panel-pad">
-        <div class="row q-gutter-sm q-mb-sm">
-          <q-btn outline color="primary" dense label="导出 system.json" :loading="exporting" @click="onExport" />
-          <q-btn flat dense label="查看日志" to="/local/logs" />
+        <div v-else-if="parityOut" class="local-diag__pad">
+          <pre class="local-diag__raw ui-mono">{{ parityOut }}</pre>
         </div>
-        <pre class="raw mono compact">{{ statusRaw }}</pre>
-      </q-tab-panel>
-
-      <q-tab-panel name="repair" class="panel-pad">
-        <div class="text-caption text-grey-7 q-mb-md">
-          目录内动作才可执行（命令是常量，AI 不参与构造）。会改动本机状态的动作需在确认卡片上勾选后才能执行。
+        <div v-else class="local-diag__empty">
+          <div class="local-diag__empty-title">尚未运行一致性检查</div>
+          <div class="local-diag__muted q-mt-xs">比对本机 node.conf 与云端/对端约定是否一致</div>
+          <button
+            type="button"
+            class="ui-btn ui-btn--primary ui-btn--sm q-mt-sm"
+            :disabled="checkingParity"
+            @click="runParity"
+          >
+            检查 parity
+          </button>
         </div>
-        <div class="row q-col-gutter-md">
-          <div v-for="action in repairActions" :key="action.id" class="col-12 col-md-6">
-            <q-card flat bordered class="info-card">
-              <q-card-section class="q-pb-xs">
-                <div class="row items-center no-wrap">
-                  <div class="text-subtitle2">{{ action.title }}</div>
-                  <q-space />
-                  <q-chip dense size="sm" :color="action.mutating ? 'warning' : 'positive'" text-color="white">
-                    {{ action.mutating ? '会改动本机' : '只读' }}
-                  </q-chip>
-                </div>
-                <div class="text-caption text-grey-7 q-mt-xs">{{ action.description }}</div>
-              </q-card-section>
-              <q-card-section class="q-pt-none">
-                <div class="text-caption text-grey-8 q-mb-xs">影响：{{ action.impact }}</div>
-                <div class="mono text-caption command-preview">mynet {{ action.argv.join(' ') }}</div>
-              </q-card-section>
-              <q-card-actions align="right">
-                <q-btn outline :color="action.mutating ? 'warning' : 'primary'" dense
-                  :label="action.mutating ? '执行（需确认）' : '执行'" @click="openRepair(action)" />
-              </q-card-actions>
-            </q-card>
-          </div>
-        </div>
-      </q-tab-panel>
-    </q-tab-panels>
+      </div>
 
-    <!-- 修复动作确认卡片：argv 来自服务层目录常量，不是 AI 生成 -->
+      <!-- Tab 3: 运行事实 -->
+      <div v-else-if="tab === 'facts'">
+        <AppSettingRow label="连接状态">
+          <span class="local-diag__strong">{{ status.state || '—' }}</span>
+        </AppSettingRow>
+        <AppSettingRow label="状态摘要">
+          <span>{{ status.one_line || status.detail || '—' }}</span>
+        </AppSettingRow>
+        <AppSettingRow label="接口 / 虚拟 IP">
+          <span class="ui-mono">{{ status.tun_iface || '—' }} · {{ status.overlay_ip || '—' }}</span>
+        </AppSettingRow>
+        <AppSettingRow label="驱动进程">
+          <span class="ui-pill" :class="status.process_up ? 'ui-pill--ok' : 'ui-pill--muted'">
+            {{ status.process_up ? '运行中' : '未运行' }}
+          </span>
+        </AppSettingRow>
+        <AppSettingRow label="系统路由">
+          <span class="ui-pill" :class="status.routes_ok ? 'ui-pill--ok' : 'ui-pill--warn'">
+            {{ status.routes_ok ? '正常' : '未就绪' }}
+          </span>
+          <span class="local-diag__muted q-ml-sm">缺失 {{ (status.missing_routes || []).length }} 条</span>
+        </AppSettingRow>
+        <AppSettingRow label="对端可达">
+          <span class="ui-mono">{{ status.peers_routed ?? 0 }} / {{ status.peers_total ?? 0 }}</span>
+        </AppSettingRow>
+      </div>
+
+      <!-- Tab 4: 原始状态 / 导出 -->
+      <div v-else-if="tab === 'raw'" class="local-diag__pad">
+        <pre class="local-diag__raw ui-mono">{{ statusRaw }}</pre>
+      </div>
+
+      <!-- Tab 5: 修复动作（扁平表格，杜绝卡中套卡） -->
+      <div v-else>
+        <div class="local-diag__repair-note">
+          仅允许执行预置目录内的受控修复命令（AI 不参与构造命令）；会改动本机状态的动作需勾选确认后执行。
+        </div>
+        <div class="local-diag__table-wrap">
+          <table class="ui-table">
+            <thead>
+              <tr>
+                <th>修复动作</th>
+                <th>命令</th>
+                <th>影响与级别</th>
+                <th class="col-actions">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="action in repairActions" :key="action.id">
+                <td>
+                  <div class="local-diag__strong">{{ action.title }}</div>
+                  <div class="local-diag__muted">{{ action.description }}</div>
+                </td>
+                <td class="ui-mono local-diag__cmd">mynet {{ action.argv.join(' ') }}</td>
+                <td>
+                  <div class="local-diag__impact">
+                    <span class="ui-pill" :class="action.mutating ? 'ui-pill--warn' : 'ui-pill--ok'">
+                      {{ action.mutating ? '会改动本机' : '只读' }}
+                    </span>
+                    <span class="local-diag__muted">{{ action.impact }}</span>
+                  </div>
+                </td>
+                <td class="col-actions">
+                  <button
+                    type="button"
+                    class="ui-btn ui-btn--sm"
+                    :class="action.mutating ? 'ui-btn--outline' : 'ui-btn--primary'"
+                    @click="openRepair(action)"
+                  >
+                    {{ action.mutating ? '执行（需确认）' : '执行' }}
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 修复动作确认弹窗 -->
     <q-dialog v-model="repairOpen">
-      <q-card style="min-width: 420px; max-width: 92vw">
-        <q-card-section class="text-subtitle1">{{ repairTarget?.title }}</q-card-section>
-        <q-card-section class="q-pt-none">
-          <div class="text-caption text-grey-7 q-mb-sm">{{ repairTarget?.description }}</div>
-          <div class="mono text-caption command-preview q-mb-sm">mynet {{ repairTarget?.argv.join(' ') }}</div>
-          <div class="text-body2 q-mb-sm">影响：{{ repairTarget?.impact }}</div>
-          <q-checkbox v-if="repairTarget?.mutating" v-model="repairAcknowledged" dense
-            label="我已了解影响，并确认现在执行" />
-          <div v-if="repairResult" class="q-mt-sm">
-            <div class="text-caption text-grey-7">执行结果</div>
-            <pre class="raw mono compact">{{ repairResult }}</pre>
+      <div class="repair-modal">
+        <div class="repair-modal__head">
+          <div>
+            <h2 class="repair-modal__title">{{ repairTarget?.title }}</h2>
+            <div class="repair-modal__sub">{{ repairTarget?.description }}</div>
           </div>
-          <div v-if="repairError" class="text-negative text-caption q-mt-sm">{{ repairError }}</div>
-        </q-card-section>
-        <q-card-actions align="right">
-          <q-btn flat label="取消" v-close-popup :disable="repairRunning" />
-          <q-btn unelevated :color="repairTarget?.mutating ? 'warning' : 'primary'"
-            :label="repairRunning ? '执行中…' : '确认执行'" :loading="repairRunning"
-            :disable="repairTarget?.mutating ? !repairAcknowledged : false" @click="confirmRepair" />
-        </q-card-actions>
-      </q-card>
+          <button
+            type="button"
+            class="ui-btn ui-btn--ghost repair-modal__close"
+            aria-label="关闭"
+            @click="repairOpen = false"
+          >
+            <q-icon name="close" size="18px" />
+          </button>
+        </div>
+
+        <div class="repair-modal__body">
+          <div class="repair-modal__cmd ui-mono">mynet {{ repairTarget?.argv.join(' ') }}</div>
+          <div class="repair-modal__impact">影响：{{ repairTarget?.impact }}</div>
+
+          <q-checkbox
+            v-if="repairTarget?.mutating"
+            v-model="repairAcknowledged"
+            dense
+            label="我已了解影响，并确认现在执行"
+          />
+
+          <div v-if="repairResult" class="q-mt-md">
+            <div class="local-diag__muted q-mb-xs">执行结果</div>
+            <pre class="local-diag__raw ui-mono repair-modal__out">{{ repairResult }}</pre>
+          </div>
+          <div v-if="repairError" class="local-diag__err-text q-mt-sm">{{ repairError }}</div>
+        </div>
+
+        <div class="repair-modal__foot">
+          <button
+            type="button"
+            class="ui-btn ui-btn--outline ui-btn--sm"
+            :disabled="repairRunning"
+            @click="repairOpen = false"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            class="ui-btn ui-btn--sm"
+            :class="repairTarget?.mutating ? 'ui-btn--danger' : 'ui-btn--primary'"
+            :disabled="repairRunning || (repairTarget?.mutating ? !repairAcknowledged : false)"
+            @click="confirmRepair"
+          >
+            <q-spinner v-if="repairRunning" size="13px" color="white" />
+            <span>{{ repairRunning ? '执行中…' : '确认执行' }}</span>
+          </button>
+        </div>
+      </div>
     </q-dialog>
 
-    <!-- 本地 AI 排障：只送脱敏摘要；任何修改仍需用户确认后走 localapi -->
+    <!-- 本地 AI 排障抽屉 -->
     <UserAiAssistant
       v-model="aiOpen"
       :title-override="t('ai.localTitle')"
@@ -171,6 +323,8 @@ import { useI18n } from 'vue-i18n'
 import { localGatewayApi, LocalApiError } from '../../services/local/localApi'
 import type { LocalNodeStatus } from '../../types/local'
 import UserAiAssistant from '../../components/ai/UserAiAssistant.vue'
+import AppPageHeader from '../../components/ui/AppPageHeader.vue'
+import AppSettingRow from '../../components/ui/AppSettingRow.vue'
 import { buildLocalDiagnosticSnapshot } from '../../services/ai/localContext'
 import {
   REPAIR_ACTIONS as repairActions,
@@ -183,8 +337,6 @@ import {
 const { t } = useI18n()
 
 const aiOpen = ref(false)
-
-// 修复动作（Phase 5b）：目录常量 + 确认闸；写动作不经过 AI 工具面
 const repairOpen = ref(false)
 const repairRunning = ref(false)
 const repairAcknowledged = ref(false)
@@ -211,7 +363,6 @@ async function confirmRepair(): Promise<void> {
       confirmed: action.mutating ? repairAcknowledged.value : true,
     })
     repairResult.value = ((result.stdout || '') + (result.stderr ? `\n${result.stderr}` : '')).trim() || '执行完成'
-    // 动作可能改变节点状态：刷新本页事实，并重跑健康检查
     await loadStatus()
     await runCheck().catch(() => undefined)
   } catch (e) {
@@ -223,14 +374,12 @@ async function confirmRepair(): Promise<void> {
   }
 }
 
-// 只送「已脱敏 + 白名单字段」的摘要：不读磁盘、不带 token/私钥（见 localContext.ts）
 const aiSnapshot = computed(() => buildLocalDiagnosticSnapshot({
   scope: typeof statusObj.value.scope === 'string' ? statusObj.value.scope : null,
   state: typeof status.value.state === 'string' ? status.value.state : null,
   status: statusObj.value,
   parity: parity.value,
   checkOutput: checkOut.value,
-  // 模型只能引用这些 id；执行仍要用户点按钮 + 确认卡片
   actionCatalog: actionCatalogForPrompt(),
 }))
 
@@ -251,7 +400,6 @@ const busy = ref(false)
 const checkOut = ref('')
 const parityOut = ref('')
 
-// parity 结构化结果（block / key / value 呈现的数据源）
 interface ParityItemView {
   key: string
   local: string
@@ -272,7 +420,6 @@ interface ParityView {
 }
 const parity = ref<ParityView | null>(null)
 
-// stdout 是 config parity 的 JSON 报告；解析不了（异常输出/非 JSON）返回 null 走原文兜底
 function parseParity(stdout: string): ParityView | null {
   try {
     const o = JSON.parse(stdout) as ParityView
@@ -292,11 +439,9 @@ const statusRaw = computed(() => {
   }
 })
 
-// 命令输出整形：避免只裸露 "exit status 1" 占大块
 function formatCmdOutput(stdout?: string, stderr?: string, fallbackLabel = '命令结束') {
   const out = ((stdout || '') + (stderr ? '\n' + (stderr) : '')).trim()
   if (!out) return fallbackLabel + '（无输出）'
-  // 只有 "exit status N" 时给可读说明，不单独占一行大盒
   if (/^exit status \d+$/i.test(out)) return fallbackLabel + '（exit status ' + out.replace(/\D+/g, '') + '）'
   return out
 }
@@ -312,8 +457,6 @@ async function runCheck() {
     const res = await localGatewayApi.runCommand(['check'], 60000)
     checkOut.value = formatCmdOutput(res.stdout, res.stderr, '检查未通过')
   } catch (e) {
-    // exit≠0 也是有效结果：mynet check 用退出码表达「有 ✗」，报告在 stdout——
-    // 只报「exit status 1」等于把检查结果丢了（2026-10-28 修）。
     const err = e instanceof LocalApiError ? e : null
     checkOut.value = (err?.stdout || err?.stderr)
       ? formatCmdOutput(err.stdout, err.stderr, '检查未通过')
@@ -342,7 +485,6 @@ async function runParity() {
     const r = await localGatewayApi.runCommand(['config', 'parity', '--json'], 20000)
     settle(r.stdout, r.stderr)
   } catch (e) {
-    // exit≠0 也带报告（LocalApiError 携带子进程输出）
     const err = e instanceof LocalApiError ? e : null
     settle(err?.stdout, err?.stderr, e instanceof Error ? e.message : String(e))
   } finally {
@@ -388,8 +530,181 @@ async function loadStatus() {
 }
 
 onMounted(() => {
-  loadStatus()
-  // 空态即 CTA：进页自动跑一次健康检查，避免「尚未运行。」大空白
+  void loadStatus()
   runCheck().catch(() => undefined)
 })
 </script>
+
+<style lang="scss" scoped>
+.local-diag__card {
+  overflow: hidden;
+}
+
+.local-diag__tool-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.local-diag__pad {
+  padding: 16px 20px;
+}
+
+.local-diag__hint {
+  font-size: 12.5px;
+  color: var(--ui-text-muted);
+  margin-bottom: 12px;
+}
+
+.local-diag__raw {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 9px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-bg-canvas);
+  color: var(--ui-text-primary);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow: auto;
+  max-height: 56vh;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.local-diag__empty {
+  padding: 36px 20px;
+  text-align: center;
+}
+
+.local-diag__empty-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ui-text-primary);
+}
+
+.local-diag__parity-summary {
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+}
+
+.local-diag__parity-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.local-diag__table-wrap {
+  overflow-x: auto;
+}
+
+.local-diag__strong {
+  font-weight: 600;
+  color: var(--ui-text-primary);
+}
+
+.local-diag__muted {
+  font-size: 12px;
+  color: var(--ui-text-muted);
+}
+
+.local-diag__err-text {
+  font-size: 12.5px;
+  color: var(--ui-err-text);
+}
+
+.local-diag__warn-text {
+  font-size: 12.5px;
+  color: var(--ui-warn-text);
+}
+
+.local-diag__repair-note {
+  padding: 12px 20px;
+  font-size: 12.5px;
+  color: var(--ui-text-muted);
+  border-bottom: 1px solid var(--ui-border-subtle);
+}
+
+.local-diag__cmd {
+  font-size: 12px;
+  color: var(--ui-text-secondary);
+}
+
+.local-diag__impact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.repair-modal {
+  width: 480px;
+  max-width: calc(100vw - 32px);
+  background: var(--ui-bg-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: 14px;
+  box-shadow: var(--ui-shadow-modal);
+  overflow: hidden;
+}
+
+.repair-modal__head {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--ui-border);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.repair-modal__title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ui-text-primary);
+}
+
+.repair-modal__sub {
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--ui-text-muted);
+}
+
+.repair-modal__close {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}
+
+.repair-modal__body {
+  padding: 16px 20px;
+}
+
+.repair-modal__cmd {
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: var(--ui-bg-canvas);
+  border: 1px solid var(--ui-border);
+  font-size: 12px;
+  color: var(--ui-text-primary);
+  margin-bottom: 10px;
+}
+
+.repair-modal__impact {
+  font-size: 13px;
+  color: var(--ui-text-secondary);
+  margin-bottom: 12px;
+}
+
+.repair-modal__out {
+  max-height: 220px;
+}
+
+.repair-modal__foot {
+  padding: 12px 20px;
+  border-top: 1px solid var(--ui-border);
+  background: var(--ui-bg-canvas);
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+</style>

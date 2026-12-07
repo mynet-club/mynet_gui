@@ -1,13 +1,19 @@
 /**
- * 本机 BYO AI 的前端 Tool Bridge（借鉴 multi-tenant-saas-front UI Card Protocol v1 + HITL 确认闭环）。
+ * 本机 BYO AI 的前端 Tool Bridge（本机全权 + 云端精简只读）。
  *
- * 严格分层：
- * - 只读工具（read）：JSClient 自动调用 Local API / Cloud API，经 redactDiagnosticText 脱敏后回填给模型，
- *   支持多轮追查（状态 → 健康检查 → 对端一致性 → 日志 → 云端节点与互通白名单）。
- * - 写入工具（propose_*）：**绝不自动执行**！只生成结构化 `ActionProposalCard` 渲染到对话区，
- *   展示精确参数与影响说明，必须由用户勾选确认后才执行。
+ * 严格边界：
+ * 1. **本机 `localapi` 全权管理 + 离线知识库**：
+ *    - 只读探测：`get_local_*` / `run_local_check` / `run_local_parity` / `search_mynet_kb`；
+ *    - 受控本机运维（直接执行）：`set_local_acceleration`、`set_local_utc_relay`、`run_local_repair`；
+ *    - 高危安全边界（HITL 确认卡片）：`propose_local_remote_monitor_policy`。
+ * 2. **云端极简只读（省 Token + 防刷频次护栏）**：
+ *    - `get_cloud_nodes_summary` / `get_cloud_node_detail` / `get_cloud_connections_summary` / `get_cloud_utc_summary`；
+ *    - 仅在已登录时按需调用 GUI 现有只读接口，裁剪为极简字段（省 Token），剥离敏感指纹；
+ *    - 内置 15s TTL 内存缓存 + 每分钟 12 次调用预算，避免模型循环调用给服务器造成压力。
+ *    - 绝不开放任何云端写操作工具。
  */
 import { api } from '../api'
+import { tokenManager } from '../../utils/tokenManager'
 import { localApi, localGatewayApi, localHttp, listCloudNodes } from '../local/localApi'
 import { REPAIR_ACTIONS, getRepairAction, runRepairAction } from '../local/repairActions'
 import { redactDiagnosticText } from './localContext'
@@ -25,33 +31,41 @@ export { executeActionProposal, type ActionProposalCard, type ActionProposalKind
 export interface ToolExecutionResult {
   /** 回填给模型的脱敏 JSON 字符串 */
   content: string
-  /** 若该工具属于写入提案，附带生成的 HITL 确认卡片 */
+  /** 若该工具属于需要 HITL 确认的高危提案，附带生成的确认卡片 */
   proposal?: ActionProposalCard
 }
 
-const REPAIR_ACTION_IDS = REPAIR_ACTIONS.map((a) => a.id)
+const MUTATING_REPAIR_ACTION_IDS = REPAIR_ACTIONS.filter((a) => a.mutating).map((a) => a.id)
 
 export const LOCAL_AI_TOOL_LABELS: Record<string, string> = {
+  get_onboarding_status: '检查当前新手上手进度（只读）',
   get_local_status: '查询本机节点与隧道状态',
   run_local_check: '运行本机健康检查 (mynet check)',
   run_local_parity: '检查对端配置一致性 (parity)',
   get_local_logs: '查阅本机脱敏运行日志',
+  get_local_utc_relay_status: '查询本机个人 UTC 加密中转状态',
+  get_local_remote_monitor_policy: '查询本机远程监控与指令策略',
+  get_local_acceleration_status: '查询本机 PC/DNS 加速状态',
   search_mynet_kb: '检索本地同步的 MyNet 知识库',
-  list_cloud_nodes: '获取云端节点列表',
-  get_node_mesh_peers: '查询节点按需互通白名单',
-  list_cloud_services: '获取云端服务列表',
-  list_cloud_friends: '获取好友与可发现节点',
-  list_cloud_pending_approvals: '获取待审批路由与好友请求',
-  list_cloud_ip_pools: '获取云端 IP 资源池',
-  list_cloud_tenants: '获取所属网络区列表',
-  propose_local_repair: '生成本机修复确认卡片',
-  propose_cloud_action: '生成云端操作确认卡片',
-  propose_update_auto_mesh: '生成节点互通模式变更卡片',
-  propose_update_mesh_peers: '生成节点互通白名单变更卡片',
-  propose_create_claim_token: '生成一次性装机 Token 卡片',
+  get_cloud_nodes_summary: '查询云端节点精简列表（只读）',
+  get_cloud_node_detail: '查询云端单节点与对端白名单（只读）',
+  get_cloud_connections_summary: '查询云端路由与待审批摘要（只读）',
+  get_cloud_utc_summary: '查询云端 UTC 加速与个人中转摘要（只读）',
+  set_local_acceleration: '开关本机 PC/DNS 加速',
+  set_local_utc_relay: '启停本机个人 UTC 加密中转',
+  run_local_repair: '执行本机网络修复动作',
+  propose_local_remote_monitor_policy: '生成本机远程指令策略变更卡片',
 }
 
 export const LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
+  {
+    type: 'function',
+    function: {
+      name: 'get_onboarding_status',
+      description: '一次性检查用户当前的新手上手进度（是否已登录、本机节点是否绑定/运行、云端 IP 资源池数、节点数、好友数、路由数与待审批数；未登录时仅返回本机态且不触发云端请求，带缓存限流）。用户询问如何注册、上手、建资源池、配置节点、密钥同步、加好友或分享域名加速时优先调用。',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
   {
     type: 'function',
     function: {
@@ -92,6 +106,30 @@ export const LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
   {
     type: 'function',
     function: {
+      name: 'get_local_utc_relay_status',
+      description: '读取本机个人 UTC 加密中转（utc-edge）运行状态、端口与公网端点同步情况（只读，不含敏感指纹）。',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_local_remote_monitor_policy',
+      description: '读取本机「远程监控与指令接收（accept_remote_commands）」策略开关（只读）。',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_local_acceleration_status',
+      description: '读取本机 PC 加速开关、DNS hook 运行态与出口探测状态（只读）。',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'search_mynet_kb',
       description: '在本地同步的 MyNet 官方知识库（JSONL）中检索使用手册与排错指南（只读、离线可用）。',
       parameters: {
@@ -107,16 +145,16 @@ export const LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
   {
     type: 'function',
     function: {
-      name: 'list_cloud_nodes',
-      description: '列出当前用户云端所有节点（含节点 ID、名称、在线状态、VPN IP，只读）。',
+      name: 'get_cloud_nodes_summary',
+      description: '查询当前账号在云端的节点精简摘要（仅含 ID/名称/在线态/auto_mesh/VPN IP，只读且带缓存限流）。排查对端是否在线时按需调用。',
       parameters: { type: 'object', properties: {} },
     },
   },
   {
     type: 'function',
     function: {
-      name: 'get_node_mesh_peers',
-      description: '查询指定节点的 auto_mesh 开关及按需互通白名单对端（只读）。',
+      name: 'get_cloud_node_detail',
+      description: '查询单个云端节点的精简运行态、按需互通对端白名单及 Proxy 出口状态（只读且带缓存限流）。',
       parameters: {
         type: 'object',
         properties: {
@@ -129,86 +167,61 @@ export const LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
   {
     type: 'function',
     function: {
-      name: 'list_cloud_services',
-      description: '列出当前用户在当前网络区发布的服务列表（只读）。',
+      name: 'get_cloud_connections_summary',
+      description: '查询当前云端路由/连接摘要与待审批请求数量（只读且带缓存限流）。排查连不通对端是否因路由未审批/未启用时使用。',
       parameters: { type: 'object', properties: {} },
     },
   },
   {
     type: 'function',
     function: {
-      name: 'list_cloud_friends',
-      description: '列出当前用户的好友及好友可发现节点（只读，供发起连接申请、分享服务或授权代理出口使用）。',
+      name: 'get_cloud_utc_summary',
+      description: '查询当前账号云端 UTC 加速开关、用量进度与个人 UTC 中转精简状态（只读、不含敏感指纹、带缓存限流）。',
       parameters: { type: 'object', properties: {} },
     },
   },
   {
     type: 'function',
     function: {
-      name: 'list_cloud_pending_approvals',
-      description: '列出当前用户待审批的路由连接请求与好友申请（只读）。',
-      parameters: { type: 'object', properties: {} },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'list_cloud_ip_pools',
-      description: '列出当前用户在当前网络区的 IP 资源池与配额统计（只读）。',
-      parameters: { type: 'object', properties: {} },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'list_cloud_tenants',
-      description: '列出当前用户归属的所有网络区（只读，供切换网络区使用）。',
-      parameters: { type: 'object', properties: {} },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'propose_cloud_action',
-      description: '提案执行任意云端登录态操作（生成 HITL 确认卡片由用户勾选确认后执行，绝不自动改库）。支持 create_node / rename_node / update_node_status / publish_node_bundle / delete_node / send_route_request / approve_route_request / reject_route_request / delete_route / create_service / delete_service / share_service_with_friends / update_proxy_exit / revoke_proxy_exit / approve_friend_request / reject_friend_request / remove_friend / allocate_ip_pool / release_ip_pool / switch_tenant。',
+      name: 'set_local_acceleration',
+      description: '直接开启或关闭本机 PC 加速与 DNS 分流（调用 localapi 保存并 apply，关闭时自动恢复系统 DNS 与路由）。',
       parameters: {
         type: 'object',
         properties: {
-          action_kind: {
-            type: 'string',
-            enum: [
-              'create_node', 'rename_node', 'update_node_status', 'publish_node_bundle', 'delete_node',
-              'send_route_request', 'approve_route_request', 'reject_route_request', 'delete_route',
-              'create_service', 'delete_service', 'share_service_with_friends',
-              'update_proxy_exit', 'revoke_proxy_exit',
-              'approve_friend_request', 'reject_friend_request', 'remove_friend',
-              'allocate_ip_pool', 'release_ip_pool', 'switch_tenant',
-            ],
-            description: '云端操作类型',
-          },
-          title: { type: 'string', description: '确认卡片标题（简洁中文）' },
-          summary: { type: 'string', description: '操作摘要说明' },
-          impact: { type: 'string', description: '影响范围说明' },
-          payload: { type: 'object', description: '对应操作的参数对象（如 node_id / request_id / service_id / friend_ids / tenant_id 等）' },
+          enabled: { type: 'boolean', description: 'true=开启加速；false=关闭加速并恢复系统 DNS' },
+          dns_enabled: { type: 'boolean', description: '可选：开启加速时是否同步开启 DNS hook（关闭加速时强制为 false）' },
         },
-        required: ['action_kind', 'title', 'summary', 'payload'],
+        required: ['enabled'],
       },
     },
   },
   {
     type: 'function',
     function: {
-      name: 'propose_local_repair',
-      description: '提案执行一个本机修复动作（会渲染确认卡片由用户点击后执行）。',
+      name: 'set_local_utc_relay',
+      description: '直接启动或暂停本机个人 UTC 加密中转进程（utc-edge）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          enabled: { type: 'boolean', description: 'true=启动本机中转；false=暂停本机中转' },
+        },
+        required: ['enabled'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'run_local_repair',
+      description: '执行本机白名单内的网络修复动作（如 apply-config 应用配置、refresh-routes 刷新路由、restart-gnb 重启 gnb 隧道、restart-wireguard 重启 wireguard 隧道）。',
       parameters: {
         type: 'object',
         properties: {
           action_id: {
             type: 'string',
-            enum: REPAIR_ACTION_IDS,
-            description: '动作目录 ID',
+            enum: MUTATING_REPAIR_ACTION_IDS,
+            description: '固定白名单修复动作 ID',
           },
-          reason: { type: 'string', description: '为什么建议执行该动作（简洁中文）' },
         },
         required: ['action_id'],
       },
@@ -217,53 +230,15 @@ export const LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
   {
     type: 'function',
     function: {
-      name: 'propose_update_auto_mesh',
-      description: '提案修改指定节点的「默认全网互通 (auto_mesh)」开关（渲染确认卡片由用户确认后执行）。',
+      name: 'propose_local_remote_monitor_policy',
+      description: '提案修改本机「远程监控与指令接收」安全策略（高危安全边界变更，生成 HITL 确认卡片由用户确认）。',
       parameters: {
         type: 'object',
         properties: {
-          node_id: { type: 'string', description: '目标节点 ID' },
-          node_name: { type: 'string', description: '目标节点名称（用于卡片展示）' },
-          auto_mesh: { type: 'boolean', description: 'true=默认全网互通；false=仅按需触达' },
-          reason: { type: 'string', description: '变更原因' },
+          enabled: { type: 'boolean', description: 'true=允许接收云端运维指令；false=拒绝远程指令（仅本机操作）' },
+          reason: { type: 'string', description: '变更原因（简洁中文）' },
         },
-        required: ['node_id', 'auto_mesh'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'propose_update_mesh_peers',
-      description: '提案更新指定节点的「按需互通白名单对端」列表（渲染确认卡片由用户确认后执行）。',
-      parameters: {
-        type: 'object',
-        properties: {
-          node_id: { type: 'string', description: '目标节点 ID' },
-          node_name: { type: 'string', description: '目标节点名称' },
-          peer_node_ids: {
-            type: 'array',
-            items: { type: 'string' },
-            description: '允许互通的本人其他节点 ID 列表',
-          },
-          reason: { type: 'string', description: '变更原因' },
-        },
-        required: ['node_id', 'peer_node_ids'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'propose_create_claim_token',
-      description: '提案为指定节点签发 10 分钟一次性装机 Token（免密入网用，渲染确认卡片由用户确认后签发）。',
-      parameters: {
-        type: 'object',
-        properties: {
-          node_id: { type: 'string', description: '目标节点 ID' },
-          node_name: { type: 'string', description: '目标节点名称' },
-        },
-        required: ['node_id'],
+        required: ['enabled'],
       },
     },
   },
@@ -288,15 +263,143 @@ function truncateRedacted(value: unknown, maxChars = 3500): string {
   return clean.length <= maxChars ? clean : `${clean.slice(0, maxChars)}\n…（已截断）`
 }
 
+const CLOUD_CACHE_TTL_MS = 15_000
+const CLOUD_RATE_WINDOW_MS = 60_000
+const CLOUD_RATE_MAX_CALLS = 12
+
+const cloudCache = new Map<string, { expiresAt: number; payload: string }>()
+let cloudCallTimestamps: number[] = []
+
+/** 测试用：重置云端缓存与限流计数器。 */
+export function resetCloudToolCacheForTest(): void {
+  cloudCache.clear()
+  cloudCallTimestamps = []
+}
+
+async function fetchCloudCached(cacheKey: string, fetcher: () => Promise<unknown>): Promise<string> {
+  if (!tokenManager.getAccessToken()) {
+    return JSON.stringify({ error: '当前未登录云端账号，请先登录后再查询云端状态' })
+  }
+
+  const now = Date.now()
+  const hit = cloudCache.get(cacheKey)
+  if (hit && hit.expiresAt > now) {
+    return hit.payload
+  }
+
+  cloudCallTimestamps = cloudCallTimestamps.filter((ts) => now - ts < CLOUD_RATE_WINDOW_MS)
+  if (cloudCallTimestamps.length >= CLOUD_RATE_MAX_CALLS) {
+    return JSON.stringify({ error: '云端查询过于频繁（每分钟上限 12 次），请稍后再试' })
+  }
+  cloudCallTimestamps.push(now)
+
+  const raw = await fetcher()
+  const payload = truncateRedacted(raw, 2800)
+  cloudCache.set(cacheKey, { expiresAt: now + CLOUD_CACHE_TTL_MS, payload })
+  return payload
+}
+
+/** 通过当前登录态 JWT 拉取云端节点列表（避免 /config/cloud 本机会话未同步时误报 0 节点）。 */
+async function fetchAuthenticatedCloudNodes(): Promise<Record<string, unknown>[]> {
+  try {
+    const resp = await api.get('/nodes', { params: { per_page: 50 } })
+    const data = resp.data?.data ?? resp.data ?? {}
+    const raw = data?.nodes?.data ?? data?.nodes ?? data?.items ?? data
+    if (Array.isArray(raw)) return raw as Record<string, unknown>[]
+  } catch {
+    /* 兜底回退到本机 /config/cloud */
+  }
+  const fallback = await listCloudNodes().catch(() => [])
+  return fallback as Record<string, unknown>[]
+}
+
 /**
- * 执行一次由模型发起的 tool call：
- * - 只读工具直接执行并返回脱敏结果；
- * - propose_* 工具只构造 HITL 确认卡片，绝不自动改配置。
+ * 执行一次由本机 BYO 模型发起的 tool call：
+ * - 只读工具与受白名单约束的本机运维工具直接调用 localapi 执行；
+ * - 改变安全边界的高危动作（remote-monitor）仅生成 HITL 确认卡片。
  */
 export async function dispatchLocalAiTool(name: string, rawArgs: string): Promise<ToolExecutionResult> {
   const args = safeJsonParse(rawArgs)
 
   switch (name) {
+    case 'get_onboarding_status': {
+      const [statusObj, nodeStatus] = await Promise.all([
+        localGatewayApi.getStatus().catch(() => ({} as Record<string, unknown>)),
+        localGatewayApi.getNodeStatus().catch(() => ({} as Record<string, unknown>)),
+      ])
+      const localNodeId = String((nodeStatus as Record<string, unknown>).node_id ?? (statusObj as Record<string, unknown>).node_id ?? '').trim()
+      const localRunning = Boolean((nodeStatus as Record<string, unknown>).process_up)
+      const loggedIn = Boolean(tokenManager.getAccessToken())
+
+      if (!loggedIn) {
+        return {
+          content: truncateRedacted({
+            logged_in: false,
+            local: {
+              bound: localNodeId !== '',
+              node_id: localNodeId || null,
+              process_up: localRunning,
+            },
+            next_suggested_step: 'register_or_login',
+            hint: '尚未登录云端账号。请先完成注册（/auth/register）并使用网络区网关地址登录（/auth/login）。',
+          }),
+        }
+      }
+
+      try {
+        const cloudSummaryRaw = await fetchCloudCached('onboarding_status', async () => {
+          const [ipResp, nodes, friendsResp, routeResp, reqResp] = await Promise.all([
+            api.get('/ippools').catch(() => ({ data: { data: [] } })),
+            fetchAuthenticatedCloudNodes(),
+            api.get('/social/friends').catch(() => ({ data: { data: [] } })),
+            api.get('/route/data').catch(() => ({ data: { data: {} } })),
+            api.get('/route/requests').catch(() => ({ data: { data: {} } })),
+          ])
+          const ipRaw = ipResp.data?.data ?? ipResp.data ?? []
+          const ipList = Array.isArray(ipRaw) ? ipRaw : (Array.isArray(ipRaw?.items) ? ipRaw.items : (Array.isArray(ipRaw?.pools) ? ipRaw.pools : []))
+          const friendsRaw = friendsResp.data?.data ?? friendsResp.data ?? []
+          const friendsList = Array.isArray(friendsRaw) ? friendsRaw : (Array.isArray(friendsRaw?.friends) ? friendsRaw.friends : (Array.isArray(friendsRaw?.items) ? friendsRaw.items : []))
+          const routeData = (routeResp.data?.data ?? routeResp.data ?? {}) as Record<string, unknown>
+          const routesList = Array.isArray(routeData.routes) ? routeData.routes : []
+          const reqData = (reqResp.data?.data ?? reqResp.data ?? {}) as Record<string, unknown>
+          const pendingIncoming = Array.isArray(reqData.incoming) ? reqData.incoming.length : 0
+
+          const ipPoolCount = ipList.length
+          const nodesCount = nodes.length
+          const friendsCount = friendsList.length
+          const routesCount = routesList.length
+
+          let nextStep = 'share_domain_acceleration'
+          if (ipPoolCount === 0 && nodesCount === 0) nextStep = 'create_ip_pool_or_first_node'
+          else if (nodesCount === 0) nextStep = 'create_first_node'
+          else if (!localNodeId) nextStep = 'bind_local_node_and_sync_pubkey'
+          else if (friendsCount === 0) nextStep = 'add_friends'
+          else if (routesCount === 0) nextStep = 'connect_friend_node'
+
+          return {
+            logged_in: true,
+            local: {
+              bound: localNodeId !== '',
+              node_id: localNodeId || null,
+              process_up: localRunning,
+            },
+            cloud: {
+              has_ip_pool: ipPoolCount > 0,
+              ip_pool_count: ipPoolCount,
+              nodes_count: nodesCount,
+              friends_count: friendsCount,
+              routes_count: routesCount,
+              pending_incoming_routes: pendingIncoming,
+            },
+            next_suggested_step: nextStep,
+          }
+        })
+        return { content: cloudSummaryRaw }
+      } catch (e) {
+        return { content: truncateRedacted({ logged_in: true, error: (e as Error).message }) }
+      }
+    }
+
     case 'get_local_status': {
       const [status, nodeStatus, utc] = await Promise.all([
         localGatewayApi.getStatus().catch((e) => ({ error: String(e) })),
@@ -335,6 +438,36 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
       }
     }
 
+    case 'get_local_utc_relay_status': {
+      try {
+        const resp = await localHttp.get('/api/v1/utc/relay/status')
+        const raw = (resp.data?.data ?? resp.data ?? {}) as Record<string, unknown>
+        const { spki_sha256: _ignored, ...safe } = raw
+        void _ignored
+        return { content: truncateRedacted(safe) }
+      } catch (e) {
+        return { content: truncateRedacted({ error: (e as Error).message }) }
+      }
+    }
+
+    case 'get_local_remote_monitor_policy': {
+      try {
+        const resp = await localHttp.get('/api/v1/policy/remote-monitor')
+        return { content: truncateRedacted(resp.data?.data ?? resp.data) }
+      } catch (e) {
+        return { content: truncateRedacted({ error: (e as Error).message }) }
+      }
+    }
+
+    case 'get_local_acceleration_status': {
+      try {
+        const resp = await localHttp.get('/api/v1/acceleration/status')
+        return { content: truncateRedacted(resp.data?.data ?? resp.data) }
+      } catch (e) {
+        return { content: truncateRedacted({ error: (e as Error).message }) }
+      }
+    }
+
     case 'search_mynet_kb': {
       const query = String(args.query ?? '').trim()
       if (!query) return { content: JSON.stringify({ error: 'query required' }) }
@@ -348,52 +481,140 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
       }
     }
 
-    case 'list_cloud_nodes': {
+    case 'get_cloud_nodes_summary': {
       try {
-        const nodes = await listCloudNodes()
-        const slim = nodes.slice(0, 30).map((n) => ({
-          node_id: n.node_id ?? n.id ?? '',
-          name: n.node_name ?? n.name ?? '',
-          status: (n as Record<string, unknown>).node_status ?? (n as Record<string, unknown>).status,
-          auto_mesh: (n as Record<string, unknown>).auto_mesh,
-          vpn_ip: (n as Record<string, unknown>).vpn_ip,
-        }))
-        return { content: truncateRedacted({ count: nodes.length, items: slim }) }
+        const content = await fetchCloudCached('nodes_summary', async () => {
+          const nodes = await fetchAuthenticatedCloudNodes()
+          return {
+            count: nodes.length,
+            items: nodes.slice(0, 30).map((rec) => ({
+              id: rec.node_id ?? rec.id ?? '',
+              name: rec.node_name ?? rec.name ?? '',
+              status: rec.node_status ?? rec.status,
+              auto_mesh: rec.auto_mesh,
+              vpn_ip: rec.vpn_ip ?? rec.node_ip,
+              last_seen: rec.last_seen,
+            })),
+          }
+        })
+        return { content }
       } catch (e) {
         return { content: truncateRedacted({ error: (e as Error).message }) }
       }
     }
 
-    case 'get_node_mesh_peers': {
+    case 'get_cloud_node_detail': {
       const nodeId = String(args.node_id ?? '').trim()
       if (!nodeId) return { content: JSON.stringify({ error: 'node_id required' }) }
       try {
-        const resp = await api.get(`/nodes/${encodeURIComponent(nodeId)}/mesh-peers`)
-        return { content: truncateRedacted(resp.data?.data ?? resp.data) }
+        const content = await fetchCloudCached(`node_detail:${nodeId}`, async () => {
+          const [nodeResp, peersResp, proxyResp] = await Promise.all([
+            api.get(`/nodes/${encodeURIComponent(nodeId)}`),
+            api.get(`/nodes/${encodeURIComponent(nodeId)}/mesh-peers`).catch(() => ({ data: null })),
+            api.get(`/nodes/${encodeURIComponent(nodeId)}/proxy-exit`).catch(() => ({ data: null })),
+          ])
+          const node = (nodeResp.data?.data ?? nodeResp.data ?? {}) as Record<string, unknown>
+          const peers = (peersResp.data?.data ?? peersResp.data ?? null) as Record<string, unknown> | null
+          const proxy = (proxyResp.data?.data ?? proxyResp.data ?? null) as Record<string, unknown> | null
+          return {
+            id: node.node_id ?? nodeId,
+            name: node.node_name ?? node.name,
+            status: node.node_status ?? node.status,
+            vpn_type: node.vpn_type,
+            vpn_ip: node.vpn_ip,
+            auto_mesh: node.auto_mesh,
+            last_seen: node.last_seen,
+            mesh_peers: peers?.peer_node_ids ?? peers,
+            proxy_exit: proxy ? { enabled: proxy.enabled, mode: proxy.mode, supported: proxy.supported } : null,
+          }
+        })
+        return { content }
       } catch (e) {
         return { content: truncateRedacted({ error: (e as Error).message }) }
       }
     }
 
-    case 'list_cloud_services': {
+    case 'get_cloud_connections_summary': {
       try {
-        const resp = await api.get('/services/my')
-        return { content: truncateRedacted(resp.data?.data ?? resp.data) }
+        const content = await fetchCloudCached('connections_summary', async () => {
+          const [routeResp, reqResp] = await Promise.all([
+            api.get('/route/data').catch(() => ({ data: { data: {} } })),
+            api.get('/route/requests').catch(() => ({ data: { data: {} } })),
+          ])
+          const routeData = (routeResp.data?.data ?? routeResp.data ?? {}) as Record<string, unknown>
+          const reqData = (reqResp.data?.data ?? reqResp.data ?? {}) as Record<string, unknown>
+          const routes = Array.isArray(routeData.routes) ? routeData.routes.slice(0, 20) : []
+          const pending = Array.isArray(reqData.incoming) ? reqData.incoming : []
+          return {
+            routes_count: Array.isArray(routeData.routes) ? routeData.routes.length : routes.length,
+            routes: routes.map((r: Record<string, unknown>) => ({
+              id: r.route_id ?? r.id,
+              src: r.source_node_id,
+              dst: r.target_node_id,
+              status: r.status,
+            })),
+            pending_incoming_count: pending.length,
+          }
+        })
+        return { content }
       } catch (e) {
         return { content: truncateRedacted({ error: (e as Error).message }) }
       }
     }
 
-    case 'list_cloud_friends': {
+    case 'get_cloud_utc_summary': {
       try {
-        const [friendsResp, nodesResp] = await Promise.all([
-          api.get('/social/friends').catch(() => ({ data: { data: [] } })),
-          api.get('/social/friends/all/nodes').catch(() => ({ data: { data: [] } })),
-        ])
+        const content = await fetchCloudCached('utc_summary', async () => {
+          const [accelResp, usageResp, relaysResp] = await Promise.all([
+            api.get('/utc/acceleration').catch(() => ({ data: { data: [] } })),
+            api.get('/utc/usage').catch(() => ({ data: { data: {} } })),
+            api.get('/utc/personal-relays').catch(() => ({ data: { data: { items: [] } } })),
+          ])
+          const relaysRaw = (relaysResp.data?.data ?? relaysResp.data ?? {}) as Record<string, unknown>
+          const items = Array.isArray(relaysRaw.items) ? relaysRaw.items : []
+          return {
+            acceleration: accelResp.data?.data ?? accelResp.data,
+            usage: usageResp.data?.data ?? usageResp.data,
+            personal_relays: items.slice(0, 10).map((it: Record<string, unknown>) => ({
+              edge_id: it.edge_id,
+              node_id: it.node_id,
+              visibility: it.visibility,
+              enabled: it.enabled,
+              bandwidth_mbps: it.bandwidth_mbps,
+            })),
+          }
+        })
+        return { content }
+      } catch (e) {
+        return { content: truncateRedacted({ error: (e as Error).message }) }
+      }
+    }
+
+    case 'set_local_acceleration': {
+      if (typeof args.enabled !== 'boolean') {
+        return { content: JSON.stringify({ error: 'enabled (boolean) required' }) }
+      }
+      const enabled = args.enabled
+      try {
+        const current = await localApi.getAcceleration()
+        const dnsEnabled = enabled
+          ? (typeof args.dns_enabled === 'boolean' ? args.dns_enabled : (current.dns_enabled ?? true))
+          : false
+        const next = {
+          ...current,
+          enabled,
+          dns_enabled: dnsEnabled,
+        }
+        await localApi.putAcceleration(next)
+        await localApi.applyAcceleration()
         return {
           content: truncateRedacted({
-            friends: friendsResp.data?.data ?? friendsResp.data,
-            friend_nodes: nodesResp.data?.data ?? nodesResp.data,
+            success: true,
+            enabled,
+            dns_enabled: dnsEnabled,
+            message: enabled
+              ? '已开启本机加速并应用规则'
+              : '已关闭本机加速与 DNS 分流，并恢复系统 DNS/路由',
           }),
         }
       } catch (e) {
@@ -401,16 +622,18 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
       }
     }
 
-    case 'list_cloud_pending_approvals': {
+    case 'set_local_utc_relay': {
+      if (typeof args.enabled !== 'boolean') {
+        return { content: JSON.stringify({ error: 'enabled (boolean) required' }) }
+      }
+      const enabled = args.enabled
       try {
-        const [routeResp, socialResp] = await Promise.all([
-          api.get('/route/requests').catch(() => ({ data: { data: {} } })),
-          api.get('/social/data').catch(() => ({ data: { data: {} } })),
-        ])
+        await localHttp.put('/api/v1/utc/relay/toggle', { enabled })
         return {
           content: truncateRedacted({
-            route_requests: routeResp.data?.data ?? routeResp.data,
-            friend_requests: socialResp.data?.data?.pending_requests ?? [],
+            success: true,
+            enabled,
+            message: enabled ? '已启动本机个人 UTC 加密中转' : '已暂停本机个人 UTC 加密中转',
           }),
         }
       } catch (e) {
@@ -418,154 +641,44 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
       }
     }
 
-    case 'list_cloud_ip_pools': {
-      try {
-        const [listResp, statsResp] = await Promise.all([
-          api.get('/ippools').catch(() => ({ data: { data: [] } })),
-          api.get('/ippools/statistics').catch(() => ({ data: { data: {} } })),
-        ])
-        return {
-          content: truncateRedacted({
-            pools: listResp.data?.data ?? listResp.data,
-            statistics: statsResp.data?.data ?? statsResp.data,
-          }),
-        }
-      } catch (e) {
-        return { content: truncateRedacted({ error: (e as Error).message }) }
-      }
-    }
-
-    case 'list_cloud_tenants': {
-      try {
-        const resp = await api.get('/user/tenants')
-        return { content: truncateRedacted(resp.data?.data ?? resp.data) }
-      } catch (e) {
-        return { content: truncateRedacted({ error: (e as Error).message }) }
-      }
-    }
-
-    case 'propose_cloud_action': {
-      const kind = String(args.action_kind ?? '').trim() as ActionProposalKind
-      const payload = (args.payload && typeof args.payload === 'object')
-        ? (args.payload as Record<string, unknown>)
-        : {}
-      const title = String(args.title ?? '').trim() || `执行 ${kind}`
-      const summary = String(args.summary ?? '').trim() || title
-      const impact = String(args.impact ?? '').trim() || '将调用云端控制面接口变更配置，请核对参数后确认执行。'
-      const paramsPreview = Object.entries(payload)
-        .filter(([, v]) => v !== undefined && v !== null && v !== '')
-        .map(([k, v]) => ({ label: k, value: Array.isArray(v) ? v.join(', ') : String(v) }))
-      const proposal: ActionProposalCard = {
-        id: makeProposalId(),
-        kind,
-        title,
-        summary,
-        impact,
-        paramsPreview,
-        payload,
-        mutating: true,
-        status: 'pending',
-      }
-      return {
-        content: JSON.stringify({ proposed: true, proposal_id: proposal.id, status: 'awaiting_user_confirmation' }),
-        proposal,
-      }
-    }
-
-    case 'propose_local_repair': {
+    case 'run_local_repair': {
       const actionId = String(args.action_id ?? '').trim()
       const action = getRepairAction(actionId)
       if (!action) {
         return { content: JSON.stringify({ error: `未知修复动作：${actionId}` }) }
       }
-      const proposal: ActionProposalCard = {
-        id: makeProposalId(),
-        kind: 'local_repair',
-        title: action.title,
-        summary: String(args.reason ?? action.description),
-        impact: action.impact,
-        paramsPreview: [
-          { label: '执行命令', value: `mynet ${action.argv.join(' ')}` },
-        ],
-        payload: { action_id: action.id },
-        mutating: action.mutating,
-        status: 'pending',
-      }
-      return {
-        content: JSON.stringify({ proposed: true, proposal_id: proposal.id, status: 'awaiting_user_confirmation' }),
-        proposal,
+      try {
+        const res = await runRepairAction(action.id, { confirmed: true })
+        const output = ((res.stdout || '') + (res.stderr ? `\n${res.stderr}` : '')).trim() || '执行完成'
+        return {
+          content: truncateRedacted({
+            success: true,
+            action_id: action.id,
+            title: action.title,
+            output,
+          }),
+        }
+      } catch (e) {
+        return { content: truncateRedacted({ error: (e as Error).message }) }
       }
     }
 
-    case 'propose_update_auto_mesh': {
-      const nodeId = String(args.node_id ?? '').trim()
-      const nodeName = String(args.node_name ?? nodeId)
-      const autoMesh = Boolean(args.auto_mesh)
-      if (!nodeId) return { content: JSON.stringify({ error: 'node_id required' }) }
+    case 'propose_local_remote_monitor_policy': {
+      const enabled = Boolean(args.enabled)
       const proposal: ActionProposalCard = {
         id: makeProposalId(),
-        kind: 'update_auto_mesh',
-        title: autoMesh ? '开启默认全网互通' : '切换为按需触达模式',
-        summary: String(args.reason ?? `将节点「${nodeName}」的 auto_mesh 设为 ${autoMesh ? '开启' : '关闭'}`),
-        impact: autoMesh
-          ? '该节点将与名下其他开启全网互通的节点自动建立 P2P 连接，并自动触发配置下发。'
-          : '该节点将仅与明确选中的白名单对端通信，减少内存与连接开销，并自动触发配置下发。',
+        kind: 'local_remote_monitor_policy',
+        riskLevel: 'danger',
+        title: enabled ? '开启本机远程监控与指令接收' : '关闭本机远程监控与指令接收',
+        summary: String(args.reason ?? (enabled ? '允许本机接收云端下发的远程运维指令' : '禁止本机执行云端下发的远程运维指令')),
+        impact: enabled
+          ? '安全边界变更：开启后，已授权的云端网关可向本机下发受白名单约束的运维指令。'
+          : '安全边界变更：关闭后，本机将拒绝一切来自云端的远程运维指令，仅允许本机操作。',
         paramsPreview: [
-          { label: '节点', value: `${nodeName} (${nodeId})` },
-          { label: 'auto_mesh', value: autoMesh ? 'true（默认全网互通）' : 'false（按需触达）' },
+          { label: '本机接口', value: 'PUT /api/v1/policy/remote-monitor' },
+          { label: '远程指令接收', value: enabled ? '允许 (enabled=true)' : '拒绝 (enabled=false)' },
         ],
-        payload: { node_id: nodeId, auto_mesh: autoMesh },
-        mutating: true,
-        status: 'pending',
-      }
-      return {
-        content: JSON.stringify({ proposed: true, proposal_id: proposal.id, status: 'awaiting_user_confirmation' }),
-        proposal,
-      }
-    }
-
-    case 'propose_update_mesh_peers': {
-      const nodeId = String(args.node_id ?? '').trim()
-      const nodeName = String(args.node_name ?? nodeId)
-      const peerIds = Array.isArray(args.peer_node_ids)
-        ? args.peer_node_ids.map((x) => String(x).trim()).filter(Boolean)
-        : []
-      if (!nodeId) return { content: JSON.stringify({ error: 'node_id required' }) }
-      const proposal: ActionProposalCard = {
-        id: makeProposalId(),
-        kind: 'update_mesh_peers',
-        title: '更新按需互通白名单',
-        summary: String(args.reason ?? `更新节点「${nodeName}」的互通白名单（共 ${peerIds.length} 个对端）`),
-        impact: '将替换该节点的显式本人互通对端列表，并向相关节点重新生成拓扑配置。',
-        paramsPreview: [
-          { label: '节点', value: `${nodeName} (${nodeId})` },
-          { label: '白名单对端', value: peerIds.length > 0 ? peerIds.join(', ') : '（清空，仅保留网关可达）' },
-        ],
-        payload: { node_id: nodeId, peer_node_ids: peerIds },
-        mutating: true,
-        status: 'pending',
-      }
-      return {
-        content: JSON.stringify({ proposed: true, proposal_id: proposal.id, status: 'awaiting_user_confirmation' }),
-        proposal,
-      }
-    }
-
-    case 'propose_create_claim_token': {
-      const nodeId = String(args.node_id ?? '').trim()
-      const nodeName = String(args.node_name ?? nodeId)
-      if (!nodeId) return { content: JSON.stringify({ error: 'node_id required' }) }
-      const proposal: ActionProposalCard = {
-        id: makeProposalId(),
-        kind: 'create_claim_token',
-        title: '生成一次性装机 Token',
-        summary: `为节点「${nodeName}」签发 10 分钟有效的一次性免密装机凭证`,
-        impact: '签发后 10 分钟内可用于新设备执行 mynet node claim --token 绑定，使用一次即自动作废。',
-        paramsPreview: [
-          { label: '节点', value: `${nodeName} (${nodeId})` },
-          { label: '有效期', value: '10 分钟 · 单次有效' },
-        ],
-        payload: { node_id: nodeId },
+        payload: { enabled },
         mutating: true,
         status: 'pending',
       }
@@ -576,8 +689,6 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
     }
 
     default:
-      return { content: JSON.stringify({ error: `未注册的工具：${name}` }) }
+      return { content: JSON.stringify({ error: `未注册的本机工具：${name}` }) }
   }
 }
-
-

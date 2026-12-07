@@ -1,56 +1,187 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { api } from '../../api'
+import { tokenManager } from '../../../utils/tokenManager'
+import { localApi, localGatewayApi, localHttp } from '../../local/localApi'
 import {
   LOCAL_BYO_TOOLS,
   dispatchLocalAiTool,
   executeActionProposal,
+  resetCloudToolCacheForTest,
+  type ActionProposalCard,
 } from '../localToolBridge'
 
+afterEach(() => {
+  vi.restoreAllMocks()
+  resetCloudToolCacheForTest()
+})
+
 describe('localToolBridge', () => {
-  it('exposes read-only tools and HITL propose_* tools without direct mutating tools', () => {
+  it('exposes localapi + offline KB + slim read-only cloud summary tools without cloud write tools', () => {
     const names = LOCAL_BYO_TOOLS.map((t) => t.function.name)
+    expect(names).toContain('get_onboarding_status')
     expect(names).toContain('get_local_status')
     expect(names).toContain('run_local_check')
+    expect(names).toContain('run_local_parity')
     expect(names).toContain('get_local_logs')
-    expect(names).toContain('list_cloud_nodes')
-    expect(names).toContain('propose_local_repair')
-    expect(names).toContain('propose_update_auto_mesh')
-    expect(names).toContain('propose_update_mesh_peers')
-    expect(names).toContain('propose_create_claim_token')
-    // 禁止出现直接删除/写密钥类工具
+    expect(names).toContain('get_local_utc_relay_status')
+    expect(names).toContain('get_local_remote_monitor_policy')
+    expect(names).toContain('get_local_acceleration_status')
+    expect(names).toContain('search_mynet_kb')
+    expect(names).toContain('get_cloud_nodes_summary')
+    expect(names).toContain('get_cloud_node_detail')
+    expect(names).toContain('get_cloud_connections_summary')
+    expect(names).toContain('get_cloud_utc_summary')
+    expect(names).toContain('set_local_acceleration')
+    expect(names).toContain('set_local_utc_relay')
+    expect(names).toContain('run_local_repair')
+    expect(names).toContain('propose_local_remote_monitor_policy')
+
+    // 严禁云端写工具、删除/私钥类工具
     for (const name of names) {
-      expect(name).not.toMatch(/(delete|destroy|private_key|secret)/i)
+      expect(name).not.toMatch(/(propose_cloud|auto_mesh|mesh_peers|claim_token|delete|destroy|private_key|secret)/i)
     }
   })
 
-  it('propose_update_auto_mesh never auto-executes and returns an HITL proposal card', async () => {
+  it('get_onboarding_status returns register_or_login without cloud calls when logged out', async () => {
+    vi.spyOn(tokenManager, 'getAccessToken').mockReturnValue(null)
+    vi.spyOn(localGatewayApi, 'getStatus').mockResolvedValue({} as never)
+    vi.spyOn(localGatewayApi, 'getNodeStatus').mockResolvedValue({ node_id: '', process_up: false } as never)
+    const getSpy = vi.spyOn(api, 'get')
+
+    const res = await dispatchLocalAiTool('get_onboarding_status', '{}')
+    const parsed = JSON.parse(res.content)
+    expect(parsed.logged_in).toBe(false)
+    expect(parsed.next_suggested_step).toBe('register_or_login')
+    expect(getSpy).not.toHaveBeenCalled()
+  })
+
+  it('cloud read-only tools skip network when logged out and cache responses within TTL', async () => {
+    vi.spyOn(tokenManager, 'getAccessToken').mockReturnValue(null)
+    const getSpy = vi.spyOn(api, 'get')
+    const unauth = await dispatchLocalAiTool('get_cloud_connections_summary', '{}')
+    expect(JSON.parse(unauth.content).error).toContain('未登录')
+    expect(getSpy).not.toHaveBeenCalled()
+
+    vi.spyOn(tokenManager, 'getAccessToken').mockReturnValue('fake-jwt')
+    getSpy.mockImplementation(((url: string) => {
+      if (url === '/route/data') {
+        return Promise.resolve({ data: { data: { routes: [{ id: 9, source_node_id: 1, target_node_id: 2, status: 'active' }] } } })
+      }
+      return Promise.resolve({ data: { data: { incoming: [] } } })
+    }) as never)
+
+    const first = await dispatchLocalAiTool('get_cloud_connections_summary', '{}')
+    const second = await dispatchLocalAiTool('get_cloud_connections_summary', '{}')
+    expect(JSON.parse(first.content).routes[0].id).toBe(9)
+    expect(JSON.parse(second.content).routes[0].id).toBe(9)
+    expect(getSpy).toHaveBeenCalledTimes(2) // 首次 2 个并行请求，第二次全部命中 15s 缓存
+  })
+
+  it('set_local_acceleration directly disables DNS acceleration via localapi with ValidateDNSSplit', async () => {
+    vi.spyOn(localApi, 'getAcceleration').mockResolvedValue({
+      enabled: true,
+      dns_enabled: true,
+      dns_sources: ['1.1.1.1'],
+    } as never)
+    const putSpy = vi.spyOn(localApi, 'putAcceleration').mockResolvedValue({} as never)
+    const applySpy = vi.spyOn(localApi, 'applyAcceleration').mockResolvedValue({} as never)
+
     const res = await dispatchLocalAiTool(
-      'propose_update_auto_mesh',
-      JSON.stringify({ node_id: '3764021915150630', node_name: 'Mac 笔记本', auto_mesh: false, reason: '减少连接数' }),
+      'set_local_acceleration',
+      JSON.stringify({ enabled: false }),
     )
     const parsed = JSON.parse(res.content)
-    expect(parsed.proposed).toBe(true)
-    expect(parsed.status).toBe('awaiting_user_confirmation')
-    expect(res.proposal).toBeDefined()
-    expect(res.proposal?.kind).toBe('update_auto_mesh')
-    expect(res.proposal?.mutating).toBe(true)
-    expect(res.proposal?.status).toBe('pending')
+    expect(parsed.success).toBe(true)
+    expect(parsed.enabled).toBe(false)
+    expect(parsed.dns_enabled).toBe(false)
+    expect(putSpy).toHaveBeenCalledWith(expect.objectContaining({ enabled: false, dns_enabled: false }))
+    expect(applySpy).toHaveBeenCalledTimes(1)
   })
 
-  it('propose_create_claim_token creates a confirmation card', async () => {
-    const res = await dispatchLocalAiTool(
-      'propose_create_claim_token',
-      JSON.stringify({ node_id: '3764021915150630', node_name: 'Mac 笔记本' }),
+  it('run_local_repair executes whitelisted local repair action directly and rejects unknown ids', async () => {
+    const cmdSpy = vi.spyOn(localGatewayApi, 'runCommand').mockResolvedValue({
+      stdout: 'routes refreshed',
+      stderr: '',
+    } as never)
+
+    const okRes = await dispatchLocalAiTool(
+      'run_local_repair',
+      JSON.stringify({ action_id: 'refresh-routes' }),
     )
-    expect(res.proposal?.kind).toBe('create_claim_token')
-    expect(res.proposal?.mutating).toBe(true)
+    const okParsed = JSON.parse(okRes.content)
+    expect(okParsed.success).toBe(true)
+    expect(okParsed.output).toContain('routes refreshed')
+    expect(cmdSpy).toHaveBeenCalledWith(['refresh-routes'], expect.any(Number))
+
+    const badRes = await dispatchLocalAiTool(
+      'run_local_repair',
+      JSON.stringify({ action_id: 'rm -rf /' }),
+    )
+    expect(JSON.parse(badRes.content).error).toContain('未知修复动作')
   })
 
-  it('executeActionProposal blocks unconfirmed mutating proposals at service layer', async () => {
+  it('get_local_utc_relay_status strips sensitive spki_sha256 before returning to model', async () => {
+    vi.spyOn(localHttp, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          enabled: true,
+          running: true,
+          listen_port: 19447,
+          spki_sha256: 'sensitive-spki-fingerprint',
+        },
+      },
+    } as never)
+
+    const res = await dispatchLocalAiTool('get_local_utc_relay_status', '{}')
+    expect(res.content).toContain('"running":true')
+    expect(res.content).not.toContain('sensitive-spki-fingerprint')
+    expect(res.content).not.toContain('spki_sha256')
+  })
+
+  it('propose_local_remote_monitor_policy returns a danger HITL card and never auto-executes', async () => {
+    const putSpy = vi.spyOn(localHttp, 'put')
     const res = await dispatchLocalAiTool(
-      'propose_local_repair',
-      JSON.stringify({ action_id: 'restart-gnb', reason: '隧道异常' }),
+      'propose_local_remote_monitor_policy',
+      JSON.stringify({ enabled: false, reason: '收紧本机安全策略' }),
     )
-    expect(res.proposal).toBeDefined()
+    expect(putSpy).not.toHaveBeenCalled()
+    expect(res.proposal?.kind).toBe('local_remote_monitor_policy')
+    expect(res.proposal?.riskLevel).toBe('danger')
+    expect(res.proposal?.mutating).toBe(true)
     await expect(executeActionProposal(res.proposal!, false)).rejects.toThrow('确认')
+  })
+
+  it('executeActionProposal enforces hardened proxy exit payload and blocks public/open mode (cloud card)', async () => {
+    const putSpy = vi.spyOn(api, 'put').mockResolvedValue({ data: { success: true } } as never)
+
+    const openProposal: ActionProposalCard = {
+      id: 'p1',
+      kind: 'update_proxy_exit',
+      riskLevel: 'danger',
+      title: 'open',
+      summary: 'open',
+      impact: 'open',
+      paramsPreview: [],
+      payload: { node_id: '101', mode: 'open', friend_ids: [] },
+      mutating: true,
+      status: 'pending',
+    }
+    await expect(executeActionProposal(openProposal, true)).rejects.toThrow('禁止公开')
+    expect(putSpy).not.toHaveBeenCalled()
+
+    const selfProposal: ActionProposalCard = {
+      ...openProposal,
+      id: 'p2',
+      payload: { node_id: '101', mode: 'self_only', friend_ids: [], risk_acknowledged: true, risk_ack_version: '2026-12-05' },
+    }
+    const msg = await executeActionProposal(selfProposal, true)
+    expect(msg).toContain('self_only')
+    expect(putSpy).toHaveBeenCalledWith('/nodes/101/proxy-exit', {
+      mode: 'self_only',
+      friend_ids: [],
+      risk_acknowledged: true,
+      risk_ack_version: '2026-12-05',
+    })
   })
 })

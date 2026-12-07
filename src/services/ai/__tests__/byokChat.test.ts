@@ -9,6 +9,7 @@ import {
   clearByokHistory,
   loadByokConfig,
   loadByokHistory,
+  loadByokTokenUsage,
   parseOpenAiSseLine,
   saveByokConfig,
   saveByokHistory,
@@ -146,6 +147,54 @@ describe('parseOpenAiSseLine & streamByokChat', () => {
       model: 'gemini-2.5-flash',
       stream: true,
     })
+  })
+
+  it('tracks token usage locally and resets to zero on reconfigure', async () => {
+    const store = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v) },
+      removeItem: (k: string) => { store.delete(k) },
+    })
+
+    const fetchMock = vi.fn().mockResolvedValue(mockSseResponse([
+      'data: {"choices":[{"delta":{"content":"已检查完成"}}]}\n\n',
+      'data: {"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":45,"total_tokens":165}}\n\n',
+      'data: [DONE]\n\n',
+    ]))
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    await streamByokChat({
+      config: {
+        provider: 'gemini',
+        model: 'gemini-2.5-flash',
+        apiKey: 'demo-user-key-003',
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      },
+      messages: [{ role: 'user', content: '检查状态' }],
+    })
+
+    expect(loadByokTokenUsage()).toMatchObject({
+      promptTokens: 120,
+      completionTokens: 45,
+      totalTokens: 165,
+      requests: 1,
+    })
+
+    saveByokConfig({
+      provider: 'deepseek',
+      model: 'deepseek-flash',
+      apiKey: 'demo-user-key-004',
+      baseUrl: 'https://api.deepseek.com/v1',
+    }, { resetUsage: true })
+
+    expect(loadByokTokenUsage()).toMatchObject({
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      requests: 0,
+    })
+    vi.unstubAllGlobals()
   })
 
   it('rejects when API key is missing for preset providers', async () => {

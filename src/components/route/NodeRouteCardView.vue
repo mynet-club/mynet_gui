@@ -5,7 +5,7 @@
         <div class="text-h6 q-mb-md">{{ $t('routes.nodeBased.nodesList') }}</div>
         
         <ResponsiveCardGrid
-          :items="connections"
+          :items="cardItems"
           :loading="loading"
           variant="standard"
           spacing="normal"
@@ -13,11 +13,11 @@
           :empty-title="$t('routes.nodeBased.noNodes')"
           :empty-description="$t('routes.nodeBased.noNodesForNode')"
           :clickable="true"
-          @card-click="handleConnectionClick"
+          @card-click="handleCardClick"
         >
-          <template #default="{ item: summary }">
+          <template #default="{ item: { summary, display } }">
             <q-card-section class="node-card-content">
-              <template v-if="(display = getDisplay(summary))">
+              <template v-if="display">
                 <!-- 上部：节点名称 + 连接状态（一行） -->
                 <div class="card-header">
                   <div class="node-name">
@@ -102,6 +102,7 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ResponsiveCardGrid from '../common/ResponsiveCardGrid.vue'
 import type { NodeSummary } from '../../models/nodeSummary'
@@ -125,21 +126,30 @@ const getDisplay = (summary: NodeSummary) => {
   return getNodeCardDisplay(summary)
 }
 
+const cardItems = computed(() =>
+  props.connections.map((summary) => ({
+    summary,
+    display: getDisplay(summary)
+  }))
+)
+
+const handleCardClick = (item: { summary: NodeSummary }) => {
+  emit('connection-click', item.summary)
+}
+
 // 节点状态图标映射 - 使用统一的NodeStatusManager
 const getNodeStatusIcon = (status: number) => {
   return NodeStatusManager.getStatusIcon(status)
 }
 
-// WiFi 状态颜色（根据延迟和链路状态）
+// WiFi 状态颜色（根据延迟和链路状态；无周期延迟上报时，链路在线默认显示绿色）
 const getWifiColor = (summary: NodeSummary) => {
-  // 离线显示灰色
   if (summary.link_status === 0) {
     return 'grey-5'
   }
-  
-  // 在线时根据延迟显示颜色
+
   const latency = summary.latency
-  if (!latency) return 'grey-5'
+  if (!latency) return 'positive'
   if (latency < 50) return 'positive'   // 绿色：优秀
   if (latency < 100) return 'warning'   // 橙色：良好
   return 'negative'                      // 红色：较差

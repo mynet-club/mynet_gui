@@ -3,6 +3,7 @@ import debug from 'src/utils/debug'
 import { routesService } from '../services/route/routesService'
 import { useNotify } from './useNotify'
 import { useI18n } from 'vue-i18n'
+import { useZoneWorkspaceStore } from '../stores/zoneWorkspace'
 import type { 
   Route, 
   PendingConnection, 
@@ -16,9 +17,12 @@ import type { RouteRequest } from '../types/api'
 export function useRoutes() {
   const { t } = useI18n()
   const notify = useNotify()
+  const zoneWorkspaceStore = useZoneWorkspaceStore()
 
   // 响应式状态
   const loading = ref(false)
+  let overviewReqSeq = 0
+  const inFlightConnectionIds = new Set<string>()
   const overview = ref<RouteOverview>({
     active_routes: 0,
     pending_connections: 0,
@@ -49,9 +53,11 @@ export function useRoutes() {
 
   // 获取路由概览数据
   const fetchOverview = async () => {
+    const reqSeq = ++overviewReqSeq
     try {
       loading.value = true
       const response = await routesService.getOverview()
+      if (reqSeq !== overviewReqSeq) return false
       
       debug.log('路由概览原始数据:', response)
       
@@ -71,6 +77,10 @@ export function useRoutes() {
       
       // 设置发出的连接数据（outgoing）
       outgoingConnections.value = response.requests?.sent || []
+
+      // 同步更新网络区工作台徽章
+      zoneWorkspaceStore.activeRoutes = overview.value.active_routes
+      zoneWorkspaceStore.pendingRoutes = pendingConnections.value.length
       
       debug.log('解析后的路由数据:', {
         activeRoutes: activeRoutes.value,
@@ -85,7 +95,9 @@ export function useRoutes() {
       notify.error((error as { friendlyMessage?: string })?.friendlyMessage || t('routes.fetchOverviewError'))
       return false
     } finally {
-      loading.value = false
+      if (reqSeq === overviewReqSeq) {
+        loading.value = false
+      }
     }
   }
 
@@ -160,47 +172,56 @@ export function useRoutes() {
 
   // 连接到节点
 
-  // 批准连接
-  const approveConnection = async (connectionId: string | number) => {
+  // 批准连接（按 connectionId 去重防连点）
+  const approveConnection = async (connectionId: string | number): Promise<boolean> => {
+    const idStr = String(connectionId)
+    if (inFlightConnectionIds.has(idStr)) return false
+    inFlightConnectionIds.add(idStr)
     try {
       loading.value = true
-      const response = await routesService.approveConnection(String(connectionId))
+      const response = await routesService.approveConnection(idStr)
       if (response.success) {
         notify.success(t('routes.connectionApproved'))
-        // 从待处理连接中移除
-        pendingConnections.value = pendingConnections.value.filter(c => c.id !== connectionId)
-        // 刷新概览和活跃路由
+        pendingConnections.value = pendingConnections.value.filter(c => String(c.id) !== idStr)
         await fetchOverview()
-        await fetchActiveRoutes()
+        return true
       } else {
         notify.error(response.message || t('routes.connectionApproveError'))
+        return false
       }
-    } catch (error) {
+    } catch (error: any) {
       debug.error('批准连接失败:', error)
-      notify.error(t('routes.connectionApproveError'))
+      notify.error(error?.response?.data?.message || t('routes.connectionApproveError'))
+      return false
     } finally {
+      inFlightConnectionIds.delete(idStr)
       loading.value = false
     }
   }
 
-  // 拒绝连接
-  const rejectConnection = async (connectionId: string | number) => {
+  // 拒绝连接（按 connectionId 去重防连点）
+  const rejectConnection = async (connectionId: string | number): Promise<boolean> => {
+    const idStr = String(connectionId)
+    if (inFlightConnectionIds.has(idStr)) return false
+    inFlightConnectionIds.add(idStr)
     try {
       loading.value = true
-      const response = await routesService.rejectConnection(String(connectionId))
+      const response = await routesService.rejectConnection(idStr)
       if (response.success) {
         notify.success(t('routes.connectionRejected'))
-        // 从待处理连接中移除
-        pendingConnections.value = pendingConnections.value.filter(c => c.id !== connectionId)
-        // 刷新概览
+        pendingConnections.value = pendingConnections.value.filter(c => String(c.id) !== idStr)
         await fetchOverview()
+        return true
       } else {
         notify.error(response.message || t('routes.connectionRejectError'))
+        return false
       }
-    } catch (error) {
+    } catch (error: any) {
       debug.error('拒绝连接失败:', error)
-      notify.error(t('routes.connectionRejectError'))
+      notify.error(error?.response?.data?.message || t('routes.connectionRejectError'))
+      return false
     } finally {
+      inFlightConnectionIds.delete(idStr)
       loading.value = false
     }
   }

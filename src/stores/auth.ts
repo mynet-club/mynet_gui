@@ -67,7 +67,7 @@ export const useAuthStore = defineStore('auth', () => {
   })
   
   const login = async (
-    credentials: { email: string; password: string; zone?: string },
+    credentials: { email: string; password: string; zone?: string; gatewayHost?: string },
     options?: { skipLocalSync?: boolean }
   ) => {
     isLoading.value = true

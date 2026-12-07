@@ -22,12 +22,21 @@ export function useAuth() {
   const zoneContext = ref<ZoneContext | null>(null)
   const zoneContextLoading = ref(false)
 
-  // 登录表单：优先通过网关二级域名自动解析网络区，免手输区域 ID
-  const queryZoneRaw = route.query.zone ?? route.query.invite_code
-  const queryZone = typeof queryZoneRaw === 'string' ? queryZoneRaw.trim() : ''
-  const showManualZoneInput = ref(Boolean(queryZone))
+  // 归一化网关地址：去掉协议头、路径与端口，仅保留主机名（如 gw.mynet.club）
+  const normalizeGatewayHost = (raw: string): string => {
+    const trimmed = raw.trim()
+    if (!trimmed) return ''
+    const withoutProto = trimmed.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, '')
+    const hostPort = withoutProto.split(/[/?#]/)[0] || ''
+    return hostPort.replace(/:\d+$/, '').trim().toLowerCase()
+  }
+
+  // 登录表单：优先通过当前访问的网关域名自动识别网络区；未识别时输入网关地址（<slug>.mynet.club）
+  const queryGatewayRaw = route.query.gateway ?? route.query.host
+  const queryGateway = typeof queryGatewayRaw === 'string' ? normalizeGatewayHost(queryGatewayRaw) : ''
+  const showManualZoneInput = ref(Boolean(queryGateway))
   const loginForm = reactive({
-    zone: queryZone || '',
+    zone: queryGateway || '',
     email: '',
     password: '',
     rememberMe: false
@@ -42,43 +51,29 @@ export function useAuth() {
     return ''
   })
 
-  const loadZoneContext = async () => {
+  const loadZoneContext = async (hostOverride?: string) => {
     zoneContextLoading.value = true
     try {
-      const ctx = await apiService.getZoneContext()
+      const ctx = await apiService.getZoneContext(hostOverride)
       if (ctx) {
         zoneContext.value = ctx
-        if (!ctx.resolved && !queryZone) {
-          if (isLocalMode()) {
-            const localId = await readLocalTenantId()
-            if (localId && !loginForm.zone) {
-              loginForm.zone = localId
-            }
-          }
-          if (!loginForm.zone) {
-            const saved = window.localStorage?.getItem('login_zone') || ''
-            loginForm.zone = saved || ctx.default_gateway?.tenant_id || ''
-            showManualZoneInput.value = !loginForm.zone
-          }
+        if (!ctx.resolved && !loginForm.zone) {
+          const savedGateway = window.localStorage?.getItem('login_gateway') || ''
+          loginForm.zone = savedGateway || ctx.default_gateway?.host || 'gw.mynet.club'
+          showManualZoneInput.value = true
         }
       }
     } catch (error) {
       debug.warn('🔧 [useAuth] Failed to resolve gateway zone context:', error)
-      if (!queryZone && isLocalMode()) {
-        const localId = await readLocalTenantId()
-        if (localId && !loginForm.zone) {
-          loginForm.zone = localId
-        }
-      }
       if (!loginForm.zone) {
-        loginForm.zone = window.localStorage?.getItem('login_zone') || ''
+        loginForm.zone = window.localStorage?.getItem('login_gateway') || 'gw.mynet.club'
         showManualZoneInput.value = true
       }
     } finally {
       zoneContextLoading.value = false
     }
   }
-  void loadZoneContext()
+  void loadZoneContext(queryGateway || undefined)
 
   // 注册表单
   const registerForm = reactive({
@@ -197,17 +192,45 @@ export function useAuth() {
     isLoading.value = true
     loginError.value = null // 清除之前的错误
     try {
-      const explicitZone = showManualZoneInput.value || !zoneContext.value?.resolved
-        ? loginForm.zone.trim()
-        : ''
+      let resolvedTenantId = ''
+      let resolvedGatewayHost = ''
+      const needManualGateway = showManualZoneInput.value || !zoneContext.value?.resolved
+
+      if (needManualGateway) {
+        const rawInput = loginForm.zone.trim()
+        if (rawInput) {
+          if (/^\d+$/.test(rawInput)) {
+            resolvedTenantId = rawInput
+          } else {
+            const gatewayHost = normalizeGatewayHost(rawInput)
+            resolvedGatewayHost = gatewayHost
+            window.localStorage?.setItem('login_gateway', gatewayHost)
+            try {
+              const ctx = await apiService.getZoneContext(gatewayHost)
+              if (ctx?.resolved && ctx?.tenant_id) {
+                zoneContext.value = ctx
+                resolvedTenantId = String(ctx.tenant_id)
+              }
+            } catch (ctxErr: any) {
+              // 本地旧后端未注册 /system/zone-context（404）时降级直接透传 X-Original-Host 登录
+              if (ctxErr?.response?.status !== 404) {
+                throw ctxErr
+              }
+              debug.warn('🔧 [useAuth] /system/zone-context 404, falling back to direct login with X-Original-Host')
+            }
+          }
+        }
+      } else if (zoneContext.value?.tenant_id) {
+        resolvedTenantId = String(zoneContext.value.tenant_id)
+        resolvedGatewayHost = zoneContext.value.gateway_host || ''
+      }
+
       await authStore.login({
         email: loginForm.email,
         password: loginForm.password,
-        ...(explicitZone ? { zone: explicitZone } : {})
+        ...(resolvedTenantId ? { zone: resolvedTenantId } : {}),
+        ...(resolvedGatewayHost ? { gatewayHost: resolvedGatewayHost } : {})
       })
-      if (explicitZone) {
-        window.localStorage?.setItem('login_zone', explicitZone)
-      }
 
       debug.log('🔧 [useAuth] Login successful, checking auth state:', {
         isAuthenticated: authStore.isAuthenticated,
@@ -230,12 +253,12 @@ export function useAuth() {
           return
         }
 
-        debug.log('🔧 [useAuth] Navigating to dashboard...')
+        debug.log('🔧 [useAuth] Navigating to nodes...')
         // 回登录前的原页（守卫写入的 ?redirect=）。只收站内相对路径，
-        // `//evil` / `/\evil` 是协议相对/反斜杠伪装，会跳出站 —— 一律回控制台首页。
-        const target = resolveInternalRedirect(route.query.redirect) ?? '/cloud/dashboard'
+        // `//evil` / `/\evil` 是协议相对/反斜杠伪装，会跳出站 —— 一律回设备列表首屏。
+        const target = resolveInternalRedirect(route.query.redirect) ?? '/cloud/nodes'
         await router.push(target)
-        debug.log('🔧 [useAuth] Navigation to dashboard completed')
+        debug.log('🔧 [useAuth] Navigation completed')
       } else {
         debug.error('🔧 [useAuth] Login succeeded but not authenticated')
       }

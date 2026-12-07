@@ -1,214 +1,210 @@
 <template>
-  <PageLayout title="用量" subtitle="按 transport / pair 查询额度、已用与预留" icon="data_usage">
-    <template #actions>
-      <q-btn class="btn-ghost" icon="refresh" label="刷新" :loading="loading" @click="load" />
-    </template>
+  <q-page class="cloud-page-pad">
+    <div class="ui-page-shell utc-usage-page">
+      <AppPageHeader
+        title="加速用量"
+        subtitle="按 transport / pair 查询额度、已用、预留与签名用量摘要"
+      >
+        <template #actions>
+          <router-link to="/cloud/utc/nodes" class="ui-btn ui-btn--ghost ui-btn--sm">
+            <q-icon name="arrow_back" size="15px" />
+            <span>网络加速与服务</span>
+          </router-link>
+          <button
+            type="button"
+            class="ui-btn ui-btn--outline ui-btn--sm"
+            :disabled="loading"
+            @click="load"
+          >
+            <q-spinner v-if="loading" size="13px" />
+            <q-icon v-else name="refresh" size="15px" />
+            <span>刷新</span>
+          </button>
+        </template>
+      </AppPageHeader>
 
-    <UtcSourceNotice :scope="scope" :source="source" />
+      <UtcSourceNotice :scope="scope" :source="source" />
 
-    <q-card flat bordered class="q-mb-md">
-      <q-card-section class="row q-col-gutter-sm items-end">
-        <div class="col-12 col-sm-6 col-md-2">
-          <q-input v-model="transportId" dense outlined label="transport_id" clearable />
-        </div>
-        <div class="col-12 col-sm-6 col-md-2">
-          <q-input v-model.number="pairId" dense outlined type="number" min="1" label="pair_id" clearable />
-        </div>
-        <div class="col-12 col-sm-6 col-md-2">
-          <q-select
-            v-model="side"
-            :options="sideOptions"
-            dense
-            outlined
-            emit-value
-            map-options
-            clearable
-            label="side"
-          />
-        </div>
-        <div class="col-12 col-sm-6 col-md-2">
-          <q-select
-            v-model="direction"
-            :options="directionOptions"
-            dense
-            outlined
-            emit-value
-            map-options
-            clearable
-            label="direction"
-          />
-        </div>
-        <div class="col-12 col-md-4">
-          <q-btn color="primary" unelevated label="查询" :loading="loading" @click="load" />
-          <q-btn flat label="重置" class="q-ml-sm" @click="reset" />
-        </div>
-      </q-card-section>
-    </q-card>
+      <AppNoticeBanner v-if="error" tone="err" :message="error">
+        <template #actions>
+          <button type="button" class="ui-btn ui-btn--outline ui-btn--sm" @click="load">重试</button>
+        </template>
+      </AppNoticeBanner>
 
-    <MynetErrorPanel v-if="error" :message="error" retryable @retry="load" />
+      <template v-else>
+        <!-- 4 张中性 KPI 卡 -->
+        <div class="usage-kpis">
+          <div class="ui-card usage-kpi">
+            <div class="usage-kpi__label">额度合计</div>
+            <div class="usage-kpi__val ui-mono">{{ formatBytes(totals.quota_bytes) }}</div>
+          </div>
+          <div class="ui-card usage-kpi">
+            <div class="usage-kpi__label">已用</div>
+            <div class="usage-kpi__val ui-mono">{{ formatBytes(totals.used_bytes) }}</div>
+            <div class="usage-muted">预留 {{ formatBytes(totals.reserved_bytes) }} · 不确定 {{ formatBytes(totals.uncertain_bytes) }}</div>
+          </div>
+          <div class="ui-card usage-kpi">
+            <div class="usage-kpi__label">剩余可用</div>
+            <div class="usage-kpi__val ui-mono">{{ formatBytes(totals.remaining_bytes) }}</div>
+          </div>
+          <div class="ui-card usage-kpi">
+            <div class="usage-kpi__label">overage</div>
+            <div class="usage-kpi__val ui-mono">{{ formatBytes(totals.overage_bytes) }}</div>
+            <div class="usage-muted">软额度耗尽后的单列用量</div>
+          </div>
+        </div>
 
-    <template v-else>
-      <div class="row q-col-gutter-md q-mb-md">
-        <div class="col-12 col-sm-6 col-md-3">
-          <MynetMetricCard label="额度合计" :value="formatBytes(totals.quota_bytes)" />
-        </div>
-        <div class="col-12 col-sm-6 col-md-3">
-          <MynetMetricCard
-            label="已用"
-            :value="formatBytes(totals.used_bytes)"
-            :sub="`预留 ${formatBytes(totals.reserved_bytes)} · 不确定 ${formatBytes(totals.uncertain_bytes)}`"
-            :tone="totals.overage_bytes > 0 ? 'warn' : 'ok'"
-          />
-        </div>
-        <div class="col-12 col-sm-6 col-md-3">
-          <MynetMetricCard
-            label="剩余可用"
-            :value="formatBytes(totals.remaining_bytes)"
-            tone="ok"
-          />
-        </div>
-        <div class="col-12 col-sm-6 col-md-3">
-          <MynetMetricCard
-            label="overage"
-            :value="formatBytes(totals.overage_bytes)"
-            :tone="totals.overage_bytes > 0 ? 'warn' : 'default'"
-            sub="软额度耗尽后的单列用量"
-          />
-        </div>
-      </div>
-
-      <q-card flat bordered>
-        <q-table
-          :rows="items"
-          :columns="columns"
-          row-key="rowKey"
-          dense
-          flat
-          :pagination="{ rowsPerPage: 20 }"
-          no-data-label="没有匹配的用量记录"
-        >
-          <template #body-cell-side="props">
-            <q-td :props="props">{{ sideLabel(props.row.side) }}</q-td>
-          </template>
-          <template #body-cell-usage="props">
-            <q-td :props="props" style="min-width: 220px">
-              <div class="row items-center no-wrap">
-                <q-linear-progress
-                  :value="usagePercent(props.row.used_bytes, props.row.quota_bytes) / 100"
-                  :color="props.row.used_bytes > props.row.quota_bytes ? 'warning' : 'primary'"
-                  track-color="grey-3"
-                  rounded
-                  class="col q-mr-sm"
-                  style="height: 8px"
-                />
-                <span class="text-caption">{{ usagePercent(props.row.used_bytes, props.row.quota_bytes) }}%</span>
-              </div>
-              <div class="text-caption text-grey-7">
-                {{ formatBytes(props.row.used_bytes) }} / {{ formatBytes(props.row.quota_bytes) }}
-              </div>
-            </q-td>
-          </template>
-          <template #body-cell-remaining="props">
-            <q-td :props="props">{{ formatBytes(remainingOf(props.row)) }}</q-td>
-          </template>
-          <template #body-cell-updated_at="props">
-            <q-td :props="props">{{ formatUtcTime(props.row.updated_at) }}</q-td>
-          </template>
-        </q-table>
-      </q-card>
-
-      <q-card flat bordered class="q-mt-md">
-        <q-card-section class="row q-col-gutter-sm items-end">
-          <div class="col-12 col-md-4">
-            <div class="text-subtitle1">签名用量摘要</div>
-            <div class="text-caption text-grey-7">
-              Core 对账后用端点身份签名，API 验签入库；billable 不由前端重算。
+        <!-- 分通道用量明细表 -->
+        <section class="ui-card usage-card">
+          <div class="ui-table-toolbar">
+            <div class="usage-filters">
+              <input v-model="transportId" type="text" class="usage-input ui-mono" placeholder="transport_id" />
+              <input v-model.number="pairId" type="number" min="1" class="usage-input usage-input--sm ui-mono" placeholder="pair_id" />
+              <select v-model="side" class="usage-select">
+                <option :value="null">全部 side</option>
+                <option :value="0">A (0)</option>
+                <option :value="1">B (1)</option>
+              </select>
+              <select v-model="direction" class="usage-select">
+                <option :value="null">全部方向</option>
+                <option value="ingress">ingress</option>
+                <option value="egress">egress</option>
+                <option value="both">both</option>
+              </select>
+            </div>
+            <div class="usage-actions">
+              <button type="button" class="ui-btn ui-btn--ghost ui-btn--sm" @click="reset">重置</button>
+              <button type="button" class="ui-btn ui-btn--primary ui-btn--sm" :disabled="loading" @click="load">查询</button>
             </div>
           </div>
-          <div class="col-6 col-md-2">
-            <q-input v-model.number="summaryPairId" dense outlined type="number" min="0" label="pair_id" clearable />
+
+          <div class="usage-table-wrap">
+            <table class="ui-table">
+              <thead>
+                <tr>
+                  <th>transport</th>
+                  <th>pair</th>
+                  <th>side</th>
+                  <th>方向</th>
+                  <th style="min-width: 200px">已用 / 额度</th>
+                  <th>剩余</th>
+                  <th>quota slice</th>
+                  <th>更新时间</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in items" :key="row.rowKey">
+                  <td class="ui-mono">{{ row.transport_id }}</td>
+                  <td class="ui-mono">{{ row.pair_id }}</td>
+                  <td>{{ sideLabel(row.side) }}</td>
+                  <td>{{ row.direction }}</td>
+                  <td>
+                    <div class="usage-prog">
+                      <q-linear-progress
+                        :value="usagePercent(row.used_bytes, row.quota_bytes) / 100"
+                        :color="row.used_bytes > row.quota_bytes ? 'warning' : 'primary'"
+                        track-color="grey-3"
+                        rounded
+                        size="5px"
+                        class="col"
+                      />
+                      <span class="ui-mono usage-muted">{{ usagePercent(row.used_bytes, row.quota_bytes) }}%</span>
+                    </div>
+                    <div class="ui-mono usage-muted">
+                      {{ formatBytes(row.used_bytes) }} / {{ formatBytes(row.quota_bytes) }}
+                    </div>
+                  </td>
+                  <td class="ui-mono">{{ formatBytes(remainingOf(row)) }}</td>
+                  <td class="ui-mono usage-muted">{{ row.quota_slice_id || '—' }}</td>
+                  <td class="ui-mono usage-muted">{{ formatUtcTime(row.updated_at) }}</td>
+                </tr>
+                <tr v-if="items.length === 0">
+                  <td colspan="8" class="usage-empty">没有匹配的用量记录</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
-          <div class="col-6 col-md-2">
-            <q-select
-              v-model="summaryDirection"
-              :options="summaryDirectionOptions"
-              dense
-              outlined
-              emit-value
-              map-options
-              clearable
-              label="方向"
-            />
+        </section>
+
+        <!-- 签名用量摘要表 -->
+        <section class="ui-card usage-card">
+          <div class="ui-table-toolbar">
+            <div>
+              <div class="usage-title">签名用量摘要</div>
+              <div class="usage-muted">
+                billable {{ formatBytes(summaryTotals.billable) }} · A {{ formatBytes(summaryTotals.endpoint_a) }} · B {{ formatBytes(summaryTotals.endpoint_b) }} · 锚 {{ formatBytes(summaryTotals.anchor) }}
+              </div>
+            </div>
+            <div class="usage-filters">
+              <input v-model.number="summaryPairId" type="number" min="0" class="usage-input usage-input--sm ui-mono" placeholder="pair_id" />
+              <select v-model="summaryDirection" class="usage-select">
+                <option :value="null">全部方向</option>
+                <option value="AB">AB</option>
+                <option value="BA">BA</option>
+              </select>
+              <select v-model="summaryState" class="usage-select">
+                <option :value="null">全部状态</option>
+                <option value="reconciled">已对账</option>
+                <option value="unproven">未证实</option>
+                <option value="disputed">有争议</option>
+              </select>
+              <button type="button" class="ui-btn ui-btn--primary ui-btn--sm" :disabled="summaryLoading" @click="loadSummaries">
+                查询摘要
+              </button>
+            </div>
           </div>
-          <div class="col-6 col-md-2">
-            <q-select
-              v-model="summaryState"
-              :options="summaryStateOptions"
-              dense
-              outlined
-              emit-value
-              map-options
-              clearable
-              label="对账状态"
-            />
+
+          <div v-if="summaryError" class="q-pa-md">
+            <AppNoticeBanner tone="err" :message="summaryError" />
           </div>
-          <div class="col-12 col-md-2">
-            <q-btn color="primary" unelevated label="查询摘要" :loading="summaryLoading" @click="loadSummaries" />
+
+          <div v-else class="usage-table-wrap">
+            <table class="ui-table">
+              <thead>
+                <tr>
+                  <th>transport</th>
+                  <th>pair / gen</th>
+                  <th>方向</th>
+                  <th>对账状态</th>
+                  <th>billable</th>
+                  <th>端点 A</th>
+                  <th>端点 B</th>
+                  <th>独立锚</th>
+                  <th>窗口结束</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in summaryItems" :key="row.summary_sha256">
+                  <td class="ui-mono">{{ row.transport_id }}</td>
+                  <td class="ui-mono">{{ row.pair_id }} / {{ row.pair_gen }}</td>
+                  <td>{{ row.direction }}</td>
+                  <td>
+                    <span class="ui-pill" :class="summaryStatePill(row.state)">
+                      {{ summaryStateLabel(row.state) }}
+                    </span>
+                  </td>
+                  <td class="ui-mono">{{ formatBytes(row.billable) }}</td>
+                  <td class="ui-mono">{{ formatBytes(row.endpoint_a) }}</td>
+                  <td class="ui-mono">{{ formatBytes(row.endpoint_b) }}</td>
+                  <td class="ui-mono">{{ formatBytes(row.anchor) }}</td>
+                  <td class="ui-mono usage-muted">{{ formatWindow(row.window_end) }}</td>
+                </tr>
+                <tr v-if="summaryItems.length === 0">
+                  <td colspan="9" class="usage-empty">没有已投递的签名用量摘要</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
-        </q-card-section>
-        <q-card-section v-if="summaryError">
-          <MynetErrorPanel :message="summaryError" retryable @retry="loadSummaries" />
-        </q-card-section>
-        <q-card-section v-else class="row q-col-gutter-md">
-          <div class="col-6 col-md-3">
-            <MynetMetricCard label="billable 合计" :value="formatBytes(summaryTotals.billable)" tone="ok" />
-          </div>
-          <div class="col-6 col-md-3">
-            <MynetMetricCard label="端点 A 合计" :value="formatBytes(summaryTotals.endpoint_a)" />
-          </div>
-          <div class="col-6 col-md-3">
-            <MynetMetricCard label="端点 B 合计" :value="formatBytes(summaryTotals.endpoint_b)" />
-          </div>
-          <div class="col-6 col-md-3">
-            <MynetMetricCard label="独立锚合计" :value="formatBytes(summaryTotals.anchor)" />
-          </div>
-        </q-card-section>
-        <q-table
-          :rows="summaryItems"
-          :columns="summaryColumns"
-          row-key="summary_sha256"
-          dense
-          flat
-          :pagination="{ rowsPerPage: 20 }"
-          no-data-label="没有已投递的签名用量摘要"
-        >
-          <template #body-cell-state="props">
-            <q-td :props="props">
-              <q-badge :color="summaryStateMeta(props.row.state).color">
-                {{ summaryStateMeta(props.row.state).label }}
-              </q-badge>
-            </q-td>
-          </template>
-          <template #body-cell-pair="props">
-            <q-td :props="props">{{ props.row.pair_id }} / {{ props.row.pair_gen }}</q-td>
-          </template>
-          <template #body-cell-billable="props">
-            <q-td :props="props">{{ formatBytes(props.row.billable) }}</q-td>
-          </template>
-          <template #body-cell-window_end="props">
-            <q-td :props="props">{{ formatWindow(props.row.window_end) }}</q-td>
-          </template>
-        </q-table>
-      </q-card>
-    </template>
-  </PageLayout>
+        </section>
+      </template>
+    </div>
+  </q-page>
 </template>
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import PageLayout from '../../components/layout/PageLayout.vue'
-import MynetMetricCard from '../../components/mynet/MynetMetricCard.vue'
-import MynetErrorPanel from '../../components/mynet/MynetErrorPanel.vue'
+import AppPageHeader from '../../components/ui/AppPageHeader.vue'
+import AppNoticeBanner from '../../components/ui/AppNoticeBanner.vue'
 import UtcSourceNotice from '../../components/utc/UtcSourceNotice.vue'
 import { describeUtcError, utcService } from '../../services/utc/utcService'
 import type {
@@ -254,70 +250,26 @@ const summaryPairId = ref<number | null>(null)
 const summaryDirection = ref<string | null>(null)
 const summaryState = ref<string | null>(null)
 
-const summaryDirectionOptions = [
-  { label: 'AB', value: 'AB' },
-  { label: 'BA', value: 'BA' }
-]
-
-const summaryStateOptions = [
-  { label: 'reconciled', value: 'reconciled' },
-  { label: 'unproven', value: 'unproven' },
-  { label: 'disputed', value: 'disputed' }
-]
-
-const SUMMARY_STATE_META: Record<string, { color: string; label: string }> = {
-  reconciled: { color: 'positive', label: '已对账' },
-  unproven: { color: 'warning', label: '未证实' },
-  disputed: { color: 'negative', label: '有争议' }
+function summaryStateLabel(state: string): string {
+  if (state === 'reconciled') return '已对账'
+  if (state === 'unproven') return '未证实'
+  if (state === 'disputed') return '有争议'
+  return state
 }
 
-function summaryStateMeta(state: string): { color: string; label: string } {
-  return SUMMARY_STATE_META[state] || { color: 'grey', label: state }
+function summaryStatePill(state: string): string {
+  if (state === 'reconciled') return 'ui-pill--ok'
+  if (state === 'unproven') return 'ui-pill--warn'
+  if (state === 'disputed') return 'ui-pill--err'
+  return 'ui-pill--muted'
 }
 
 function formatWindow(value: number): string {
   return value > 0 ? formatUtcTime(new Date(value).toISOString()) : '-'
 }
 
-const sideOptions = [
-  { label: 'A (0)', value: 0 },
-  { label: 'B (1)', value: 1 }
-]
-
-const directionOptions = [
-  { label: 'ingress', value: 'ingress' },
-  { label: 'egress', value: 'egress' },
-  { label: 'both', value: 'both' }
-]
-
-const columns = [
-  { name: 'transport_id', label: 'transport', field: 'transport_id', align: 'left' as const, sortable: true },
-  { name: 'pair_id', label: 'pair', field: 'pair_id', align: 'left' as const, sortable: true },
-  { name: 'side', label: 'side', field: 'side', align: 'left' as const },
-  { name: 'direction', label: '方向', field: 'direction', align: 'left' as const },
-  { name: 'usage', label: '已用 / 额度', field: 'used_bytes', align: 'left' as const },
-  { name: 'remaining', label: '剩余', field: 'remaining_bytes', align: 'left' as const },
-  { name: 'quota_slice_id', label: 'quota slice', field: 'quota_slice_id', align: 'left' as const },
-  { name: 'updated_at', label: '更新时间', field: 'updated_at', align: 'left' as const }
-]
-
-const summaryColumns = [
-  { name: 'transport_id', label: 'transport', field: 'transport_id', align: 'left' as const },
-  { name: 'pair', label: 'pair / gen', field: 'pair_id', align: 'left' as const },
-  { name: 'direction', label: '方向', field: 'direction', align: 'left' as const },
-  { name: 'state', label: '对账状态', field: 'state', align: 'left' as const },
-  { name: 'billable', label: 'billable', field: 'billable', align: 'left' as const },
-  { name: 'endpoint_a', label: '端点 A', field: 'endpoint_a', align: 'left' as const },
-  { name: 'endpoint_b', label: '端点 B', field: 'endpoint_b', align: 'left' as const },
-  { name: 'anchor', label: '独立锚', field: 'anchor', align: 'left' as const },
-  { name: 'window_end', label: '窗口结束', field: 'window_end', align: 'left' as const }
-]
-
 function remainingOf(row: UtcUsageRecord): number {
-  return Math.max(
-    0,
-    row.quota_bytes - row.used_bytes - row.reserved_bytes - row.uncertain_bytes
-  )
+  return Math.max(0, row.quota_bytes - row.used_bytes - row.reserved_bytes - row.uncertain_bytes)
 }
 
 function validPairId(): number | undefined {
@@ -353,9 +305,7 @@ async function loadSummaries(): Promise<void> {
   summaryError.value = ''
   try {
     const data = await utcService.listUsageSummaries({
-      pair_id: typeof summaryPairId.value === 'number' && summaryPairId.value >= 0
-        ? summaryPairId.value
-        : undefined,
+      pair_id: typeof summaryPairId.value === 'number' && summaryPairId.value >= 0 ? summaryPairId.value : undefined,
       direction: summaryDirection.value ?? undefined,
       state: summaryState.value ?? undefined
     })
@@ -373,11 +323,111 @@ function reset(): void {
   pairId.value = null
   side.value = null
   direction.value = null
-  load()
+  void load()
 }
 
 onMounted(() => {
-  load()
-  loadSummaries()
+  void load()
+  void loadSummaries()
 })
 </script>
+
+<style lang="scss" scoped>
+.cloud-page-pad {
+  padding: 20px 24px 32px;
+}
+
+.usage-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.usage-kpi {
+  margin-bottom: 0;
+  padding: 15px 16px;
+}
+
+.usage-kpi__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-text-muted);
+}
+
+.usage-kpi__val {
+  margin-top: 6px;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--ui-text-primary);
+}
+
+.usage-card {
+  overflow: hidden;
+}
+
+.usage-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ui-text-primary);
+}
+
+.usage-filters,
+.usage-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.usage-input,
+.usage-select {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--ui-border-strong);
+  background: var(--ui-bg-surface);
+  color: var(--ui-text-primary);
+  font-size: 12.5px;
+  outline: none;
+
+  &:focus {
+    border-color: var(--ui-accent);
+  }
+}
+
+.usage-input {
+  width: 140px;
+
+  &--sm {
+    width: 96px;
+  }
+}
+
+.usage-table-wrap {
+  overflow-x: auto;
+}
+
+.usage-prog {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.usage-muted {
+  font-size: 12px;
+  color: var(--ui-text-muted);
+}
+
+.usage-empty {
+  text-align: center !important;
+  color: var(--ui-text-muted);
+  padding: 28px 16px !important;
+}
+
+@media (max-width: 820px) {
+  .usage-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+</style>

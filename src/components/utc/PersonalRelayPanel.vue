@@ -1,107 +1,122 @@
 <template>
-  <q-card flat bordered class="q-mt-md">
-    <q-card-section class="row items-start justify-between q-pb-sm">
+  <section class="ui-card personal-relay-card">
+    <div class="ui-table-toolbar">
       <div>
-        <div class="row items-center q-gutter-sm">
-          <div class="text-subtitle1 text-weight-semibold">共享闲置带宽，换取加速额度</div>
-          <q-badge color="teal-7" label="仅转发加密流量 · 不代理上网" />
-          <q-badge outline color="primary" label="全平台支持" />
+        <div class="relay-head-row">
+          <span class="card-title">个人加密中转共享</span>
+          <span class="ui-pill ui-pill--brand">仅转发密文 · 不代理上网</span>
         </div>
-        <div class="text-caption text-grey-7 q-mt-xs">
-          您的设备只负责转发 MyNet 节点间的端到端加密数据包，绝不会用您的宽带访问任何公网网站。
-          自己和好友使用完全免费；加入「公开共享」可按当前 {{ ratioPercent }}% 折算比例赚取官方高速通道加速额度。
+        <div class="card-desc">
+          自己与好友使用免费；加入公开共享可按 {{ ratioPercent }}% 折算比例赚取加速额度。
+          <span v-if="items.length > 0" class="relay-stats">
+            · 累计协助转发 <strong>{{ formatBytes(summary.total_raw_bytes) }}</strong> · 已赚取 <strong>{{ formatBytes(summary.total_credited_bytes) }}</strong>
+          </span>
         </div>
       </div>
-      <q-btn
-        unelevated
-        dense
-        no-caps
-        color="primary"
-        icon="add_circle_outline"
-        label="添加共享设备"
-        class="q-px-md"
+
+      <button
+        type="button"
+        class="ui-btn ui-btn--primary ui-btn--sm"
         @click="openWizard"
-      />
-    </q-card-section>
+      >
+        <q-icon name="add" size="16px" />
+        <span>添加共享设备</span>
+      </button>
+    </div>
 
-    <q-card-section v-if="error" class="q-pt-none">
-      <q-banner dense rounded class="bg-red-1 text-red-9">{{ error }}</q-banner>
-    </q-card-section>
+    <div v-if="error" class="card-notices">
+      <AppNoticeBanner tone="err" :message="error" dismissible @dismiss="error = ''" />
+    </div>
 
-    <q-card-section v-if="loading && items.length === 0" class="text-grey-7">
-      正在加载我的共享设备…
-    </q-card-section>
-
-    <q-card-section v-else-if="items.length === 0" class="text-grey-7">
-      暂无共享中的设备。家里有公网 IPv6 或配置了端口映射的路由器、Linux 主机、Mac mini 或 Windows 电脑都可以一键加入。
-    </q-card-section>
-
-    <q-card-section v-else class="q-pt-none q-gutter-sm">
-      <div class="row items-center q-gutter-md q-mb-sm text-caption text-grey-8">
-        <span>累计协助转发：<strong>{{ formatBytes(summary.total_raw_bytes) }}</strong></span>
-        <span>已赚取加速额度：<strong>{{ formatBytes(summary.total_credited_bytes) }}</strong></span>
-      </div>
-
-      <q-list bordered separator class="rounded-borders">
-        <q-item v-for="item in items" :key="item.edge_id">
-          <q-item-section>
-            <q-item-label class="row items-center q-gutter-xs">
-              <span class="text-weight-medium">{{ item.node_name || `设备 #${item.node_id}` }}</span>
-              <q-badge :color="item.enabled ? 'positive' : 'grey-6'" :label="item.enabled ? '共享中' : '已暂停'" />
-              <q-badge outline color="primary" :label="visibilityLabel(item.visibility)" />
-              <q-badge
-                outline
-                :color="item.billing_mode === 'free' ? 'teal-7' : 'amber-9'"
-                :label="item.billing_mode === 'free' ? '0 计费' : `赚取 ${Math.round(item.credit_ratio * 100)}% 额度`"
-              />
-            </q-item-label>
-            <q-item-label caption class="mono q-mt-xs">
-              {{ item.endpoint }} · 限速 {{ item.bandwidth_mbps }} Mbps（不封顶流量）· 最多 {{ item.max_pairs }} 组连接
-            </q-item-label>
-            <q-item-label v-if="item.desktop_public_hint && item.visibility === 'public'" caption class="text-amber-9">
+    <table class="ui-table">
+      <thead>
+        <tr>
+          <th>共享设备</th>
+          <th>接入地址与限速</th>
+          <th>可见范围</th>
+          <th>激励模式</th>
+          <th>状态</th>
+          <th class="col-actions">操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="item in items" :key="item.edge_id">
+          <td>
+            <div class="relay-name">{{ item.node_name || `设备 #${item.node_id}` }}</div>
+            <div v-if="item.desktop_public_hint && item.visibility === 'public'" class="relay-hint">
               {{ item.desktop_public_hint }}
-            </q-item-label>
-          </q-item-section>
-
-          <q-item-section side>
-            <div class="row items-center q-gutter-xs">
+            </div>
+          </td>
+          <td class="ui-mono relay-meta">
+            <div>{{ item.endpoint }}</div>
+            <div class="relay-sub">限速 {{ item.bandwidth_mbps }} Mbps · 最多 {{ item.max_pairs }} 组连接</div>
+          </td>
+          <td>
+            <span class="ui-pill ui-pill--muted">{{ visibilityLabel(item.visibility) }}</span>
+          </td>
+          <td>
+            <span class="ui-pill" :class="item.billing_mode === 'free' ? 'ui-pill--muted' : 'ui-pill--brand'">
+              {{ item.billing_mode === 'free' ? '0 计费' : `赚取 ${Math.round(item.credit_ratio * 100)}% 额度` }}
+            </span>
+          </td>
+          <td>
+            <span class="ui-pill" :class="item.enabled ? 'ui-pill--ok' : 'ui-pill--muted'">
+              <span class="ui-dot" :class="item.enabled ? 'ui-dot--ok' : 'ui-dot--muted'" />
+              {{ item.enabled ? '共享中' : '已暂停' }}
+            </span>
+          </td>
+          <td class="col-actions">
+            <div class="relay-actions">
               <q-toggle
                 :model-value="item.enabled"
+                class="ui-accent-toggle"
                 dense
-                color="primary"
                 :disable="busyEdgeId === item.edge_id"
-                @update:model-value="(val) => toggleRelay(item, val)"
+                @update:model-value="(val: boolean) => toggleRelay(item, val)"
               />
-              <q-btn
-                flat
-                dense
-                no-caps
-                color="negative"
-                label="移除"
-                :loading="busyEdgeId === item.edge_id"
-                @click="revokeRelay(item)"
-              />
+              <button
+                type="button"
+                class="ui-btn ui-btn--danger-ghost ui-btn--sm"
+                :disabled="busyEdgeId === item.edge_id"
+                @click="askRevoke(item)"
+              >
+                移除
+              </button>
             </div>
-          </q-item-section>
-        </q-item>
-      </q-list>
-    </q-card-section>
+          </td>
+        </tr>
+        <tr v-if="!loading && items.length === 0">
+          <td colspan="6" class="empty-cell">
+            暂无共享中的设备。拥有公网 IPv6 或端口映射的路由器、Linux、Mac 或 Windows 均可一键加入。
+          </td>
+        </tr>
+        <tr v-if="loading && items.length === 0">
+          <td colspan="6" class="empty-cell">正在加载共享设备…</td>
+        </tr>
+      </tbody>
+    </table>
 
-    <!-- 三步开通向导 -->
+    <!-- 第 2 层：添加共享设备向导 Modal（540px 标准居中 Modal） -->
     <q-dialog v-model="wizardOpen" persistent>
-      <q-card style="min-width: 520px; max-width: 94vw">
-        <q-card-section class="row items-center justify-between">
-          <div class="text-subtitle1 text-weight-semibold">添加带宽共享设备</div>
-          <q-btn flat round dense icon="close" v-close-popup />
-        </q-card-section>
+      <div class="relay-modal">
+        <div class="relay-modal__head">
+          <div>
+            <h2 class="relay-modal__title">添加带宽共享设备</h2>
+            <div class="relay-modal__sub">仅转发节点间密文，绝不用您的宽带访问公网网站。</div>
+          </div>
+          <button
+            type="button"
+            class="ui-btn ui-btn--ghost relay-modal__close"
+            aria-label="关闭"
+            @click="wizardOpen = false"
+          >
+            <q-icon name="close" size="18px" />
+          </button>
+        </div>
 
-        <q-card-section class="q-pt-none q-gutter-md">
-          <q-banner dense rounded class="bg-teal-1 text-teal-10 text-caption">
-            只转发节点间密文，绝不用您的宽带访问任何网页。家里、父母家、办公室的不同宽带设备可同时上线。
-          </q-banner>
-
-          <div class="text-caption text-weight-semibold text-grey-8">1. 选择设备并填写外网接入地址</div>
-          <div class="row q-col-gutter-sm">
+        <div class="relay-modal__body">
+          <div class="step-label">1. 选择设备并填写外网接入地址</div>
+          <div class="row q-col-gutter-sm q-mb-md">
             <div class="col-12">
               <q-select
                 v-if="candidateNodes.length > 0"
@@ -124,12 +139,12 @@
               />
             </div>
 
-            <div class="col-12" v-if="needsManualSpki">
+            <div v-if="needsManualSpki" class="col-12">
               <q-input
                 v-model="form.spki"
                 dense
                 outlined
-                label="设备 UTC 证书指纹（该设备尚未自动绑定证书，请手动粘贴 64 位指纹）"
+                label="设备 UTC 证书指纹（64 位十六进制）"
               />
             </div>
 
@@ -138,8 +153,8 @@
                 v-model="form.ipv6Endpoint"
                 dense
                 outlined
-                label="IPv6 直连地址（如 [240e:...]:19447）"
-                hint="OpenWrt 路由器会自动放行 19447 端口"
+                label="IPv6 直连地址"
+                placeholder="[240e:...]:19447"
               />
             </div>
             <div class="col-12 col-sm-6">
@@ -147,106 +162,138 @@
                 v-model="form.ipv4Endpoint"
                 dense
                 outlined
-                label="IPv4 端口映射/域名（如 home.ddns:19447）"
-                hint="无公网 IPv6 时填写，也可与 IPv6 组成双栈"
+                label="IPv4 端口映射/域名"
+                placeholder="home.ddns:19447"
               />
             </div>
           </div>
 
-          <div class="row items-center q-gutter-sm">
-            <q-btn
-              outline
-              dense
-              no-caps
-              color="primary"
-              icon="network_check"
-              label="2. 测试外网连通性（必填）"
-              :loading="probing"
+          <div class="step-label">2. 测试外网连通性（必填）</div>
+          <div class="probe-row q-mb-md">
+            <button
+              type="button"
+              class="ui-btn ui-btn--outline ui-btn--sm"
+              :disabled="probing"
               @click="runProbe"
-            />
-            <span v-if="probeResult" class="text-caption" :class="probeResult.passed ? 'text-positive' : 'text-negative'">
-              {{ probeResult.passed ? '连通性测试通过，可以保存' : '未通过，至少需要 IPv6 或 IPv4 之一能被外网连入' }}
+            >
+              <q-spinner v-if="probing" size="13px" />
+              <q-icon v-else name="network_check" size="16px" />
+              <span>开始连通性测试</span>
+            </button>
+            <span
+              v-if="probeResult"
+              class="ui-pill"
+              :class="probeResult.passed ? 'ui-pill--ok' : 'ui-pill--err'"
+            >
+              {{ probeResult.passed ? '测试通过，可以启用' : '未通过，至少需 IPv6 或 IPv4 之一可达' }}
             </span>
           </div>
 
-          <div v-if="probeResult" class="q-pa-sm bg-grey-1 rounded-borders text-caption q-gutter-xs">
+          <div v-if="probeResult" class="probe-box q-mb-md">
             <div v-if="probeResult.ipv6">
-              IPv6 检测：<strong>{{ probeResult.ipv6.ok ? '通过' : '未通过' }}</strong>
-              （握手耗时 {{ (probeResult.ipv6.tcp_ms ?? 0) + (probeResult.ipv6.tls_ms ?? 0) }} ms · 证书{{
-                probeResult.ipv6.pin_match ? '校验一致' : '不匹配'
-              }}<span v-if="probeResult.ipv6.error"> · {{ probeResult.ipv6.error }}</span>）
+              IPv6：<strong>{{ probeResult.ipv6.ok ? '通过' : '未通过' }}</strong>
+              （{{ (probeResult.ipv6.tcp_ms ?? 0) + (probeResult.ipv6.tls_ms ?? 0) }} ms · 证书{{ probeResult.ipv6.pin_match ? '一致' : '不匹配' }}<span v-if="probeResult.ipv6.error"> · {{ probeResult.ipv6.error }}</span>）
             </div>
             <div v-if="probeResult.ipv4">
-              IPv4 检测：<strong>{{ probeResult.ipv4.ok ? '通过' : '未通过' }}</strong>
-              （握手耗时 {{ (probeResult.ipv4.tcp_ms ?? 0) + (probeResult.ipv4.tls_ms ?? 0) }} ms · 证书{{
-                probeResult.ipv4.pin_match ? '校验一致' : '不匹配'
-              }}<span v-if="probeResult.ipv4.error"> · {{ probeResult.ipv4.error }}</span>）
+              IPv4：<strong>{{ probeResult.ipv4.ok ? '通过' : '未通过' }}</strong>
+              （{{ (probeResult.ipv4.tcp_ms ?? 0) + (probeResult.ipv4.tls_ms ?? 0) }} ms · 证书{{ probeResult.ipv4.pin_match ? '一致' : '不匹配' }}<span v-if="probeResult.ipv4.error"> · {{ probeResult.ipv4.error }}</span>）
             </div>
           </div>
 
-          <div class="text-caption text-weight-semibold text-grey-8">3. 选择共享范围与上行带宽上限</div>
-          <q-btn-toggle
-            v-model="form.visibility"
-            spread
-            no-caps
-            unelevated
-            toggle-color="primary"
-            color="grey-2"
-            text-color="grey-9"
-            :options="[
-              { label: '仅自己（免费）', value: 'private' },
-              { label: '自己 + 好友（免费）', value: 'friends' },
-              { label: `公开共享（赚 ${ratioPercent}% 额度）`, value: 'public' }
-            ]"
-          />
-
-          <div v-if="form.visibility === 'public'" class="text-caption text-amber-9">
-            公开共享建议用于长期开机的设备（如路由器、服务器、Mac mini）；同一条宽带出口最多加入 1 台公开共享设备。
+          <div class="step-label">3. 共享范围与上行带宽上限</div>
+          <div class="ui-segmented full-width-seg q-mb-sm">
+            <button
+              type="button"
+              :class="{ 'is-active': form.visibility === 'private' }"
+              @click="form.visibility = 'private'"
+            >
+              仅自己（免费）
+            </button>
+            <button
+              type="button"
+              :class="{ 'is-active': form.visibility === 'friends' }"
+              @click="form.visibility = 'friends'"
+            >
+              自己 + 好友
+            </button>
+            <button
+              type="button"
+              :class="{ 'is-active': form.visibility === 'public' }"
+              @click="form.visibility = 'public'"
+            >
+              公开共享（赚 {{ ratioPercent }}%）
+            </button>
           </div>
 
-          <div>
-            <div class="row justify-between text-caption q-mb-xs">
-              <span>最大占用上行带宽（不封顶总流量，保障自己正常上网）</span>
-              <strong>{{ form.bandwidthMbps }} Mbps</strong>
-            </div>
-            <q-slider v-model="form.bandwidthMbps" :min="1" :max="100" :step="1" color="primary" />
+          <div v-if="form.visibility === 'public'" class="relay-warn-note q-mb-sm">
+            公开共享建议用于长期在线设备；同一宽带出口最多加入 1 台公开共享设备。
           </div>
 
-          <div v-if="conflictSelfEdgeId" class="q-pa-sm bg-amber-1 text-amber-10 rounded-borders text-caption">
-            当前宽带出口已有您名下的另一台公开共享设备。可点击下方按钮一键切换为此设备（原设备将自动改为「仅自己」）。
+          <div class="bw-row">
+            <span>最大占用上行带宽（不封顶总流量）</span>
+            <strong>{{ form.bandwidthMbps }} Mbps</strong>
           </div>
+          <q-slider v-model="form.bandwidthMbps" :min="1" :max="100" :step="1" color="primary" />
 
-          <div v-if="wizardError" class="text-negative text-caption">{{ wizardError }}</div>
-        </q-card-section>
-
-        <q-card-actions align="right">
-          <q-btn flat no-caps label="取消" v-close-popup />
-          <q-btn
+          <AppNoticeBanner
             v-if="conflictSelfEdgeId"
-            unelevated
-            no-caps
-            color="amber-9"
-            label="一键切换为此设备"
-            :loading="enrolling"
-            @click="submitEnroll(conflictSelfEdgeId)"
+            tone="warn"
+            message="当前宽带出口已有您名下的另一台公开共享设备，可一键切换为此设备（原设备将改为仅自己）。"
           />
-          <q-btn
-            unelevated
-            no-caps
-            color="primary"
-            label="确认启用"
-            :disable="!probeResult?.passed || !probeResult?.probe_token"
-            :loading="enrolling"
-            @click="submitEnroll(null)"
-          />
-        </q-card-actions>
-      </q-card>
+          <AppNoticeBanner v-if="wizardError" tone="err" :message="wizardError" />
+        </div>
+
+        <div class="relay-modal__foot">
+          <button
+            type="button"
+            class="ui-btn ui-btn--outline ui-btn--sm"
+            :disabled="enrolling"
+            @click="wizardOpen = false"
+          >
+            取消
+          </button>
+          <div class="relay-modal__actions">
+            <button
+              v-if="conflictSelfEdgeId"
+              type="button"
+              class="ui-btn ui-btn--outline ui-btn--sm"
+              :disabled="enrolling"
+              @click="submitEnroll(conflictSelfEdgeId)"
+            >
+              一键切换为此设备
+            </button>
+            <button
+              type="button"
+              class="ui-btn ui-btn--primary ui-btn--sm"
+              :disabled="!probeResult?.passed || !probeResult?.probe_token || enrolling"
+              @click="submitEnroll(null)"
+            >
+              <q-spinner v-if="enrolling" size="14px" color="white" />
+              <span>确认启用</span>
+            </button>
+          </div>
+        </div>
+      </div>
     </q-dialog>
-  </q-card>
+
+    <!-- 统一 420px 高危确认弹窗 -->
+    <AppConfirmDialog
+      v-model="revokeDialogOpen"
+      title="确认移除个人中继？"
+      :message="revokeTarget ? `移除中继设备「${revokeTarget.node_name || `设备 #${revokeTarget.node_id}`}」后，该设备将不再转发中转流量。` : ''"
+      confirm-text="确认移除"
+      :danger="true"
+      :loading="busyEdgeId !== null"
+      @confirm="confirmRevoke"
+    />
+  </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useQuasar } from 'quasar'
+import AppNoticeBanner from '../ui/AppNoticeBanner.vue'
+import AppConfirmDialog from '../ui/AppConfirmDialog.vue'
 import { describeUtcError } from '../../services/utc/utcService'
 import {
   personalRelayService,
@@ -268,6 +315,7 @@ const props = withDefaults(defineProps<{
   candidateNodes: () => []
 })
 
+const $q = useQuasar()
 const loading = ref(false)
 const error = ref('')
 const items = ref<PersonalRelayItem[]>([])
@@ -284,6 +332,9 @@ const wizardError = ref('')
 const conflictSelfEdgeId = ref<number | null>(null)
 const probeResult = ref<PersonalRelayProbeResponse | null>(null)
 const selectedCandidateId = ref<number | null>(null)
+
+const revokeDialogOpen = ref(false)
+const revokeTarget = ref<PersonalRelayItem | null>(null)
 
 const form = ref({
   nodeId: 0,
@@ -351,10 +402,12 @@ async function runProbe(): Promise<void> {
   }
   probing.value = true
   try {
+    const ipv6 = form.value.ipv6Endpoint.trim()
+    const ipv4 = form.value.ipv4Endpoint.trim()
     probeResult.value = await personalRelayService.probe({
       node_id: form.value.nodeId,
-      ipv6_endpoint: form.value.ipv6Endpoint.trim() || undefined,
-      ipv4_endpoint: form.value.ipv4Endpoint.trim() || undefined,
+      ...(ipv6 ? { ipv6_endpoint: ipv6 } : {}),
+      ...(ipv4 ? { ipv4_endpoint: ipv4 } : {}),
       spki_sha256: spki
     })
   } catch (e) {
@@ -379,6 +432,7 @@ async function submitEnroll(replaceEdgeId: number | null): Promise<void> {
     })
     wizardOpen.value = false
     await load()
+    $q.notify({ type: 'positive', message: '共享设备已启用', timeout: 2200, position: 'bottom' })
   } catch (e: unknown) {
     const err = e as { response?: { data?: { error_code?: string; errors?: { conflict_edge_id?: number } } } }
     if (err?.response?.data?.error_code === 'EXIT_CONFLICT_SELF') {
@@ -396,6 +450,12 @@ async function toggleRelay(item: PersonalRelayItem, enabled: boolean): Promise<v
   try {
     await personalRelayService.update(item.edge_id, { enabled })
     await load()
+    $q.notify({
+      type: enabled ? 'positive' : 'warning',
+      message: enabled ? '共享中转已恢复' : '共享中转已暂停',
+      timeout: 2200,
+      position: 'bottom'
+    })
   } catch (e) {
     error.value = describeUtcError(e)
   } finally {
@@ -403,18 +463,35 @@ async function toggleRelay(item: PersonalRelayItem, enabled: boolean): Promise<v
   }
 }
 
-async function revokeRelay(item: PersonalRelayItem): Promise<void> {
+function askRevoke(item: PersonalRelayItem): void {
+  revokeTarget.value = item
+  revokeDialogOpen.value = true
+}
+
+async function confirmRevoke(): Promise<void> {
+  const item = revokeTarget.value
+  if (!item) return
   busyEdgeId.value = item.edge_id
   error.value = ''
   try {
     await personalRelayService.revoke(item.edge_id)
+    revokeDialogOpen.value = false
+    revokeTarget.value = null
     await load()
+    $q.notify({ type: 'warning', message: '中继设备已移除', timeout: 2200, position: 'bottom' })
   } catch (e) {
     error.value = describeUtcError(e)
   } finally {
     busyEdgeId.value = null
   }
 }
+
+watch(
+  () => [form.value.nodeId, form.value.spki, form.value.ipv6Endpoint, form.value.ipv4Endpoint],
+  () => {
+    if (probeResult.value) probeResult.value = null
+  }
+)
 
 async function load(): Promise<void> {
   loading.value = true
@@ -434,8 +511,176 @@ async function load(): Promise<void> {
 onMounted(load)
 </script>
 
-<style scoped lang="scss">
-.mono {
-  font-family: var(--cloud-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+<style lang="scss" scoped>
+.relay-head-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.card-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ui-text-primary);
+}
+
+.card-desc {
+  font-size: 12px;
+  color: var(--ui-text-muted);
+  margin-top: 3px;
+}
+
+.relay-stats strong {
+  color: var(--ui-text-primary);
+}
+
+.card-notices {
+  padding: 12px 16px 0;
+}
+
+.relay-name {
+  font-weight: 600;
+  color: var(--ui-text-primary);
+}
+
+.relay-hint {
+  font-size: 11.5px;
+  color: var(--ui-warn-text);
+  margin-top: 2px;
+}
+
+.relay-meta {
+  font-size: 12.5px;
+  color: var(--ui-text-primary);
+}
+
+.relay-sub {
+  font-size: 11.5px;
+  color: var(--ui-text-muted);
+  margin-top: 2px;
+}
+
+.relay-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.empty-cell {
+  text-align: center !important;
+  color: var(--ui-text-muted);
+  padding: 28px 20px !important;
+}
+
+.relay-modal {
+  width: 560px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 56px);
+  background: var(--ui-bg-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: 14px;
+  box-shadow: var(--ui-shadow-modal);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.relay-modal__head {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--ui-border);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.relay-modal__title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ui-text-primary);
+}
+
+.relay-modal__sub {
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--ui-text-muted);
+}
+
+.relay-modal__close {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}
+
+.relay-modal__body {
+  padding: 16px 20px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.step-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ui-text-primary);
+  margin-bottom: 8px;
+}
+
+.probe-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.probe-box {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--ui-bg-canvas);
+  border: 1px solid var(--ui-border);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ui-text-secondary);
+}
+
+.full-width-seg {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  width: 100%;
+}
+
+.relay-warn-note {
+  font-size: 12px;
+  color: var(--ui-warn-text);
+}
+
+.bw-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--ui-text-secondary);
+  margin-bottom: 4px;
+
+  strong {
+    color: var(--ui-text-primary);
+  }
+}
+
+.relay-modal__foot {
+  padding: 12px 20px;
+  border-top: 1px solid var(--ui-border);
+  background: var(--ui-bg-canvas);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.relay-modal__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 </style>

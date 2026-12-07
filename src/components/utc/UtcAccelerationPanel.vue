@@ -1,124 +1,122 @@
 <template>
-  <q-card flat bordered class="utc-acceleration q-mb-md">
-    <q-card-section class="row items-center q-pb-sm">
+  <section class="ui-card utc-accel-card">
+    <div class="ui-table-toolbar">
       <div>
-        <div class="text-subtitle1 text-weight-semibold">设备加速开关</div>
-        <div class="text-caption text-grey-7">
-          开启后，跨网传输质量不佳时会自动通过 UTC TCP 隧道加速；默认开启，关闭前需确认。
+        <div class="card-title">设备加速准入（云端开关）</div>
+        <div class="card-desc">
+          控制云端策略与配额放行；设备实际加速需该设备本地开关同时开启。
         </div>
       </div>
-      <q-space />
-      <q-btn
-        flat
-        dense
-        no-caps
-        class="btn-ghost"
-        icon="refresh"
-        label="刷新"
-        :loading="loading"
-        @click="load"
+
+      <div class="toolbar-actions">
+        <slot name="toolbarActions" />
+        <button
+          type="button"
+          class="ui-btn ui-btn--ghost ui-btn--sm"
+          :disabled="loading"
+          @click="load"
+        >
+          <q-icon name="refresh" size="16px" :class="{ 'spin-anim': loading }" />
+          <span>刷新</span>
+        </button>
+      </div>
+    </div>
+
+    <div v-if="actionError || error || hasPending" class="card-notices">
+      <AppNoticeBanner
+        v-if="actionError"
+        tone="err"
+        :message="actionError"
+        dismissible
+        @dismiss="actionError = ''"
       />
-    </q-card-section>
+      <AppNoticeBanner
+        v-else-if="error"
+        tone="err"
+        :message="error"
+      >
+        <template #actions>
+          <button type="button" class="ui-btn ui-btn--outline ui-btn--sm" @click="load">重试</button>
+        </template>
+      </AppNoticeBanner>
+      <AppNoticeBanner
+        v-else-if="hasPending"
+        tone="info"
+        message="「云端已放行」表示策略与配额已允许加速；设备本地同时开启并产生连接后将转为「加速运行中」。"
+      />
+    </div>
 
-    <q-banner
-      v-if="hasPending"
-      dense
-      rounded
-      class="utc-acceleration__notice q-mx-md q-mb-sm text-caption"
-    >
-      <template #avatar>
-        <q-icon name="schedule" color="amber-9" />
-      </template>
-      部分设备正在等待网关同步最新策略，节点下次心跳后即会生效。
-    </q-banner>
-
-    <q-banner
-      v-if="actionError"
-      dense
-      rounded
-      class="utc-acceleration__error q-mx-md q-mb-sm"
-    >
-      <template #avatar>
-        <q-icon name="error_outline" />
-      </template>
-      {{ actionError }}
-      <template #action>
-        <q-btn flat dense icon="close" :aria-label="t('common.cancel')" @click="actionError = ''" />
-      </template>
-    </q-banner>
-
-    <MynetErrorPanel
-      v-if="error"
-      :message="error"
-      retryable
-      class="q-mx-md q-mb-md"
-      @retry="load"
-    />
-
-    <q-banner
-      v-else-if="!loading && rows.length === 0"
-      dense
-      rounded
-      class="bg-grey-1 text-grey-8 q-mx-md q-mb-md"
-    >
-      <template #avatar>
-        <q-icon name="devices" color="grey-6" />
-      </template>
-      暂无已接入的设备。在目标机器安装并登录 MyNet 后，设备会自动出现在这里。
-    </q-banner>
-
-    <q-list v-else separator>
-      <q-item v-for="row in rows" :key="row.transport_id" class="q-py-sm">
-        <q-item-section avatar>
-          <q-avatar size="36px" :color="avatarColorOf(row)" text-color="white" icon="dns" />
-        </q-item-section>
-        <q-item-section>
-          <q-item-label class="row items-center q-gutter-xs">
-            <span class="text-weight-semibold">{{ deviceTitleOf(row) }}</span>
-            <q-chip dense size="sm" :color="metaOf(row).color" text-color="white">
+    <table v-if="!error" class="ui-table">
+      <thead>
+        <tr>
+          <th>设备名称</th>
+          <th>设备编号</th>
+          <th>加速状态</th>
+          <th>更新时间</th>
+          <th class="col-actions">云端准入</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="row in rows" :key="row.transport_id">
+          <td>
+            <div class="dev-name">{{ deviceTitleOf(row) }}</div>
+            <div v-if="deviceIpOf(row)" class="dev-sub ui-mono">{{ deviceIpOf(row) }}</div>
+          </td>
+          <td class="ui-mono dev-id">{{ row.transport_id }}</td>
+          <td>
+            <span class="ui-pill" :class="pillClassOf(row)">
+              <span v-if="showOkDot(row)" class="ui-dot ui-dot--ok" />
               {{ metaOf(row).label }}
-            </q-chip>
-          </q-item-label>
-          <q-item-label caption class="q-mt-xs">
-            <span v-if="deviceIpOf(row)" class="mono q-mr-sm">{{ deviceIpOf(row) }}</span>
-            <span class="mono text-grey-6">设备号 {{ row.transport_id }}</span>
-            <span v-if="row.updated_at" class="text-grey-6">
-              · 更新于 {{ formatUtcTime(row.updated_at) }}
             </span>
-          </q-item-label>
-          <q-item-label
-            v-if="gateOf(row).blocked"
-            caption
-            :class="gateOf(row).tone === 'err' ? 'text-negative' : 'text-warning'"
-          >
-            {{ gateOf(row).reason }}
-            <span v-if="gateOf(row).actionHint" class="text-grey-7"> · {{ gateOf(row).actionHint }}</span>
-          </q-item-label>
-          <q-item-label v-else-if="row.observed_detail" caption class="text-grey-6">
-            {{ row.observed_detail }}
-          </q-item-label>
-        </q-item-section>
-        <q-item-section side>
-          <q-toggle
-            :model-value="row.desired_enabled"
-            :disable="row.saving"
-            :color="row.desired_enabled ? 'primary' : 'grey'"
-            :aria-label="t('utcAcceleration.toggleAria', { transport: deviceTitleOf(row) })"
-            @update:model-value="(value: boolean) => toggle(row, value)"
-          />
-        </q-item-section>
-      </q-item>
-    </q-list>
+            <div v-if="gateOf(row).blocked" class="dev-note" :class="gateOf(row).tone === 'err' ? 'is-err' : 'is-warn'">
+              {{ gateOf(row).reason }}
+              <span v-if="gateOf(row).actionHint"> · {{ gateOf(row).actionHint }}</span>
+            </div>
+            <div v-else-if="row.observed_detail" class="dev-note">
+              {{ row.observed_detail }}
+            </div>
+          </td>
+          <td class="dev-time">{{ row.updated_at ? formatUtcTime(row.updated_at) : '—' }}</td>
+          <td class="col-actions">
+            <q-toggle
+              :model-value="row.desired_enabled"
+              class="ui-accent-toggle"
+              dense
+              :disable="row.saving"
+              :aria-label="t('utcAcceleration.toggleAria', { transport: deviceTitleOf(row) })"
+              @update:model-value="(value: boolean) => onToggleRequest(row, value)"
+            />
+          </td>
+        </tr>
+        <tr v-if="!loading && rows.length === 0">
+          <td colspan="5" class="empty-cell">
+            暂无已接入的设备。在目标机器安装并登录 MyNet 后，设备会自动出现在这里。
+          </td>
+        </tr>
+        <tr v-if="loading && rows.length === 0">
+          <td colspan="5" class="empty-cell">正在加载设备加速状态…</td>
+        </tr>
+      </tbody>
+    </table>
 
-    <q-inner-loading :showing="loading" />
-  </q-card>
+    <!-- 统一 420px 高危确认弹窗 -->
+    <AppConfirmDialog
+      v-model="confirmOpen"
+      title="确认关闭云端加速准入？"
+      :message="pendingDisableRow ? `关闭后「${deviceTitleOf(pendingDisableRow)}」将不再使用 UTC 加速，网络抖动时可能影响直连体验。` : ''"
+      confirm-text="确认关闭"
+      :danger="true"
+      @confirm="confirmDisable"
+    />
+  </section>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
-import MynetErrorPanel from '../mynet/MynetErrorPanel.vue'
+import AppNoticeBanner from '../ui/AppNoticeBanner.vue'
+import AppConfirmDialog from '../ui/AppConfirmDialog.vue'
 import { describeUtcError, utcService } from '../../services/utc/utcService'
 import type { UtcAccelerationItem } from '../../types/utc'
 import { accelerationState, formatUtcTime, type UtcAccelerationState } from '../../utils/utcFormat'
@@ -132,7 +130,7 @@ export interface DeviceDisplayInfo {
 const props = withDefaults(defineProps<{
   deviceMap?: Record<string, DeviceDisplayInfo>
 }>(), {
-  deviceMap: () => ({}),
+  deviceMap: () => ({})
 })
 
 const emit = defineEmits<{
@@ -141,10 +139,10 @@ const emit = defineEmits<{
 
 type Row = UtcAccelerationItem & { saving: boolean }
 
-const STATE_META: Record<UtcAccelerationState, { color: string; label: string }> = {
-  applied: { color: 'positive', label: '加速已生效' },
-  pending: { color: 'warning', label: '同步中' },
-  disabled: { color: 'grey-6', label: '已关闭' }
+const STATE_LABEL: Record<UtcAccelerationState, string> = {
+  applied: '加速运行中',
+  pending: '云端已放行',
+  disabled: '已关闭'
 }
 
 const { t } = useI18n()
@@ -154,6 +152,8 @@ const loading = ref(false)
 const error = ref('')
 const actionError = ref('')
 const rows = ref<Row[]>([])
+const confirmOpen = ref(false)
+const pendingDisableRow = ref<Row | null>(null)
 
 const hasPending = computed(() =>
   rows.value.some((row) => !gateOf(row).blocked && accelerationState(row.desired_enabled, row.observed_state) === 'pending')
@@ -171,22 +171,24 @@ function gateOf(row: Row) {
   return resolveCapabilityGate(row)
 }
 
-function metaOf(row: Row): { color: string; label: string } {
+function metaOf(row: Row): { label: string } {
   const gate = gateOf(row)
-  if (gate.blocked) {
-    return { color: gate.chipColor, label: gate.chipLabel }
-  }
-  const st = STATE_META[accelerationState(row.desired_enabled, row.observed_state)]
-  return { color: st.color, label: st.label }
+  if (gate.blocked) return { label: gate.chipLabel }
+  return { label: STATE_LABEL[accelerationState(row.desired_enabled, row.observed_state)] }
 }
 
-function avatarColorOf(row: Row): string {
+function showOkDot(row: Row): boolean {
+  if (gateOf(row).blocked) return false
+  return accelerationState(row.desired_enabled, row.observed_state) === 'applied'
+}
+
+function pillClassOf(row: Row): string {
   const gate = gateOf(row)
-  if (gate.blocked) return gate.tone === 'err' ? 'negative' : 'warning'
+  if (gate.blocked) return gate.tone === 'err' ? 'ui-pill--err' : 'ui-pill--warn'
   const st = accelerationState(row.desired_enabled, row.observed_state)
-  if (st === 'applied') return 'primary'
-  if (st === 'pending') return 'warning'
-  return 'grey-5'
+  if (st === 'applied') return 'ui-pill--ok'
+  if (st === 'pending') return 'ui-pill--brand'
+  return 'ui-pill--muted'
 }
 
 function isUnauthorized(e: unknown): boolean {
@@ -194,24 +196,26 @@ function isUnauthorized(e: unknown): boolean {
   return status === 401 || status === 403
 }
 
-function confirmDisable(row: Row): Promise<boolean> {
-  return new Promise((resolve) => {
-    $q.dialog({
-      title: '确认关闭加速',
-      message: `关闭后「${deviceTitleOf(row)}」将不再使用 UTC 加速，网络抖动时可能影响直连体验，确定关闭吗？`,
-      cancel: { label: '取消', flat: true },
-      ok: { label: '确认关闭', color: 'negative', unelevated: true },
-      persistent: true
-    })
-      .onOk(() => resolve(true))
-      .onCancel(() => resolve(false))
-      .onDismiss(() => resolve(false))
-  })
+function onToggleRequest(row: Row, next: boolean) {
+  if (row.saving) return
+  if (!next) {
+    pendingDisableRow.value = row
+    confirmOpen.value = true
+    return
+  }
+  void applyToggle(row, true)
 }
 
-async function toggle(row: Row, next: boolean): Promise<void> {
-  if (row.saving) return
-  if (!next && !(await confirmDisable(row))) return
+async function confirmDisable() {
+  const row = pendingDisableRow.value
+  confirmOpen.value = false
+  pendingDisableRow.value = null
+  if (row) {
+    await applyToggle(row, false)
+  }
+}
+
+async function applyToggle(row: Row, next: boolean): Promise<void> {
   const previous = row.desired_enabled
   row.desired_enabled = next
   row.saving = true
@@ -220,6 +224,12 @@ async function toggle(row: Row, next: boolean): Promise<void> {
     const updated = await utcService.setAcceleration(row.transport_id, next)
     Object.assign(row, updated, { saving: false })
     emit('updated')
+    $q.notify({
+      type: next ? 'positive' : 'warning',
+      message: next ? `已放行「${deviceTitleOf(row)}」加速` : `已关闭「${deviceTitleOf(row)}」加速`,
+      timeout: 2200,
+      position: 'bottom'
+    })
   } catch (e) {
     row.desired_enabled = previous
     row.saving = false
@@ -249,15 +259,71 @@ onMounted(load)
 defineExpose({ reload: load })
 </script>
 
-<style scoped>
-.utc-acceleration__notice {
-  background: rgba(245, 158, 11, 0.08);
+<style lang="scss" scoped>
+.card-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ui-text-primary);
 }
-.utc-acceleration__error {
-  background: rgba(220, 38, 38, 0.06);
-  color: var(--err, var(--color-error, #dc2626));
+
+.card-desc {
+  font-size: 12px;
+  color: var(--ui-text-muted);
+  margin-top: 2px;
 }
-.mono {
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.card-notices {
+  padding: 12px 16px 0;
+
+  :deep(.app-notice-banner) {
+    margin-bottom: 12px;
+  }
+}
+
+.dev-name {
+  font-weight: 600;
+  color: var(--ui-text-primary);
+}
+
+.dev-sub,
+.dev-id {
+  font-size: 12px;
+  color: var(--ui-text-muted);
+  margin-top: 2px;
+}
+
+.dev-note {
+  font-size: 11.5px;
+  color: var(--ui-text-muted);
+  margin-top: 3px;
+
+  &.is-err { color: var(--ui-err-text); }
+  &.is-warn { color: var(--ui-warn-text); }
+}
+
+.dev-time {
+  font-size: 12.5px;
+  color: var(--ui-text-muted);
+}
+
+.empty-cell {
+  text-align: center !important;
+  color: var(--ui-text-muted);
+  padding: 28px 20px !important;
+}
+
+.spin-anim {
+  animation: uiSpin 0.9s linear infinite;
+}
+
+@keyframes uiSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 </style>

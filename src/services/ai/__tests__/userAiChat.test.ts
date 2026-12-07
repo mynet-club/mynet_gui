@@ -127,6 +127,23 @@ describe('streamUserAiChat', () => {
     await expect(streamUserAiChat({ messages: [{ role: 'user', content: 'q' }] }))
       .rejects.toMatchObject({ message: '流式服务已关闭', status: 503 })
   })
+
+  it('treats an HTML (SPA fallback) response as channel-not-wired and throws 503', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(
+      '<!DOCTYPE html><html><body>index</body></html>',
+      { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } },
+    )) as unknown as typeof fetch
+
+    await expect(streamUserAiChat({ messages: [{ role: 'user', content: 'q' }] }))
+      .rejects.toMatchObject({ status: 503 })
+  })
+
+  it('treats a 200 response with zero data-stream frames as channel-not-wired', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(sseResponse([])) as unknown as typeof fetch
+
+    await expect(streamUserAiChat({ messages: [{ role: 'user', content: 'q' }] }))
+      .rejects.toMatchObject({ status: 503 })
+  })
 })
 
 describe('askUserAi / tenant slug', () => {

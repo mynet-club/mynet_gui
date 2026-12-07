@@ -721,8 +721,8 @@ const handleNodeClick = (conn: any) => {
 
 const viewNodeDetails = () => {
   if (selectedNode.value) {
-    const peerId = selectedNode.value.peer_id || selectedNode.value.node_id
-    router.push(`/cloud/routes/active/${props.nodeId}/p-${peerId}`)
+    showNodeDialog.value = false
+    emit('connection-click', selectedNode.value)
   }
 }
 

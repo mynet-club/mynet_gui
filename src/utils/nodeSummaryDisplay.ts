@@ -87,8 +87,12 @@ export function getConnTypeText(connType?: string): string {
   if (!connType) return '未连接'
   
   const typeMap: Record<string, string> = {
+    'direct': 'P2P 直连',
     'direct_ipv4': '直连 IPv4',
     'direct_ipv6': '直连 IPv6',
+    'auto_mesh': '自动组网',
+    'explicit_mesh': '显式互通',
+    'friend_route': '好友直连',
     'relay': '中继',
     'derp': 'DERP 中继',
     'offline': '离线',

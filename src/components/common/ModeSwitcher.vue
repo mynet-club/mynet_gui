@@ -1,5 +1,10 @@
 <template>
-  <div class="mode-switcher" role="tablist" aria-label="视图切换">
+  <div
+    class="mode-switcher"
+    :class="{ 'mode-switcher--block': block }"
+    role="tablist"
+    aria-label="空间切换"
+  >
     <button
       type="button"
       role="tab"
@@ -8,7 +13,7 @@
       :class="{ 'is-active': !isCloud }"
       @click="goLocal"
     >
-      <q-icon name="computer" size="15px" class="q-mr-xs" />
+      <q-icon name="computer" size="15px" />
       <span>本机设备</span>
     </button>
     <button
@@ -19,7 +24,7 @@
       :class="{ 'is-active': isCloud }"
       @click="goCloud"
     >
-      <q-icon name="cloud" size="15px" class="q-mr-xs" />
+      <q-icon name="cloud" size="15px" />
       <span>云端空间</span>
     </button>
   </div>
@@ -29,6 +34,12 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useExperienceStore } from '../../stores/experience'
+
+withDefaults(defineProps<{
+  block?: boolean
+}>(), {
+  block: false
+})
 
 const route = useRoute()
 const router = useRouter()
@@ -56,70 +67,69 @@ function goCloud() {
   display: inline-flex;
   align-items: center;
   padding: 3px;
-  border-radius: 999px;
-  background: rgba(148, 163, 184, 0.14);
-  border: 1px solid rgba(148, 163, 184, 0.26);
-  gap: 2px;
+  border-radius: 10px;
+  background: var(--ui-seg-track, #e6ecf3);
+  border: 1px solid var(--ui-border, #e2e8f0);
+  gap: 3px;
   flex-shrink: 0;
+
+  &--block {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+  }
 }
 
 .mode-pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 26px;
-  padding: 0 11px;
-  border: none;
-  border-radius: 999px;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
   background: transparent;
-  color: #475569;
+  color: var(--ui-text-secondary, #475569);
   font-size: 12.5px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 
   &:hover:not(.is-active) {
-    color: #0f172a;
-    background: rgba(148, 163, 184, 0.14);
+    color: var(--ui-text-primary, #0f172a);
+    background: rgba(255, 255, 255, 0.55);
   }
 
   &.mode-pill--local.is-active {
-    background: #0f766e;
-    color: #ffffff;
-    box-shadow: 0 1px 3px rgba(15, 118, 110, 0.32);
+    background: var(--ui-bg-surface, #ffffff);
+    border-color: var(--ui-brand-local-border, #99dfd3);
+    color: var(--ui-brand-local, #0f766e);
+    font-weight: 600;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
   }
 
   &.mode-pill--cloud.is-active {
-    background: #2563eb;
-    color: #ffffff;
-    box-shadow: 0 1px 3px rgba(37, 99, 235, 0.32);
+    background: var(--ui-bg-surface, #ffffff);
+    border-color: var(--ui-brand-cloud-border, #93c5fd);
+    color: var(--ui-brand-cloud, #2563eb);
+    font-weight: 600;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
   }
 }
 
 .body--dark {
-  .mode-switcher {
-    background: rgba(30, 41, 59, 0.9);
-    border-color: rgba(148, 163, 184, 0.22);
-  }
-
   .mode-pill {
-    color: #cbd5e1;
-
     &:hover:not(.is-active) {
       color: #f8fafc;
-      background: rgba(148, 163, 184, 0.16);
+      background: rgba(255, 255, 255, 0.06);
     }
 
-    &.mode-pill--local.is-active {
-      background: #0d9488;
-      color: #ffffff;
-    }
-
+    &.mode-pill--local.is-active,
     &.mode-pill--cloud.is-active {
-      background: #2563eb;
-      color: #ffffff;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
     }
   }
 }

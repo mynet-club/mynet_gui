@@ -1,151 +1,129 @@
 <template>
-  <PageLayout
-    :title="$t('social.friendRequests.title')"
-    :subtitle="$t('social.subtitle')"
-    icon="person_add"
-  >
-    <template #actions>
-      <q-btn
-        dense
-        no-caps
-        class="btn-ghost"
-        icon="arrow_back"
-        :label="$t('navigation.social.friends')"
-        to="/cloud/social/friends"
-      />
-    </template>
-
-    <!-- 请求类型切换 -->
-    <div class="row q-mb-md">
-      <q-tabs
-        v-model="requestType"
-        dense
-        class="text-grey"
-        active-color="primary"
-        indicator-color="primary"
-        align="left"
-        @update:model-value="handleRequestTypeChange"
+  <q-page class="cloud-page-pad">
+    <div class="ui-page-shell friend-requests-page">
+      <AppPageHeader
+        :title="$t('social.friendRequests.title')"
+        :subtitle="$t('social.subtitle')"
       >
-        <q-tab name="received" :label="$t('social.friendRequests.received')" />
-        <q-tab name="sent" :label="$t('social.friendRequests.sent')" />
-      </q-tabs>
-    </div>
-
-    <!-- 请求列表 -->
-    <ResponsiveCardGrid
-      :items="currentRequests"
-      :loading="loading"
-      :loading-count="8"
-      variant="standard"
-      spacing="normal"
-      :empty-icon="'person_add'"
-      :empty-title="$t('social.friendRequests.noRequests')"
-      :clickable="false"
-    >
-      <template #default="{ item: request }">
-        <q-card-section>
-          <div class="row items-center">
-            <div class="col">
-              <div class="row items-center q-mb-sm">
-                <q-avatar size="50px" class="q-mr-sm">
-                  <img 
-                    v-if="requestType === 'received' ? request.requester_avatar : request.target_avatar" 
-                    :src="requestType === 'received' ? request.requester_avatar || '' : request.target_avatar || ''"
-                    :alt="requestType === 'received' ? request.requester_name || '' : request.target_name || ''"
-                  />
-                  <q-icon v-else name="person" size="30px" />
-                </q-avatar> 
-                <div>
-                  <div class="text-h6 text-weight-bold">
-                    {{ requestType === 'received' ? request.from_user_name : request.to_user_name }}
-                  </div>
-                  <div class="text-caption text-grey-6">
-                    {{ $t('social.friendRequests.requestTime') }}: {{ formatDate(request.created_at) }}
-                  </div>
-                </div>
-              </div>
-              
-              <!-- 请求消息 -->
-              <div v-if="request.message" class="q-mt-sm">
-                <div class="text-caption text-grey-6">{{ $t('social.friendRequests.message') }}:</div>
-                <div class="text-body2 q-mt-xs">{{ request.message }}</div>
-              </div>
-            </div>
-            
-            <!-- 操作按钮 -->
-            <div class="col-auto">
-              <div v-if="requestType === 'received' && request.status === 'pending'" class="q-gutter-sm">
-                <q-btn
-                  flat
-                  @click="acceptRequest(request)"
-                  color="positive"
-                  :label="$t('social.friendRequests.accept')"
-                  size="sm"
-                  no-caps
-                  :loading="loading"
-                />
-                <q-btn
-                  flat
-                  @click="rejectRequest(request)"
-                  color="negative"
-                  :label="$t('social.friendRequests.reject')"
-                  size="sm"
-                  no-caps
-                  :loading="loading"
-                />
-              </div>
-              
-              <div v-else-if="requestType === 'sent'" class="q-gutter-sm">
-                <q-chip
-                  :color="getStatusColor(request.status)"
-                  text-color="white"
-                  :label="$t(`social.friendRequests.status.${request.status}`)"
-                  size="sm"
-                />
-                <q-btn
-                  v-if="request.status === 'pending'"
-                  flat
-                  @click="cancelRequest(request)"
-                  color="negative"
-                  :label="$t('social.friendRequests.cancel')"
-                  size="sm"
-                  no-caps
-                  :loading="loading"
-                />
-              </div>
-            </div>
+        <template #actions>
+          <div class="ui-segmented" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              :class="{ 'is-active': requestType === 'received' }"
+              @click="handleRequestTypeChange('received')"
+            >
+              {{ $t('social.friendRequests.received') }}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :class="{ 'is-active': requestType === 'sent' }"
+              @click="handleRequestTypeChange('sent')"
+            >
+              {{ $t('social.friendRequests.sent') }}
+            </button>
           </div>
-        </q-card-section>
-      </template>
-    </ResponsiveCardGrid>
-  </PageLayout>
+          <router-link to="/cloud/social/friends" class="ui-btn ui-btn--outline ui-btn--sm">
+            <q-icon name="arrow_back" size="15px" />
+            <span>{{ $t('navigation.social.friends') }}</span>
+          </router-link>
+        </template>
+      </AppPageHeader>
+
+      <section class="ui-card fr-card">
+        <div v-if="loading && currentRequests.length === 0" class="fr-center">
+          <q-spinner color="primary" size="26px" />
+        </div>
+
+        <div v-else-if="currentRequests.length === 0" class="fr-center">
+          <div class="fr-empty-title">{{ $t('social.friendRequests.noRequests') }}</div>
+        </div>
+
+        <div v-else class="fr-table-wrap">
+          <table class="ui-table">
+            <thead>
+              <tr>
+                <th>{{ requestType === 'received' ? '申请人' : '对方用户' }}</th>
+                <th>{{ $t('social.friendRequests.message') }}</th>
+                <th>{{ $t('social.friendRequests.requestTime') }}</th>
+                <th>状态</th>
+                <th class="col-actions">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="request in currentRequests" :key="request.request_id">
+                <td class="fr-strong">
+                  {{ requestType === 'received' ? request.from_user_name : request.to_user_name }}
+                </td>
+                <td class="fr-muted">
+                  {{ (request as any).remarks || request.message || '—' }}
+                </td>
+                <td class="ui-mono fr-muted">{{ formatDate(request.created_at) }}</td>
+                <td>
+                  <span class="ui-pill" :class="statusPillClass(request.status)">
+                    {{ $t(`social.friendRequests.status.${request.status}`) }}
+                  </span>
+                </td>
+                <td class="col-actions">
+                  <div class="fr-actions">
+                    <template v-if="requestType === 'received' && request.status === 'pending'">
+                      <button
+                        type="button"
+                        class="ui-btn ui-btn--primary ui-btn--sm"
+                        :disabled="loading"
+                        @click="acceptRequest(request)"
+                      >
+                        {{ $t('social.friendRequests.accept') }}
+                      </button>
+                      <button
+                        type="button"
+                        class="ui-btn ui-btn--danger-ghost ui-btn--sm"
+                        :disabled="loading"
+                        @click="rejectRequest(request)"
+                      >
+                        {{ $t('social.friendRequests.reject') }}
+                      </button>
+                    </template>
+                    <button
+                      v-else-if="requestType === 'sent' && request.status === 'pending'"
+                      type="button"
+                      class="ui-btn ui-btn--danger-ghost ui-btn--sm"
+                      :disabled="loading"
+                      @click="cancelRequest(request)"
+                    >
+                      {{ $t('social.friendRequests.cancel') }}
+                    </button>
+                    <span v-else class="fr-muted">—</span>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </q-page>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { useI18n } from 'vue-i18n'
-import PageLayout from '../../components/layout/PageLayout.vue'
-import ResponsiveCardGrid from '../../components/common/ResponsiveCardGrid.vue'
+import AppPageHeader from '../../components/ui/AppPageHeader.vue'
 import { useSocial } from '../../composables/useSocial'
 import type { FriendRequest } from '../../types'
 
-const { t } = useI18n()
-const { 
+const {
   friendRequests,
-  loading, 
-  fetchFriendRequests, 
+  loading,
+  fetchFriendRequests,
   acceptFriendRequest,
   rejectFriendRequest,
-  currentRequestType,
+  cancelFriendRequest,
   handleRequestTypeChange: handleTypeChange
 } = useSocial()
 
 const requestType = ref<'received' | 'sent'>('received')
-
-// 使用 composable 返回的 friendRequests（它实际上是 currentRequests 计算属性）
-const currentRequests = computed(() => {
-  return friendRequests.value
-})
+const currentRequests = computed(() => friendRequests.value)
 
 const handleRequestTypeChange = (type: 'received' | 'sent') => {
   requestType.value = type
@@ -161,31 +139,26 @@ const rejectRequest = async (request: FriendRequest) => {
 }
 
 const cancelRequest = async (request: FriendRequest) => {
-  // TODO: 实现取消发送的好友请求
+  await cancelFriendRequest(Number(request.request_id))
 }
 
-const getStatusColor = (status: string) => {
-  switch (status) {
-    case 'pending': return 'orange'
-    case 'accepted': return 'positive'
-    case 'rejected': return 'negative'
-    default: return 'grey'
-  }
+const statusPillClass = (status: string) => {
+  if (status === 'accepted') return 'ui-pill--ok'
+  if (status === 'pending') return 'ui-pill--warn'
+  if (status === 'rejected') return 'ui-pill--err'
+  return 'ui-pill--muted'
 }
 
-const formatDate = (dateString: string) => {
-  const date = new Date(dateString)
-  return date.toLocaleDateString()
-}
+const formatDate = (dateString: string) => new Date(dateString).toLocaleDateString()
 
 const handleVisibilityChange = () => {
   if (document.visibilityState === 'visible' && !loading.value) {
-    fetchFriendRequests(requestType.value)
+    void fetchFriendRequests(requestType.value)
   }
 }
 
 onMounted(() => {
-  fetchFriendRequests('received')
+  void fetchFriendRequests('received')
   document.addEventListener('visibilitychange', handleVisibilityChange)
 })
 
@@ -195,8 +168,40 @@ onUnmounted(() => {
 </script>
 
 <style lang="scss" scoped>
-.page-header {
-  border-bottom: 1px solid var(--q-separator-color);
-  padding-bottom: 1rem;
+.cloud-page-pad {
+  padding: 20px 24px 32px;
+}
+
+.fr-card {
+  overflow: hidden;
+}
+
+.fr-table-wrap {
+  overflow-x: auto;
+}
+
+.fr-center {
+  padding: 36px 20px;
+  text-align: center;
+}
+
+.fr-empty-title {
+  font-size: 14px;
+  color: var(--ui-text-muted);
+}
+
+.fr-strong {
+  font-weight: 600;
+  color: var(--ui-text-primary);
+}
+
+.fr-muted {
+  font-size: 12px;
+  color: var(--ui-text-muted);
+}
+
+.fr-actions {
+  display: inline-flex;
+  gap: 6px;
 }
 </style>

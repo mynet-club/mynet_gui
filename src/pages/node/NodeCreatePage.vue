@@ -1,61 +1,135 @@
 <template>
-  <PageLayout :title="$t(createdDevice ? 'workflow.deviceCreated' : 'nodes.createNode')" :subtitle="$t(createdDevice ? 'workflow.deviceCreatedHint' : 'workflow.simpleCreateHint')" icon="add_circle">
-    <div class="create-device">
-      <q-card v-if="!createdDevice">
-        <q-card-section>
-          <q-form ref="createForm" @submit="onSubmit" class="q-gutter-lg">
-            <q-input
-              v-model="form.node_name" :label="$t('nodes.name')" :placeholder="$t('nodes.namePlaceholder')"
-              outlined autofocus maxlength="255" lazy-rules :readonly="isCreating"
-              :rules="[value => (!!value && value.trim().length >= 3 && value.trim().length <= 255) || $t('nodes.quickCreate.nameRule')]"
-            />
-            <div>
-              <div class="text-subtitle2 q-mb-sm">{{ $t('workflow.vpnType') }}</div>
-              <q-btn-toggle
-                v-model="form.vpn_type" :options="vpnOptions" :disable="isCreating"
-                :aria-label="$t('workflow.vpnType')" no-caps unelevated toggle-color="primary"
+  <q-page class="cloud-page-pad">
+    <div class="ui-page-shell create-device-page">
+      <AppPageHeader
+        :title="$t(createdDevice ? 'workflow.deviceCreated' : 'nodes.createNode')"
+        :subtitle="$t(createdDevice ? 'workflow.deviceCreatedHint' : 'workflow.simpleCreateHint')"
+      >
+        <template #actions>
+          <router-link to="/cloud/nodes" class="ui-btn ui-btn--outline ui-btn--sm">
+            <q-icon name="arrow_back" size="15px" />
+            <span>返回设备列表</span>
+          </router-link>
+        </template>
+      </AppPageHeader>
+
+      <div class="create-device">
+        <q-form v-if="!createdDevice" ref="createForm" @submit="onSubmit">
+          <AppSettingGroup title="设备基本信息" :description="$t('workflow.automaticDefaults')">
+            <AppSettingRow :label="$t('nodes.name')" :hint="$t('nodes.quickCreate.nameRule')">
+              <q-input
+                v-model="form.node_name"
+                :placeholder="$t('nodes.namePlaceholder')"
+                dense
+                outlined
+                autofocus
+                maxlength="255"
+                lazy-rules
+                :readonly="isCreating"
+                :rules="[value => (!!value && value.trim().length >= 3 && value.trim().length <= 255) || $t('nodes.quickCreate.nameRule')]"
               />
-            </div>
-            <div class="creation-defaults text-body2">
-              <q-icon name="auto_awesome" color="primary" class="q-mr-sm" />
-              {{ $t('workflow.automaticDefaults') }}
-            </div>
-            <q-expansion-item v-model="expertMode" :disable="isCreating" :label="$t('workflow.expertMode')" icon="tune" dense>
-              <div class="q-pt-md">
-                <q-banner v-if="ipPoolId || ipGroupSequenceNumber" class="q-mb-md" rounded>
-                  {{ $t('workflow.selectedPool') }}: {{ ipPoolId || ipGroupSequenceNumber }}
-                </q-banner>
-                <q-input v-model="form.description" :label="$t('workflow.optionalDescription')" outlined type="textarea" rows="3" maxlength="1000" :readonly="isCreating" />
-                <div class="text-caption q-mt-md">{{ $t('workflow.expertAfterCreate') }}</div>
-                <q-btn flat color="primary" icon="dns" :label="$t('workflow.manageIpPools')" to="/cloud/ip-resources" :disable="isCreating" class="q-mt-sm" />
+            </AppSettingRow>
+
+            <AppSettingRow :label="$t('workflow.vpnType')" hint="默认推荐使用 GNB，按需可切换 WireGuard">
+              <div class="ui-segmented" :aria-label="$t('workflow.vpnType')">
+                <button
+                  v-for="opt in vpnOptions"
+                  :key="opt.value"
+                  type="button"
+                  :class="{ 'is-active': form.vpn_type === opt.value }"
+                  :disabled="isCreating"
+                  @click="form.vpn_type = opt.value as VpnType"
+                >
+                  {{ opt.label }}
+                </button>
               </div>
-            </q-expansion-item>
-            <q-banner v-if="createError" rounded class="creation-error" role="alert">{{ createError }}</q-banner>
-            <div class="row q-gutter-sm">
-              <q-btn type="submit" unelevated color="primary" icon="add" :label="$t('nodes.createNode')" :loading="isCreating" />
-              <q-btn flat :label="$t('common.cancel')" to="/cloud/nodes" :disable="isCreating" />
+            </AppSettingRow>
+
+            <AppSettingRow :label="$t('workflow.expertMode')" hint="可选填写设备备注或指定 IP 池">
+              <q-toggle v-model="expertMode" dense class="ui-accent-toggle" :disable="isCreating" />
+            </AppSettingRow>
+
+            <template v-if="expertMode">
+              <AppSettingRow v-if="ipPoolId || ipGroupSequenceNumber" :label="$t('workflow.selectedPool')">
+                <span class="ui-pill ui-pill--brand ui-mono">{{ ipPoolId || ipGroupSequenceNumber }}</span>
+              </AppSettingRow>
+              <AppSettingRow :label="$t('workflow.optionalDescription')" :hint="$t('workflow.expertAfterCreate')">
+                <q-input
+                  v-model="form.description"
+                  dense
+                  outlined
+                  type="textarea"
+                  rows="3"
+                  maxlength="1000"
+                  :readonly="isCreating"
+                />
+                <template #action>
+                  <router-link to="/cloud/ip-resources" class="ui-btn ui-btn--ghost ui-btn--sm">
+                    {{ $t('workflow.manageIpPools') }}
+                  </router-link>
+                </template>
+              </AppSettingRow>
+            </template>
+
+            <div v-if="createError" class="create-device__err">
+              <AppNoticeBanner tone="err" :message="createError" />
             </div>
-          </q-form>
-        </q-card-section>
-      </q-card>
-      <q-card v-else>
-        <q-card-section class="text-center" role="status">
-          <q-icon name="check_circle" color="positive" size="48px" />
-          <h2 class="text-h6 q-my-md">{{ createdDevice.name }}</h2>
-          <div class="text-body1 q-mb-sm">{{ createdDevice.ip || $t('nodes.quickCreate.ipPending') }}</div>
-          <div class="text-caption">{{ createdDevice.vpnType }}</div>
-          <p v-if="createdDevice.poolCreated" class="text-body2 q-mt-md">{{ $t('workflow.firstPoolCreated') }}</p>
-          <p class="text-body2 q-mt-md">{{ $t('workflow.deviceNextStep') }}</p>
-        </q-card-section>
-        <q-card-actions class="creation-actions" align="center">
-          <q-btn v-if="isLocalPanel" unelevated color="primary" icon="link" :label="$t('workflow.connectLocally')" @click="connectLocally" />
-          <q-btn unelevated :color="isLocalPanel ? 'secondary' : 'primary'" icon="device_hub" :label="$t('nodes.quickCreate.viewNode')" :to="`/cloud/nodes/${createdDevice.id}`" />
-          <q-btn flat color="primary" :label="$t('workflow.expertMode')" :to="`/cloud/nodes/${createdDevice.id}/edit/config?mode=expert`" />
-          <q-btn flat :label="$t('workflow.createAnotherDevice')" @click="createAnother" />
-        </q-card-actions>
-      </q-card>
+
+            <div class="create-device__foot">
+              <router-link to="/cloud/nodes" class="ui-btn ui-btn--outline ui-btn--sm">
+                {{ $t('common.cancel') }}
+              </router-link>
+              <button
+                type="submit"
+                class="ui-btn ui-btn--primary ui-btn--sm"
+                :disabled="isCreating"
+              >
+                <q-spinner v-if="isCreating" size="13px" color="white" />
+                <span>{{ $t('nodes.createNode') }}</span>
+              </button>
+            </div>
+          </AppSettingGroup>
+        </q-form>
+
+        <section v-else class="ui-card create-device__done" role="status">
+          <div class="create-device__done-badge">
+            <span class="ui-pill ui-pill--ok">
+              <span class="ui-dot ui-dot--ok" />
+              创建成功
+            </span>
+          </div>
+          <h2 class="create-device__done-name">{{ createdDevice.name }}</h2>
+          <div class="create-device__done-meta ui-mono">
+            {{ createdDevice.ip || $t('nodes.quickCreate.ipPending') }} · {{ createdDevice.vpnType }}
+          </div>
+          <p v-if="createdDevice.poolCreated" class="create-device__done-sub">{{ $t('workflow.firstPoolCreated') }}</p>
+          <p class="create-device__done-sub">{{ $t('workflow.deviceNextStep') }}</p>
+
+          <div class="create-device__done-actions">
+            <button v-if="isLocalPanel" type="button" class="ui-btn ui-btn--primary ui-btn--sm" @click="connectLocally">
+              {{ $t('workflow.connectLocally') }}
+            </button>
+            <router-link
+              :to="`/cloud/nodes/${createdDevice.id}`"
+              class="ui-btn ui-btn--sm"
+              :class="isLocalPanel ? 'ui-btn--outline' : 'ui-btn--primary'"
+            >
+              {{ $t('nodes.quickCreate.viewNode') }}
+            </router-link>
+            <router-link
+              :to="`/cloud/nodes/${createdDevice.id}/edit/config?mode=expert`"
+              class="ui-btn ui-btn--ghost ui-btn--sm"
+            >
+              {{ $t('workflow.expertMode') }}
+            </router-link>
+            <button type="button" class="ui-btn ui-btn--ghost ui-btn--sm" @click="createAnother">
+              {{ $t('workflow.createAnotherDevice') }}
+            </button>
+          </div>
+        </section>
+      </div>
     </div>
-  </PageLayout>
+  </q-page>
 </template>
 
 <script setup lang="ts">
@@ -65,7 +139,10 @@ import { useRoute, onBeforeRouteLeave } from 'vue-router'
 import type { QForm } from 'quasar'
 import { nodeService } from '../../services/node/nodeService'
 import type { VpnType } from '../../types/node'
-import PageLayout from '../../components/layout/PageLayout.vue'
+import AppPageHeader from '../../components/ui/AppPageHeader.vue'
+import AppSettingGroup from '../../components/ui/AppSettingGroup.vue'
+import AppSettingRow from '../../components/ui/AppSettingRow.vue'
+import AppNoticeBanner from '../../components/ui/AppNoticeBanner.vue'
 
 const route = useRoute()
 const { t } = useI18n()
@@ -76,18 +153,23 @@ const createError = ref('')
 const ipPoolId = computed(() => route.query.ip_pool_id as string | undefined)
 const ipGroupSequenceNumber = computed(() => route.query.ip_group_sequence_number as string | undefined)
 const expertMode = ref(!!(ipPoolId.value || ipGroupSequenceNumber.value))
-watch(expertMode, enabled => { if (!enabled && form.value.vpn_type === 'openvpn') form.value.vpn_type = 'gnb' })
+
+watch(expertMode, enabled => {
+  if (!enabled && form.value.vpn_type === 'openvpn') form.value.vpn_type = 'gnb'
+})
+
 const vpnOptions = computed(() => [
   { label: 'GNB', value: 'gnb' },
   { label: 'WireGuard', value: 'wireguard' },
   ...(expertMode.value ? [{ label: 'OpenVPN', value: 'openvpn' }] : [])
 ])
-// Only the same-origin local panel can consume this explicit user action.
+
 const isLocalPanel = window.parent !== window && window.location.pathname.startsWith('/gui/')
 const connectLocally = () => {
   if (!createdDevice.value) return
   window.parent.postMessage({ type: 'mynet:connect-device', nodeId: String(createdDevice.value.id) }, window.location.origin)
 }
+
 const createdDevice = ref<{ id: string | number; name: string; ip?: string | null; vpnType: string; poolCreated: boolean } | null>(null)
 onBeforeRouteLeave(() => !isCreating.value)
 
@@ -97,10 +179,10 @@ const onSubmit = async () => {
   isCreating.value = true
   createError.value = ''
   try {
-    // Explicit pool and legacy driver selections retain the existing expert path.
     if (ipPoolId.value || ipGroupSequenceNumber.value || form.value.vpn_type === 'openvpn') {
       const response = await nodeService.createNode({
-        node_name: form.value.node_name.trim(), vpn_type: form.value.vpn_type,
+        node_name: form.value.node_name.trim(),
+        vpn_type: form.value.vpn_type,
         ...(form.value.description && { description: form.value.description }),
         ...(ipPoolId.value && { ip_pool_id: ipPoolId.value }),
         ...(ipGroupSequenceNumber.value && { ip_group_sequence_number: ipGroupSequenceNumber.value })
@@ -120,6 +202,7 @@ const onSubmit = async () => {
     isCreating.value = false
   }
 }
+
 const createAnother = () => {
   form.value = { node_name: '', description: '', vpn_type: 'gnb' }
   createdDevice.value = null
@@ -128,8 +211,55 @@ const createAnother = () => {
 </script>
 
 <style scoped lang="scss">
-.create-device { max-width: 680px; margin: 0 auto; }
-.creation-defaults { padding: 16px; border-radius: 8px; background: var(--primary-soft); color: var(--text-secondary); }
-.creation-error { color: var(--status-error); }
-.creation-actions { flex-wrap: wrap; gap: 8px; padding-bottom: 24px; }
+.cloud-page-pad {
+  padding: 20px 24px 32px;
+}
+
+.create-device {
+  max-width: 780px;
+}
+
+.create-device__err {
+  padding: 12px 20px 0;
+}
+
+.create-device__foot {
+  padding: 14px 20px;
+  border-top: 1px solid var(--ui-border-subtle);
+  background: var(--ui-bg-canvas);
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.create-device__done {
+  padding: 32px 24px;
+  text-align: center;
+}
+
+.create-device__done-name {
+  margin: 12px 0 4px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ui-text-primary);
+}
+
+.create-device__done-meta {
+  font-size: 13px;
+  color: var(--ui-text-secondary);
+}
+
+.create-device__done-sub {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--ui-text-muted);
+}
+
+.create-device__done-actions {
+  margin-top: 20px;
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 </style>

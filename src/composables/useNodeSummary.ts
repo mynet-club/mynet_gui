@@ -21,7 +21,7 @@ export function extractNodeSummary(
 ): NodeSummary {
   // ==================== 1️⃣ 身份信息提炼 ====================
   const peer_id = connection.peer_id
-  const node_name = metadata?.node_name || `Node ${peer_id}`
+  const node_name = metadata?.node_name || (metadata as any)?.name || `Node ${peer_id}`
   const user_name = metadata?.user_name || ''
   const user_email = metadata?.user_email
   const os = metadata?.os

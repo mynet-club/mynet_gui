@@ -36,14 +36,14 @@
           </template>
         </q-banner>
 
-        <!-- 当前网关二级域名识别出的网络区信息（免手输区域 ID） -->
+        <!-- 当前网关域名已自动识别时展示简洁信息条 -->
         <div v-if="resolvedZoneLabel" class="q-mb-md">
           <q-banner dense rounded class="bg-blue-1 text-primary">
             <template v-slot:avatar>
               <q-icon name="public" color="primary" />
             </template>
             <div class="text-body2 text-weight-medium">
-              当前网络区：{{ resolvedZoneLabel }}
+              当前网关：{{ resolvedZoneLabel }}
             </div>
             <template v-slot:action>
               <q-btn
@@ -51,23 +51,27 @@
                 dense
                 size="sm"
                 color="primary"
-                :label="showManualZoneInput ? '使用当前网关区' : '手动指定'"
+                :label="showManualZoneInput ? '使用当前网关' : '更换网关'"
                 @click="toggleManualZone"
               />
             </template>
           </q-banner>
         </div>
 
-        <!-- 仅在域名未识别或用户主动点击“手动指定”时显示区域输入 -->
+        <!-- 未自动识别或用户主动更换时输入网关地址 -->
         <q-input
           v-if="showManualZoneInput || (!zoneContextLoading && !zoneContext?.resolved)"
           v-model="loginForm.zone"
-          :placeholder="$t('auth.zoneCode')"
+          :placeholder="$t('auth.gatewayAddress')"
           outlined
           class="form-field"
-          :hint="zoneContext?.default_gateway ? `默认网关 ${zoneContext.default_gateway.host}（留空将尝试按当前网关域名识别）` : $t('auth.zoneCodeHint')"
-          :rules="[val => (zoneContext?.resolved && !showManualZoneInput) || !!val || $t('auth.zoneCodeRequired')]"
-        />
+          :hint="zoneContext?.default_gateway ? `默认网关 ${zoneContext.default_gateway.host}，输入你的网络区网关域名` : $t('auth.gatewayAddressHint')"
+          :rules="[val => (zoneContext?.resolved && !showManualZoneInput) || !!val || $t('auth.gatewayAddressRequired')]"
+        >
+          <template v-slot:prepend>
+            <q-icon name="public" color="grey-6" size="18px" />
+          </template>
+        </q-input>
 
         <q-input
           v-model="loginForm.email"
@@ -144,6 +148,8 @@ const toggleManualZone = () => {
   showManualZoneInput.value = !showManualZoneInput.value
   if (!showManualZoneInput.value) {
     loginForm.zone = ''
+  } else if (!loginForm.zone) {
+    loginForm.zone = zoneContext.value?.gateway_host || zoneContext.value?.default_gateway?.host || 'gw.mynet.club'
   }
 }
 </script>

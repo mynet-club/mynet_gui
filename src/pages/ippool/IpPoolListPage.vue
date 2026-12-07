@@ -1,60 +1,60 @@
 <template>
-  <PageLayout
-    :title="$t('ippools.title')"
-    :subtitle="$t('ippools.subtitle')"
-    icon="layers"
-  >
-    <template #actions>
-      <q-btn
-        unelevated
-        dense
-        no-caps
-        color="primary"
-        icon="add"
-        :label="$t('ippools.createPool')"
-        :disable="gate.blocked"
-        class="q-px-md"
-        @click="showCreateDialog = true"
+  <q-page class="cloud-page-pad">
+    <div class="ui-page-shell ip-pool-page">
+      <AppPageHeader
+        title="IP 资源与配额"
+        subtitle="管理当前网络区的虚拟 IP 地址池、配额使用情况与自动分配规则"
+        :badge="`${statistics.allocated_pools} / ${statistics.user_quota || 3} 资源包`"
+        badge-tone="brand"
       >
-        <q-tooltip v-if="gate.blocked">{{ gate.reason }}</q-tooltip>
-      </q-btn>
-      <q-btn
-        dense
-        no-caps
-        class="btn-ghost"
-        icon="refresh"
-        :label="$t('common.refresh')"
-        :loading="loading"
-        @click="handleRefresh"
+        <template #actions>
+          <button
+            type="button"
+            class="ui-btn ui-btn--outline ui-btn--sm"
+            :disabled="loading"
+            @click="handleRefresh"
+          >
+            <q-spinner v-if="loading" size="13px" />
+            <q-icon v-else name="refresh" size="15px" />
+            <span>{{ $t('common.refresh') }}</span>
+          </button>
+          <button
+            type="button"
+            class="ui-btn ui-btn--primary ui-btn--sm"
+            :disabled="gate.blocked"
+            :title="gate.blocked ? gate.reason : ''"
+            @click="showCreateDialog = true"
+          >
+            <q-icon name="add" size="16px" />
+            <span>{{ $t('ippools.createPool') }}</span>
+          </button>
+        </template>
+      </AppPageHeader>
+
+      <CapabilityGateBanner
+        :state="statistics"
+        upgrade-label="申请扩容资源包"
+        class="q-mb-md"
+        @upgrade="handleUpgradeHint"
       />
-    </template>
 
-    <!-- 四级能力/配额受限横幅（配额已满或平台停用时自动呈现） -->
-    <CapabilityGateBanner
-      :state="statistics"
-      upgrade-label="申请扩容资源包"
-      class="q-mb-md"
-      @upgrade="handleUpgradeHint"
-    />
+      <div class="ip-pool-content">
+        <IPPoolManager :hideToolbar="true" />
+      </div>
 
-    <!-- IP资源包管理器组件（使用原有组件，但隐藏工具栏） -->
-    <div class="ip-pool-content">
-      <IPPoolManager :hideToolbar="true" />
+      <IPPoolCreateDialog
+        v-model="showCreateDialog"
+        :existing-pools="pools"
+        @created="handlePoolCreated"
+      />
     </div>
-
-    <!-- IP资源包创建对话框 -->
-    <IPPoolCreateDialog
-      v-model="showCreateDialog"
-      :existing-pools="pools"
-      @created="handlePoolCreated"
-    />
-  </PageLayout>
+  </q-page>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
-import PageLayout from '../../components/layout/PageLayout.vue'
+import AppPageHeader from '../../components/ui/AppPageHeader.vue'
 import CapabilityGateBanner from '../../components/common/CapabilityGateBanner.vue'
 import IPPoolManager from '../../components/ippool/IPPoolManager.vue'
 import IPPoolCreateDialog from '../../components/ippool/IPPoolCreateDialog.vue'
@@ -88,3 +88,9 @@ onMounted(() => {
   void fetchStatistics()
 })
 </script>
+
+<style lang="scss" scoped>
+.cloud-page-pad {
+  padding: 20px 24px 32px;
+}
+</style>

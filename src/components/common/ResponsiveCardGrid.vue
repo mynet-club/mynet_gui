@@ -22,7 +22,7 @@
     
     <!-- 空状态 -->
     <template v-else-if="!items || items.length === 0">
-      <div class="col-12">
+      <div class="empty-state-wrapper">
         <q-card class="standard-card empty-state-card">
           <q-icon :name="emptyIcon" class="empty-icon" />
           <div class="empty-title">{{ emptyTitle }}</div>
@@ -140,19 +140,16 @@ const getCardClass = (item: T, index: number): string => {
   return [baseClass, customClass, clickableClass, selectedClass].filter(Boolean).join(' ')
 }
 
-// 获取项目容器类名
+// 获取项目容器类名（容器本身已是 CSS Grid，不可混用 Quasar flex 的 col-lg-3 否则会被二次缩放）
 const getItemClass = (index: number): string => {
-  // Quasar 响应式列类
-  const responsiveClass = 'col-xs-12 col-sm-6 col-md-4 col-lg-3'
-  
   let customClass = ''
   if (typeof props.itemClass === 'function' && props.items[index]) {
     customClass = props.itemClass(props.items[index], index)
   } else if (typeof props.itemClass === 'string') {
     customClass = props.itemClass
   }
-  
-  return [responsiveClass, customClass].filter(Boolean).join(' ')
+
+  return customClass
 }
 
 // 判断是否选中
@@ -239,6 +236,14 @@ const handleCardClick = (item: T, index: number) => {
   &.gap-normal { gap: $spacing-base; }    // 16px
   &.gap-loose { gap: $spacing-lg; }       // 20px
   &.gap-xl { gap: $spacing-xl; }          // 24px
+
+  .empty-state-wrapper {
+    grid-column: 1 / -1;
+  }
+
+  .card-item {
+    min-width: 0;
+  }
 }
 
 /* 选中状态 */

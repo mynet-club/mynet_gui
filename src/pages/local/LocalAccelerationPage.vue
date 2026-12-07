@@ -1,250 +1,491 @@
 <template>
   <div class="local-acceleration">
-    <div class="row items-center q-mb-md">
-      <div class="text-h5">加速</div>
-      <q-space />
-      <div class="row items-center q-gutter-md">
-        <div class="row items-center q-gutter-sm">
-          <span class="text-body2">加速</span>
-          <q-toggle
-            v-model="draft.enabled"
-            color="primary"
-            :disable="store.applying"
-            @update:model-value="onToggleEnabled"
-          />
-          <span class="text-caption">{{ draft.enabled ? '已开' : '已关' }}</span>
-        </div>
-        <div class="row items-center q-gutter-sm">
-          <span class="text-body2">DNS</span>
-          <q-toggle
-            v-model="draft.dns_enabled"
-            color="primary"
-            :disable="store.applying || !draft.enabled"
-            @update:model-value="onToggleDns"
-          />
-          <span class="text-caption">{{ draft.dns_enabled ? '已开' : '已关' }}</span>
-        </div>
-        <q-space />
-        <q-btn
-          flat
-          label="重置"
-          :disable="store.applying || !dirty"
-          @click="resetDraft"
-        />
-        <q-btn
-          color="primary"
-          label="保存加速配置"
-          :loading="store.applying"
-          :disable="store.applying || !dirty"
-          @click="onSave"
-        />
-      </div>
-    </div>
-
-    <q-banner v-if="!draft.enabled" dense class="q-mb-md banner-soft">
-      加速已关闭。出口与域名加速不生效；DNS 也无法开启。
-    </q-banner>
-    <q-banner v-else-if="!draft.dns_enabled" dense class="q-mb-md banner-soft">
-      加速已开、DNS 未开：仅按出口/路由加速，不做域名钉扎。
-    </q-banner>
-    <q-banner v-if="cmdMsg" dense class="q-mb-md" :class="cmdOk ? 'bg-positive' : 'bg-negative'" style="color:#fff">
-      {{ cmdMsg }}
-    </q-banner>
-
-    <!-- 信息面：状态总览，卡头可展开操作 -->
-    <div class="accel-summary-row row q-col-gutter-md q-mb-md">
-      <div class="col-12 col-md-4">
-        <div class="info-card">
-          <div class="info-head">
-            <div class="info-main">
-              <div class="info-title">出口</div>
-              <div class="info-value">{{ exitPeer }}</div>
-            </div>
-            <q-btn dense flat icon="tune" label="配置" @click="ops = 'exit'" />
-          </div>
-          <div class="info-sub">
-            <span :class="exitToneClass">{{ exitNodeLine || '仅后端确认可达的节点' }}</span>
-            <span v-if="exitNodeDetail" class="muted"> · {{ exitNodeDetail }}</span>
-          </div>
-        </div>
-      </div>
-      <div class="col-12 col-md-4">
-        <div class="info-card">
-          <div class="info-head">
-            <div class="info-main">
-              <div class="info-title">DNS 优先级</div>
-              <div class="info-value">{{ activeDns }}</div>
-            </div>
-            <q-btn dense flat icon="tune" label="配置" @click="ops = 'dns'" />
-          </div>
-          <div class="info-sub">上游：{{ dnsUpstreams.join(' → ') || activeDns }}</div>
-        </div>
-      </div>
-      <div class="col-12 col-md-4">
-        <div class="info-card">
-          <div class="info-head">
-            <div class="info-main">
-              <div class="info-title">域名清单</div>
-              <div class="info-value">本机 {{ draft.custom_domains.length }} · 云端 {{ cloudDomains.length }}</div>
-            </div>
-            <q-btn dense flat icon="tune" label="配置" @click="ops = 'domains'" />
-          </div>
-          <div class="info-sub">三名单：云端预定义 + 本地叠加</div>
-        </div>
-      </div>
-    </div>
-
-    <!-- 操作面：点卡头「配置」展开；默认展开出口 -->
-    <MynetAsyncState :state="store.uiState" :error="store.error" @retry="store.refreshAll()">
-      <MynetConfigCard v-if="ops && !draft.enabled" title="配置已收起" class="q-mb-md">
-        <div class="text-body2 text-grey-7">加速已关闭。开启顶部开关后才能编辑出口 / DNS / 域名。</div>
-      </MynetConfigCard>
-
-      <MynetConfigCard v-if="ops === 'exit' && draft.enabled" title="出口配置" class="q-mb-md">
-        <MynetFieldRow
-          label="加速出口"
-          help="可多选，按选择顺序作为出口优先级：第一个是主出口，其余为兜底"
+    <!-- 第 0 层：统一页头 -->
+    <AppPageHeader
+      title="域名加速"
+      subtitle="按域名规则将指定流量经优选出口节点转发，并支持 DNS 接管与本地三名单叠加。"
+      :badge="draft.enabled ? '运行中' : '已关闭'"
+      :badge-tone="draft.enabled ? 'ok' : 'muted'"
+      :badge-dot="true"
+    >
+      <template #actions>
+        <button
+          type="button"
+          class="ui-btn ui-btn--outline"
+          :disabled="refreshingAll"
+          @click="onRefreshAll"
         >
-          <q-select
-            v-model="exitMulti"
-            :options="exitOptions"
-            dense outlined emit-value map-options multiple use-chips
-            style="max-width:420px"
-            :disable="store.applying"
-            @update:model-value="onExitMulti"
-          />
-        </MynetFieldRow>
-        <div v-if="exitMulti.length > 1" class="text-caption text-grey-7">
-          已选 {{ exitMulti.length }} 个出口；前一个不可用时自动落到下一个。
-        </div>
-        <div class="row q-gutter-sm">
-          <q-btn flat label="收起" @click="ops = ''" />
-        </div>
-      </MynetConfigCard>
+          <q-icon name="refresh" size="16px" :class="{ 'spin-anim': refreshingAll }" />
+          <span>刷新状态</span>
+        </button>
+      </template>
+    </AppPageHeader>
 
-      <MynetConfigCard v-if="ops === 'dns'" title="DNS 解析链" class="q-mb-md">
-        <div class="text-caption text-grey-7 q-mb-sm">
-          四源优先级即解析顺序；<b>有值的源才生效</b>。custom 源的值在下方填写。
-        </div>
+    <!-- 统一通知条 -->
+    <AppNoticeBanner
+      v-if="errorMsg"
+      tone="err"
+      :message="errorMsg"
+      dismissible
+      @dismiss="errorMsg = ''"
+    />
+    <AppNoticeBanner
+      v-else-if="!draft.enabled"
+      tone="info"
+      message="域名加速当前已关闭；开启下方主开关后，出口转发与 DNS 接管将立即生效。"
+    />
+    <AppNoticeBanner
+      v-else-if="!draft.dns_enabled"
+      tone="warn"
+      message="域名加速已开启，但 DNS 接管未开启：当前仅按出口/路由转发，不做域名钉扎。"
+    />
 
-        <div v-for="(src, idx) in dnsRows" :key="src.id" class="dns-row q-mb-sm">
-          <span class="mono text-caption">{{ idx + 1 }}</span>
-          <div class="col">
-            <div class="text-body2">{{ src.label }}</div>
-            <div class="text-caption mono">{{ src.address }}</div>
+    <MynetAsyncState :state="store.uiState" :error="store.error" @retry="onRefreshAll">
+      <!-- 第 1 层（形态 A）：顶部通栏状态主控条 -->
+      <section class="ui-card ui-hero-strip">
+        <div class="ui-hero-strip__left">
+          <div
+            class="ui-hero-icon"
+            :class="draft.enabled ? 'ui-hero-icon--ok' : 'ui-hero-icon--muted'"
+          >
+            <q-icon name="public" size="22px" />
           </div>
-          <q-icon
-            :name="src.hasValue ? 'check_circle' : 'cancel'"
-            :color="src.hasValue ? 'positive' : 'negative'"
-            size="16px"
-          />
+          <div>
+            <div class="ui-hero-title">
+              <span>{{ draft.enabled ? '域名分流加速已生效' : '域名加速已暂停' }}</span>
+              <span
+                v-if="draft.enabled && exitNodeLine"
+                class="ui-pill"
+                :class="exitPillTone"
+              >
+                {{ exitNodeLine }}
+              </span>
+            </div>
+            <div class="ui-hero-meta">
+              <span>{{ primaryExitOption ? `主出口 ${primaryExitOption.label}` : '尚未选择出口节点' }}</span>
+              <span v-if="exitNodeDetail">· {{ exitNodeDetail }}</span>
+              <span>· 云端 {{ cloudDomains.length }} 条 + 本机 {{ localDomainTotal }} 条</span>
+            </div>
+          </div>
         </div>
 
-        <MynetFieldRow class="q-mt-sm" label="custom 源的值（DNS IP）" help="逗号/换行分隔；留空则 custom 源不参与">
-          <q-input v-model="customDnsText" type="textarea" dense outlined rows="3" :disable="store.applying" placeholder="1.1.1.1&#10;8.8.8.8" />
-        </MynetFieldRow>
-        <div class="text-caption text-grey-7 q-mb-sm">
-          生效上游：<span class="mono">{{ dnsUpstreams.join(' → ') || '—' }}</span>
+        <div class="ui-hero-strip__right">
+          <div class="hero-toggle-item">
+            <span class="hero-toggle-label">域名加速</span>
+            <q-toggle
+              v-model="draft.enabled"
+              class="ui-accent-toggle"
+              dense
+              :disable="store.applying"
+              @update:model-value="onToggleEnabled"
+            />
+          </div>
+          <div class="hero-toggle-item">
+            <span class="hero-toggle-label">DNS 接管</span>
+            <q-toggle
+              v-model="draft.dns_enabled"
+              class="ui-accent-toggle"
+              dense
+              :disable="store.applying || !draft.enabled"
+              @update:model-value="onToggleDns"
+            />
+          </div>
         </div>
+      </section>
 
-        <div class="row q-gutter-sm">
-          <q-btn flat label="收起" @click="ops = ''" />
-        </div>
-      </MynetConfigCard>
+      <!-- 第 1 层（形态 B）：分组设置卡（3 条平级 SettingRow，零套娃） -->
+      <AppSettingGroup
+        title="转发与规则配置"
+        description="点击右侧按钮在独立浮层中完成配置，保存后立即下发至本机域名加速。"
+      >
+        <!-- Row 1：出口节点 -->
+        <AppSettingRow
+          label="出口节点"
+          hint="按优先级选择主出口与兜底节点"
+        >
+          <div class="row-primary">
+            <template v-if="primaryExitOption">
+              <span>{{ primaryExitOption.name }}</span>
+              <span v-if="primaryExitOption.ip" class="ui-mono row-muted">{{ primaryExitOption.ip }}</span>
+              <span v-if="exitNodeLine" class="ui-pill" :class="exitPillTone">{{ exitNodeLine }}</span>
+              <span v-if="backupExitOptions.length > 0" class="ui-pill ui-pill--muted">
+                +{{ backupExitOptions.length }} 个兜底
+              </span>
+            </template>
+            <span v-else class="row-muted">尚未选择出口</span>
+          </div>
+          <div class="row-sub">
+            <template v-if="backupExitOptions.length > 0">
+              兜底顺序：{{ backupExitOptions.map((o) => o.name).join(' → ') }}
+            </template>
+            <template v-else>
+              {{ exitNodeDetail || '建议至少配置 1 个兜底出口，主出口不可用时自动切换' }}
+            </template>
+          </div>
+          <template #action>
+            <button
+              type="button"
+              class="ui-btn ui-btn--outline ui-btn--sm"
+              :disabled="!draft.enabled || store.applying"
+              @click="exitPickerOpen = true"
+            >
+              选择出口
+            </button>
+          </template>
+        </AppSettingRow>
 
-      <MynetConfigCard v-if="ops === 'domains'" title="域名名单">
-        <q-tabs v-model="domainTab" dense align="left" active-color="primary" indicator-color="primary">
-          <q-tab name="accel" label="加速名单" />
-          <q-tab name="direct" label="直连名单" />
-          <q-tab name="block" label="拦截名单" />
-        </q-tabs>
-        <q-separator />
-        <q-tab-panels v-model="domainTab" animated>
-          <!-- 加速：本机自定义为主，云端右侧备查 -->
-          <q-tab-panel name="accel" class="panel-pad">
-            <div class="row items-center q-mb-sm">
-              <div class="text-caption text-grey-7">加速名单：本地叠加 + 云端预定义</div>
-              <q-space />
-              <q-btn outline color="primary" dense label="刷新云端" :loading="refreshing" @click="onRefreshDomains" />
-            </div>
-            <div class="row q-col-gutter-md list-cols">
-              <div class="col-12 col-md-6">
-                <div class="text-caption text-grey-7 q-mb-xs">本机自定义（加速）</div>
-                <q-input v-model="customDomainsText" type="textarea" dense outlined rows="10" :disable="store.applying" spellcheck="false" />
-              </div>
-              <div class="col-12 col-md-6">
-                <div class="text-caption text-grey-7 q-mb-xs">云端清单（备查 · {{ cloudDomains.length }} 条）</div>
-                <q-input v-model="cloudSearch" dense outlined clearable placeholder="搜索云端…" class="q-mb-sm" />
-                <q-input :model-value="cloudBoxText" type="textarea" dense outlined rows="8" readonly />
-              </div>
-            </div>
-          </q-tab-panel>
+        <!-- Row 2：DNS 优先级 -->
+        <AppSettingRow
+          label="DNS 优先级"
+          hint="四源解析链顺序与自定义上游 IP"
+        >
+          <div class="row-primary">
+            <span>{{ activeDns }}</span>
+            <span class="ui-pill" :class="draft.dns_enabled ? 'ui-pill--ok' : 'ui-pill--muted'">
+              {{ draft.dns_enabled ? '已接管' : '未接管' }}
+            </span>
+          </div>
+          <div class="row-sub ui-mono">
+            上游：{{ dnsUpstreams.join(' → ') || '跟随解析链默认上游' }}
+          </div>
+          <template #action>
+            <button
+              type="button"
+              class="ui-btn ui-btn--outline ui-btn--sm"
+              :disabled="store.applying"
+              @click="openDnsDrawer"
+            >
+              配置 DNS
+            </button>
+          </template>
+        </AppSettingRow>
 
-          <!-- 直连：云端预定义 + 本地叠加 -->
-          <q-tab-panel name="direct" class="panel-pad">
-            <div class="row q-col-gutter-md list-cols">
-              <div class="col-12 col-md-6">
-                <div class="text-caption text-grey-7 q-mb-xs">本机直连（叠加，优先级高于加速）</div>
-                <q-input v-model="customDirectText" type="textarea" dense outlined rows="10" :disable="store.applying" spellcheck="false" placeholder="deepseek.com&#10;xiaomimimo.com" />
-                <div class="text-caption text-grey-7 q-mt-xs">与云端直连合并；冲突时直连压加速。</div>
-              </div>
-              <div class="col-12 col-md-6">
-                <div class="text-caption text-grey-7 q-mb-xs">云端直连（预定义 · {{ cloudDirect.length }} 条）</div>
-                <q-input v-model="cloudDirectSearch" dense outlined clearable placeholder="搜索云端直连…" class="q-mb-sm" />
-                <q-input :model-value="cloudDirectBox" type="textarea" dense outlined rows="10" readonly />
-              </div>
-            </div>
-          </q-tab-panel>
-
-          <!-- 拦截：云端预定义 + 本地叠加 -->
-          <q-tab-panel name="block" class="panel-pad">
-            <div class="row q-col-gutter-md list-cols">
-              <div class="col-12 col-md-6">
-                <div class="row items-center q-mb-xs">
-                  <div class="text-caption text-grey-7">本机拦截（叠加，优先级最高）</div>
-                  <q-space />
-                  <q-toggle v-model="blockEnabled" dense label="启用拦截" @update:model-value="onSaveBlocked" />
-                </div>
-                <q-input v-model="blockedText" type="textarea" dense outlined rows="10" spellcheck="false" placeholder="ads.example.com" />
-                <q-btn class="q-mt-sm" color="primary" label="保存拦截名单" :loading="savingBlocked" @click="onSaveBlocked" />
-              </div>
-              <div class="col-12 col-md-6">
-                <div class="text-caption text-grey-7 q-mb-xs">云端拦截基线（预定义 · {{ blockedCount }} 条）</div>
-                <div class="text-body2">{{ adblockLabel }}</div>
-                <div class="text-caption text-grey-7 q-mt-sm">云端自动更新；本机拦截叠加其上。优先级：拦截 &gt; 直连 &gt; 加速 &gt; 放行。</div>
-                <div class="text-caption text-grey-7 q-mt-sm">「启用拦截」即广告与恶意域名拦截总开关（原附加开关）。</div>
-              </div>
-            </div>
-          </q-tab-panel>
-        </q-tab-panels>
-      </MynetConfigCard>
-
-
-      <div v-if="dirty" class="text-caption text-warning q-mt-sm">有未保存更改（点右上「保存加速配置」）</div>
+        <!-- Row 3：域名清单 -->
+        <AppSettingRow
+          label="域名清单"
+          hint="云端预定义基线 + 本机三名单叠加"
+        >
+          <div class="row-primary">
+            <span>云端 {{ cloudDomains.length }} 条 · 本机 {{ localDomainTotal }} 条</span>
+            <span class="ui-pill" :class="blockEnabled ? 'ui-pill--brand' : 'ui-pill--muted'">
+              {{ blockEnabled ? '拦截已开' : '拦截未开' }}
+            </span>
+          </div>
+          <div class="row-sub">
+            加速 {{ draft.custom_domains.length }} 条 · 直连 {{ localDirectCount }} 条 · 拦截 {{ localBlockedCount }} 条（优先级：拦截 &gt; 直连 &gt; 加速）
+          </div>
+          <template #action>
+            <button
+              type="button"
+              class="ui-btn ui-btn--outline ui-btn--sm"
+              :disabled="store.applying"
+              @click="openDomainsModal"
+            >
+              管理清单
+            </button>
+          </template>
+        </AppSettingRow>
+      </AppSettingGroup>
     </MynetAsyncState>
 
-    <LocalUtcCard class="q-mt-md" />
+    <!-- 第 2 层：现代出口节点选择器 Modal（彻底替代原生 q-select） -->
+    <AppPickerDialog
+      v-model="exitPickerOpen"
+      title="选择出口节点"
+      subtitle="可多选，按点击顺序作为出口优先级：第 1 个为主出口，其余自动作为兜底。"
+      :options="exitPickerOptions"
+      :selected="exitMulti"
+      :multiple="true"
+      :loading="savingExits"
+      search-placeholder="按节点名称或 IP 快速筛选…"
+      confirm-text="应用出口"
+      @confirm="onConfirmExits"
+    />
+
+    <!-- 第 2 层：DNS 优先级右侧 460px 配置抽屉 -->
+    <AppSideDrawer
+      v-model="dnsDrawerOpen"
+      title="配置 DNS 优先级"
+      subtitle="四源优先级即解析顺序，有值的源才参与解析。"
+      :width="460"
+    >
+      <div class="dns-chain-list">
+        <div v-for="(src, idx) in dnsRows" :key="src.id" class="dns-chain-item">
+          <span class="dns-chain-idx ui-mono">{{ idx + 1 }}</span>
+          <div class="dns-chain-main">
+            <div class="dns-chain-label">{{ src.label }}</div>
+            <div class="dns-chain-addr ui-mono">{{ src.address }}</div>
+          </div>
+          <span class="ui-pill" :class="src.hasValue ? 'ui-pill--ok' : 'ui-pill--muted'">
+            {{ src.hasValue ? '生效' : '未配置' }}
+          </span>
+        </div>
+      </div>
+
+      <div class="drawer-field">
+        <label class="drawer-field__label">custom 源 DNS IP（逗号或换行分隔，留空不参与）</label>
+        <q-input
+          v-model="dnsDraftText"
+          type="textarea"
+          dense
+          outlined
+          rows="4"
+          spellcheck="false"
+          placeholder="1.1.1.1&#10;8.8.8.8"
+          :disable="savingDns"
+        />
+      </div>
+
+      <div class="drawer-note">
+        <strong>当前生效上游：</strong>
+        <span class="ui-mono">{{ dnsUpstreams.join(' → ') || '—' }}</span>
+      </div>
+
+      <template #footer>
+        <span class="drawer-foot-hint">保存后立即热更新 DNS 解析链</span>
+        <div class="drawer-foot-actions">
+          <button
+            type="button"
+            class="ui-btn ui-btn--outline ui-btn--sm"
+            :disabled="savingDns"
+            @click="dnsDrawerOpen = false"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            class="ui-btn ui-btn--primary ui-btn--sm"
+            :disabled="savingDns"
+            @click="onSaveDnsDrawer"
+          >
+            <q-spinner v-if="savingDns" size="14px" color="white" />
+            <span>保存并生效</span>
+          </button>
+        </div>
+      </template>
+    </AppSideDrawer>
+
+    <!-- 第 2 层：域名三名单管理 Modal -->
+    <q-dialog v-model="domainsModalOpen">
+      <div class="domains-modal">
+        <div class="domains-modal__head">
+          <div>
+            <h2 class="domains-modal__title">管理域名清单</h2>
+            <div class="domains-modal__sub">云端预定义只读生效，本机三名单按「拦截 &gt; 直连 &gt; 加速」叠加。</div>
+          </div>
+          <button
+            type="button"
+            class="ui-btn ui-btn--ghost domains-modal__close"
+            aria-label="关闭"
+            @click="domainsModalOpen = false"
+          >
+            <q-icon name="close" size="18px" />
+          </button>
+        </div>
+
+        <div class="domains-modal__bar">
+          <div class="ui-segmented">
+            <button
+              type="button"
+              :class="{ 'is-active': domainTab === 'accel' }"
+              @click="domainTab = 'accel'"
+            >
+              加速名单（{{ draft.custom_domains.length }}）
+            </button>
+            <button
+              type="button"
+              :class="{ 'is-active': domainTab === 'direct' }"
+              @click="domainTab = 'direct'"
+            >
+              直连名单（{{ localDirectCount }}）
+            </button>
+            <button
+              type="button"
+              :class="{ 'is-active': domainTab === 'block' }"
+              @click="domainTab = 'block'"
+            >
+              拦截名单（{{ localBlockedCount }}）
+            </button>
+          </div>
+
+          <button
+            v-if="domainTab === 'accel'"
+            type="button"
+            class="ui-btn ui-btn--outline ui-btn--sm"
+            :disabled="refreshingDomains"
+            @click="onRefreshDomains"
+          >
+            <q-spinner v-if="refreshingDomains" size="13px" />
+            <span>刷新云端清单</span>
+          </button>
+        </div>
+
+        <div class="domains-modal__body">
+          <!-- 加速名单 -->
+          <div v-if="domainTab === 'accel'" class="domains-grid">
+            <div class="domains-col">
+              <div class="domains-col__label">本机自定义加速（每行一个域名）</div>
+              <q-input
+                v-model="customDomainsText"
+                type="textarea"
+                dense
+                outlined
+                rows="10"
+                spellcheck="false"
+                placeholder="openai.com&#10;github.com"
+                :disable="savingDomains"
+              />
+            </div>
+            <div class="domains-col">
+              <div class="domains-col__label">云端预定义（只读备查 · {{ cloudDomains.length }} 条）</div>
+              <q-input
+                v-model="cloudSearch"
+                dense
+                outlined
+                clearable
+                placeholder="搜索云端加速域名…"
+                class="q-mb-sm"
+              />
+              <q-input
+                :model-value="cloudBoxText"
+                type="textarea"
+                dense
+                outlined
+                rows="8"
+                readonly
+              />
+            </div>
+          </div>
+
+          <!-- 直连名单 -->
+          <div v-else-if="domainTab === 'direct'" class="domains-grid">
+            <div class="domains-col">
+              <div class="domains-col__label">本机强制直连（优先级高于加速）</div>
+              <q-input
+                v-model="customDirectText"
+                type="textarea"
+                dense
+                outlined
+                rows="10"
+                spellcheck="false"
+                placeholder="deepseek.com&#10;internal.corp"
+                :disable="savingDomains"
+              />
+            </div>
+            <div class="domains-col">
+              <div class="domains-col__label">云端直连基线（只读 · {{ cloudDirect.length }} 条）</div>
+              <q-input
+                v-model="cloudDirectSearch"
+                dense
+                outlined
+                clearable
+                placeholder="搜索云端直连域名…"
+                class="q-mb-sm"
+              />
+              <q-input
+                :model-value="cloudDirectBox"
+                type="textarea"
+                dense
+                outlined
+                rows="8"
+                readonly
+              />
+            </div>
+          </div>
+
+          <!-- 拦截名单 -->
+          <div v-else class="domains-grid">
+            <div class="domains-col">
+              <div class="domains-col__head">
+                <span class="domains-col__label">本机拦截（优先级最高）</span>
+                <q-toggle
+                  v-model="blockEnabled"
+                  class="ui-accent-toggle"
+                  dense
+                  label="启用拦截"
+                  :disable="savingDomains"
+                />
+              </div>
+              <q-input
+                v-model="blockedText"
+                type="textarea"
+                dense
+                outlined
+                rows="10"
+                spellcheck="false"
+                placeholder="ads.example.com"
+                :disable="savingDomains"
+              />
+            </div>
+            <div class="domains-col">
+              <div class="domains-col__label">云端拦截基线（{{ blockedCount }} 条）</div>
+              <div class="drawer-note">
+                <div><strong>运行状态：</strong>{{ adblockLabel }}</div>
+                <div class="q-mt-xs">云端广告与恶意域名基线自动更新；本机拦截叠加在其之上，优先级高于直连与加速。</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="domains-modal__foot">
+          <span class="drawer-foot-hint">保存后立即同步本机规则并重载域名加速</span>
+          <div class="drawer-foot-actions">
+            <button
+              type="button"
+              class="ui-btn ui-btn--outline ui-btn--sm"
+              :disabled="savingDomains"
+              @click="domainsModalOpen = false"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              class="ui-btn ui-btn--primary ui-btn--sm"
+              :disabled="savingDomains"
+              @click="onSaveDomainsModal"
+            >
+              <q-spinner v-if="savingDomains" size="14px" color="white" />
+              <span>保存当前名单</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </q-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { useQuasar } from 'quasar'
 import { mergePersistedNames, loadPersistedNames, peerDisplayName, type NodeNameSource } from '../../utils/nodeDisplay'
 import { formatExitNodeDetail, formatExitNodeLine, exitNodeTone } from '../../utils/exitProbe'
 import { useExperienceStore } from '../../stores/experience'
-import { localApi, localGatewayApi, LocalApiError } from '../../services/local/localApi'
+import { localApi, localGatewayApi } from '../../services/local/localApi'
 import type { AccelerationConfig, LocalPeer } from '../../types/local'
 import MynetAsyncState from '../../components/mynet/MynetAsyncState.vue'
-import MynetConfigCard from '../../components/mynet/MynetConfigCard.vue'
-import MynetFieldRow from '../../components/mynet/MynetFieldRow.vue'
-import LocalUtcCard from '../../components/local/LocalUtcCard.vue'
+import AppPageHeader from '../../components/ui/AppPageHeader.vue'
+import AppSettingGroup from '../../components/ui/AppSettingGroup.vue'
+import AppSettingRow from '../../components/ui/AppSettingRow.vue'
+import AppNoticeBanner from '../../components/ui/AppNoticeBanner.vue'
+import AppPickerDialog, { type PickerOption } from '../../components/ui/AppPickerDialog.vue'
+import AppSideDrawer from '../../components/ui/AppSideDrawer.vue'
 
+const $q = useQuasar()
 const store = useExperienceStore()
-const ops = ref<'exit' | 'dns' | 'domains' | ''>('')
+
+const refreshingAll = ref(false)
+const refreshingDomains = ref(false)
+const savingExits = ref(false)
+const savingDns = ref(false)
+const savingDomains = ref(false)
+const errorMsg = ref('')
+
+// 第 2 层浮层开关
+const exitPickerOpen = ref(false)
+const dnsDrawerOpen = ref(false)
+const domainsModalOpen = ref(false)
+
 const exitMulti = ref<string[]>([])
-const refreshing = ref(false)
-const cmdMsg = ref('')
-const cmdOk = ref(true)
 const peerList = ref<LocalPeer[]>([])
 const nodeNames = ref<NodeNameSource>({})
 const cloudDomains = ref<string[]>([])
@@ -255,50 +496,23 @@ const cloudDirect = ref<string[]>([])
 const cloudDirectSearch = ref('')
 const blockedCount = ref(0)
 const blockEnabled = ref(true)
-const savingBlocked = ref(false)
-const adblockOn = ref(false)
-const adblockBusy = ref(false)
 const adblockLabel = ref('仅 DNS hook 运行时生效')
 
 const emptyDraft = (): AccelerationConfig & { custom_dns?: string[] } => ({
   enabled: false,
+  dns_enabled: false,
   dns_sources: ['custom', 'tenant', 'peer', 'clean_public'],
   custom_dns: [],
   custom_domains: [],
   exit_peer: ''
 })
 const draft = ref(emptyDraft())
-const savedJson = ref('')
-const savedExits = ref('[]')
-function markSaved() {
-  savedJson.value = JSON.stringify(normalize(draft.value))
-  savedExits.value = JSON.stringify(exitMulti.value)
-}
 
-const dirty = computed(() => JSON.stringify(normalize(draft.value)) !== savedJson.value || JSON.stringify(exitMulti.value) !== savedExits.value)
 const customDomainsText = ref('')
 const customDirectText = ref('')
 const customDnsText = ref('')
-const cleanDnsText = ref('')
+const dnsDraftText = ref('')
 const dnsUpstreams = ref<string[]>([])
-const dnsSource = ref('')
-const loadingDns = ref(false)
-const savingDns = ref(false)
-const dnsDirty = computed(() => {
-  const cur = (dnsUpstreams.value || []).join('\n')
-  return cleanDnsText.value.trim() !== cur.trim() && cleanDnsText.value.trim().length > 0
-})
-
-function normalize(cfg: AccelerationConfig & { custom_dns?: string[] }) {
-  return {
-    enabled: cfg.enabled,
-    dns_enabled: cfg.dns_enabled ?? false,
-    dns_sources: cfg.dns_sources,
-    custom_dns: cfg.custom_dns || [],
-    custom_domains: cfg.custom_domains,
-    exit_peer: cfg.exit_peer || ''
-  }
-}
 
 const SOURCE_META: Record<string, { label: string; valueHint: string }> = {
   custom: { label: '自定义 custom', valueHint: '下方填写 DNS IP' },
@@ -307,14 +521,28 @@ const SOURCE_META: Record<string, { label: string; valueHint: string }> = {
   clean_public: { label: '公共兜底 clean_public', valueHint: '1.1.1.1 · 8.8.8.8' }
 }
 
+function parseLines(raw: string): string[] {
+  return raw.split('\n').map((s) => s.trim()).filter(Boolean)
+}
+
+function parseIps(raw: string): string[] {
+  return raw.split(/[\n,\s]+/).map((s) => s.trim()).filter(Boolean)
+}
+
+const localDirectCount = computed(() => parseLines(customDirectText.value).length)
+const localBlockedCount = computed(() => parseLines(blockedText.value).length)
+const localDomainTotal = computed(() =>
+  draft.value.custom_domains.length + localDirectCount.value + localBlockedCount.value
+)
+
 const dnsRows = computed(() => {
-  const customVals = (customDnsText.value.split(/[\n,\s]+/).map((s) => s.trim()).filter(Boolean))
+  const customVals = parseIps(dnsDrawerOpen.value ? dnsDraftText.value : customDnsText.value)
   return (draft.value.dns_sources || []).map((id) => {
     const meta = SOURCE_META[id] || { label: id, valueHint: '' }
     let address = ''
     let hasValue = false
     if (id === 'custom') {
-      address = customVals.join(', ') || '（未配置，不参与）'
+      address = customVals.join(', ') || '未配置（不参与）'
       hasValue = customVals.length > 0
     } else if (id === 'clean_public') {
       address = '1.1.1.1 · 8.8.8.8'
@@ -326,105 +554,128 @@ const dnsRows = computed(() => {
       address = meta.valueHint
       hasValue = true
     }
-    return { id, label: meta.label, address, hasValue, healthy: hasValue }
+    return { id, label: meta.label, address, hasValue }
   })
 })
 
 const activeDns = computed(() => {
   const first = dnsRows.value.find((r) => r.hasValue)
-  return first ? `${first.label} · ${first.address}` : '未配置'
+  return first ? first.label : '未配置'
 })
-const dnsSummary = computed(() => dnsRows.value.map((r) => `${r.label}：${r.address}`).join('；'))
 
-const exitPeer = computed(() => {
-  const cur = draft.value.exit_peer
-  if (!cur) return '未选择'
-  const opt = exitOptions.value.find((o) => o.value === cur)
-  return opt ? opt.label : cur
-})
 const exitProbe = computed(() => store.acceleration?.runtime?.exit_probe || null)
 const exitNodeLine = computed(() => formatExitNodeLine(exitProbe.value))
 const exitNodeDetail = computed(() => formatExitNodeDetail(exitProbe.value))
-const exitToneClass = computed(() => {
+const exitPillTone = computed(() => {
   const t = exitNodeTone(exitProbe.value)
-  return t === 'ok' ? 'text-positive' : t === 'error' ? 'text-negative' : t === 'warn' ? 'text-warning' : ''
+  if (t === 'ok') return 'ui-pill--ok'
+  if (t === 'error') return 'ui-pill--err'
+  if (t === 'warn') return 'ui-pill--warn'
+  return 'ui-pill--muted'
 })
 
-const exitOptions = computed(() => {
-  const opts: { label: string; value: string }[] = []
+interface ExitNodeEntry {
+  value: string
+  name: string
+  ip: string
+  label: string
+}
+
+const exitEntries = computed<ExitNodeEntry[]>(() => {
+  const list: ExitNodeEntry[] = []
   for (const p of peerList.value) {
-    // 只收真 peer：有 node_id、非网段（overlay 末段 0）、非本机
     if (p.is_self) continue
     const id = String(p.node_id || '').trim()
     const ip = String(p.overlay || '')
     if (!id) continue
-    if (ip && /\.0$/.test(ip)) continue // 网段行不是出口节点
-    opts.push({ label: `${peerDisplayName(p, nodeNames.value)} · ${ip || id}`, value: id })
+    if (ip && /\.0$/.test(ip)) continue
+    const name = peerDisplayName(p, nodeNames.value)
+    list.push({ value: id, name, ip, label: ip ? `${name} · ${ip}` : name })
   }
-  const current = draft.value.exit_peer
-  if (current && !opts.some((o) => o.value === current)) {
-    opts.unshift({ label: current, value: current })
+  const allSelected = new Set([...exitMulti.value, ...(draft.value.exit_peer ? [draft.value.exit_peer] : [])])
+  for (const id of allSelected) {
+    if (id && !list.some((o) => o.value === id)) {
+      list.unshift({ value: id, name: id, ip: '', label: id })
+    }
   }
-  if (!opts.length) opts.push({ label: '暂无可用 peer', value: '' })
-  return opts
+  return list
 })
 
-const cloudPreviewLines = computed(() => cloudDomains.value)
-const searchHits = computed(() => {
-  const q = cloudSearch.value.trim().toLowerCase()
-  if (!q) return []
-  return cloudDomains.value.filter((d) => d.toLowerCase().includes(q))
+const exitPickerOptions = computed<PickerOption[]>(() =>
+  exitEntries.value.map((e) => ({
+    value: e.value,
+    label: e.name,
+    meta: e.ip || `节点 ID ${e.value}`
+  }))
+)
+
+const primaryExitOption = computed<ExitNodeEntry | null>(() => {
+  const id = exitMulti.value[0] || draft.value.exit_peer
+  if (!id) return null
+  return exitEntries.value.find((e) => e.value === id) || { value: id, name: id, ip: '', label: id }
 })
-// 搜索时框内显示命中结果；无搜索显示完整缓存（截断提示）
+
+const backupExitOptions = computed<ExitNodeEntry[]>(() =>
+  exitMulti.value.slice(1).map((id) =>
+    exitEntries.value.find((e) => e.value === id) || { value: id, name: id, ip: '', label: id }
+  )
+)
+
+const cloudBoxText = computed(() => {
+  const q = cloudSearch.value.trim().toLowerCase()
+  if (!q) return cloudDomains.value.join('\n')
+  return cloudDomains.value.filter((d) => d.toLowerCase().includes(q)).join('\n')
+})
+
 const cloudDirectBox = computed(() => {
   const q = cloudDirectSearch.value.trim().toLowerCase()
   if (!q) return cloudDirect.value.join('\n')
   return cloudDirect.value.filter((d) => d.toLowerCase().includes(q)).join('\n')
 })
-const cloudBoxText = computed(() => {
-  if (cloudSearch.value.trim()) return searchHits.value.join('\n')
-  return cloudPreviewLines.value.join('\n')
-})
 
 watch(customDomainsText, (text) => {
-  draft.value.custom_domains = text.split('\n').map((s) => s.trim()).filter(Boolean)
-})
-watch(customDnsText, (text) => {
-  draft.value.custom_dns = text.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean)
+  draft.value.custom_domains = parseLines(text)
 })
 
-function resetDraft() {
+function notify(message: string, type: 'positive' | 'warning' | 'negative' = 'positive') {
+  $q.notify({ type, message, timeout: 2200, position: 'bottom' })
+}
+
+function resetDraftFromStore() {
   const acc = store.acceleration as {
     enabled?: boolean
+    dns_enabled?: boolean
     exit_peer?: string
     dns_sources?: string[]
+    custom_dns?: string[]
     custom_domains?: string[]
   } | null
   draft.value = {
     enabled: acc?.enabled ?? false,
-    dns_enabled: (acc as { dns_enabled?: boolean } | null)?.dns_enabled ?? false,
+    dns_enabled: acc?.dns_enabled ?? false,
     dns_sources: (acc?.dns_sources && acc.dns_sources.length ? acc.dns_sources : ['custom', 'tenant', 'peer', 'clean_public']) as string[],
-    custom_dns: [...((acc as { custom_dns?: string[] } | null)?.custom_dns || draft.value.custom_dns || [])],
+    custom_dns: [...(acc?.custom_dns || draft.value.custom_dns || [])],
     custom_domains: acc?.custom_domains || [],
     exit_peer: acc?.exit_peer || draft.value.exit_peer || ''
   }
-  exitMulti.value = draft.value.exit_peer ? [draft.value.exit_peer] : []
+  if (!exitMulti.value.length && draft.value.exit_peer) {
+    exitMulti.value = [draft.value.exit_peer]
+  }
   customDomainsText.value = draft.value.custom_domains.join('\n')
   customDnsText.value = (draft.value.custom_dns || []).join('\n')
-  markSaved()
 }
 
 async function loadPluginProxyData() {
   try {
     const d = await localGatewayApi.getPluginProxy() as {
-      effective?: { policy?: { exits?: { node_id?: string; via?: string; enabled?: boolean; order?: number }[] } }
+      effective?: { policy?: { exits?: { node_id?: string; enabled?: boolean; order?: number }[] } }
       local?: {
         policy?: {
-          exits?: { node_id?: string; via?: string; enabled?: boolean; order?: number }[]
+          exits?: { node_id?: string; enabled?: boolean; order?: number }[]
           domain_rules?: { custom_direct?: string[] }
         }
       }
-      plugin_exits?: { node_id?: string; via?: string; enabled?: boolean; order?: number }[]
+      plugin_exits?: { node_id?: string; enabled?: boolean; order?: number }[]
     }
     const list = d.local?.policy?.domain_rules?.custom_direct || []
     customDirectText.value = list.join('\n')
@@ -441,7 +692,7 @@ async function loadPluginProxyData() {
       draft.value.exit_peer = exitMulti.value[0]
     }
   } catch {
-    /* 保留当前框 */
+    /* 保留当前状态 */
   }
 }
 
@@ -474,176 +725,157 @@ async function loadDomainsData() {
   }
 }
 
-async function onSaveBlocked() {
-  savingBlocked.value = true
-  try {
-    await localApi.putBlocked(
-      blockedText.value.split('\n').map((s) => s.trim()).filter(Boolean),
-      blockEnabled.value
-    )
-    cmdOk.value = true
-    cmdMsg.value = '拦截名单已保存'
-    await loadAdblock()
-  } catch (e) {
-    cmdOk.value = false
-    cmdMsg.value = e instanceof Error ? e.message : String(e)
-  } finally {
-    savingBlocked.value = false
-  }
-}
-
 async function loadDnsConfig() {
-  loadingDns.value = true
   try {
     const r = await localGatewayApi.runCommand(['proxy', 'dns-hook', 'dns', 'status', '--json'], 10000)
-    const d = JSON.parse(r.stdout || '{}') as { configured?: string[]; source?: string; upstreams?: string[] }
+    const d = JSON.parse(r.stdout || '{}') as { upstreams?: string[] }
     dnsUpstreams.value = d.upstreams || []
-    dnsSource.value = d.source || ''
-    cleanDnsText.value = (d.configured || []).join('\n')
   } catch {
     dnsUpstreams.value = []
-  } finally {
-    loadingDns.value = false
   }
-}
-
-async function onSaveCleanDns() {
-  savingDns.value = true
-  try {
-    const ips = cleanDnsText.value.split(/[\n,\s]+/).map((s) => s.trim()).filter(Boolean)
-    if (!ips.length) throw new Error('至少填一个解析器 IP')
-    await localGatewayApi.runCommand(['proxy', 'dns-hook', 'dns', 'set', ...ips], 15000)
-    cmdOk.value = true
-    cmdMsg.value = '解析器已保存（下次解析生效）'
-    await loadDnsConfig()
-  } catch (e) {
-    cmdOk.value = false
-    cmdMsg.value = e instanceof Error ? e.message : String(e)
-  } finally {
-    savingDns.value = false
-  }
-}
-
-async function onClearCleanDns() {
-  savingDns.value = true
-  try {
-    await localGatewayApi.runCommand(['proxy', 'dns-hook', 'dns', 'clear'], 15000)
-    cmdOk.value = true
-    cmdMsg.value = '已恢复默认（跟随出口）'
-    await loadDnsConfig()
-  } catch (e) {
-    cmdOk.value = false
-    cmdMsg.value = e instanceof Error ? e.message : String(e)
-  } finally {
-    savingDns.value = false
-  }
-}
-
-async function onRefreshDomains() {
-  refreshing.value = true
-  try {
-    const res = await localApi.refreshDomains()
-    cloudDomains.value = res.cloud_domains ?? []
-    cmdOk.value = true
-    cmdMsg.value = '云端清单已刷新并写入本机缓存'
-  } catch (e) {
-    cmdOk.value = false
-    cmdMsg.value = e instanceof Error ? e.message : String(e)
-  } finally {
-    refreshing.value = false
-  }
-}
-
-function onExitMulti(v: unknown) {
-  const list = Array.isArray(v) ? (v as string[]) : []
-  exitMulti.value = list
-  draft.value.exit_peer = list[0] || ''
-}
-
-async function onToggleEnabled(v: boolean | number | null) {
-  draft.value.enabled = !!v
-  if (!draft.value.enabled) draft.value.dns_enabled = false // 加速关则 DNS 必关
-  try {
-    await store.applyAcceleration(draft.value)
-    try { await savePluginProxyPatch({ exits: exitMulti.value }) } catch { /* 出口写入失败不挡总开关 */ }
-    markSaved()
-  } catch (e) {
-    cmdOk.value = false
-    cmdMsg.value = e instanceof Error ? e.message : String(e)
-  }
-}
-
-async function onToggleDns(v: boolean | number | null) {
-  // 开 DNS 必开加速
-  if (v && !draft.value.enabled) draft.value.enabled = true
-  draft.value.dns_enabled = !!v
-  try {
-    await store.applyAcceleration(draft.value)
-    markSaved()
-  } catch (e) {
-    cmdOk.value = false
-    cmdMsg.value = e instanceof Error ? e.message : String(e)
-  }
-}
-
-async function onSave() {
-  draft.value.custom_domains = customDomainsText.value.split('\n').map((s) => s.trim()).filter(Boolean)
-  draft.value.custom_dns = customDnsText.value.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean)
-  const customDirect = customDirectText.value.split('\n').map((s) => s.trim()).filter(Boolean)
-
-  try {
-    await store.applyAcceleration(draft.value)
-  } catch (e) {
-    cmdOk.value = false
-    cmdMsg.value = `保存加速核心配置失败：${e instanceof Error ? e.message : String(e)}`
-    return
-  }
-
-  try {
-    // 合并直连名单与出口配置为单次 /plugin/proxy 写入，避免两次读改写竞态
-    await savePluginProxyPatch({
-      customDirect,
-      exits: exitMulti.value
-    })
-  } catch (e) {
-    cmdOk.value = false
-    cmdMsg.value = `加速核心配置已应用，但同步出口/直连名单失败：${e instanceof Error ? e.message : String(e)}`
-    return
-  }
-
-  markSaved()
-  cmdOk.value = true
-  cmdMsg.value = '已保存并应用'
 }
 
 async function loadAdblock() {
   try {
     const r = await localGatewayApi.runCommand(['proxy', 'dns-hook', 'ad-block', 'status'], 15000)
     const t = r.stdout || ''
-    adblockOn.value = /enabled=true|已启用/.test(t)
+    const on = /enabled=true|已启用/.test(t)
     const m = t.match(/domains=(\d+)/)
-    adblockLabel.value = adblockOn.value
+    adblockLabel.value = on
       ? `已启用${m ? ' · ' + m[1] + ' 条规则' : ''}`
       : '已关闭 · 仅 DNS hook 运行时生效'
   } catch {
-    adblockLabel.value = '无法读取域名拦截设置'
+    adblockLabel.value = '无法读取域名拦截状态'
   }
 }
 
-async function onAdblock(v: boolean | number | null) {
-  adblockBusy.value = true
+async function onRefreshAll() {
+  refreshingAll.value = true
+  errorMsg.value = ''
   try {
-    await localGatewayApi.runCommand(['proxy', 'dns-hook', 'ad-block', v ? 'on' : 'off'], 30000)
-    await loadAdblock()
-  } catch {
-    adblockLabel.value = '设置失败'
+    await Promise.allSettled([
+      store.refreshAll(),
+      loadPluginProxyData(),
+      loadDnsConfig(),
+      loadDomainsData(),
+      loadAdblock(),
+      localGatewayApi.getNodeStatus().then((st) => { peerList.value = st.peers || [] })
+    ])
+    resetDraftFromStore()
   } finally {
-    adblockBusy.value = false
+    refreshingAll.value = false
+  }
+}
+
+async function onToggleEnabled(v: boolean | number | null) {
+  errorMsg.value = ''
+  draft.value.enabled = !!v
+  if (!draft.value.enabled) draft.value.dns_enabled = false
+  try {
+    await store.applyAcceleration(draft.value)
+    try { await savePluginProxyPatch({ exits: exitMulti.value }) } catch { /* 不挡总开关 */ }
+    notify(draft.value.enabled ? '域名加速已开启' : '域名加速已关闭')
+  } catch (e) {
+    errorMsg.value = e instanceof Error ? e.message : String(e)
+    resetDraftFromStore()
+  }
+}
+
+async function onToggleDns(v: boolean | number | null) {
+  errorMsg.value = ''
+  if (v && !draft.value.enabled) draft.value.enabled = true
+  draft.value.dns_enabled = !!v
+  try {
+    await store.applyAcceleration(draft.value)
+    notify(draft.value.dns_enabled ? 'DNS 接管已开启' : 'DNS 接管已关闭')
+  } catch (e) {
+    errorMsg.value = e instanceof Error ? e.message : String(e)
+    resetDraftFromStore()
+  }
+}
+
+async function onConfirmExits(nextIds: string[]) {
+  savingExits.value = true
+  errorMsg.value = ''
+  try {
+    exitMulti.value = nextIds
+    draft.value.exit_peer = nextIds[0] || ''
+    await store.applyAcceleration(draft.value)
+    await savePluginProxyPatch({ exits: nextIds })
+    exitPickerOpen.value = false
+    notify('出口节点优先级已应用生效')
+  } catch (e) {
+    errorMsg.value = `更新出口节点失败：${e instanceof Error ? e.message : String(e)}`
+  } finally {
+    savingExits.value = false
+  }
+}
+
+function openDnsDrawer() {
+  dnsDraftText.value = customDnsText.value
+  dnsDrawerOpen.value = true
+}
+
+async function onSaveDnsDrawer() {
+  savingDns.value = true
+  errorMsg.value = ''
+  try {
+    customDnsText.value = dnsDraftText.value
+    draft.value.custom_dns = parseIps(dnsDraftText.value)
+    await store.applyAcceleration(draft.value)
+    await loadDnsConfig()
+    dnsDrawerOpen.value = false
+    notify('DNS 优先级配置已保存生效')
+  } catch (e) {
+    errorMsg.value = `保存 DNS 配置失败：${e instanceof Error ? e.message : String(e)}`
+  } finally {
+    savingDns.value = false
+  }
+}
+
+function openDomainsModal() {
+  domainsModalOpen.value = true
+}
+
+async function onRefreshDomains() {
+  refreshingDomains.value = true
+  try {
+    const res = await localApi.refreshDomains()
+    cloudDomains.value = res.cloud_domains ?? []
+    notify('云端加速清单已刷新')
+  } catch (e) {
+    errorMsg.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    refreshingDomains.value = false
+  }
+}
+
+async function onSaveDomainsModal() {
+  savingDomains.value = true
+  errorMsg.value = ''
+  try {
+    if (domainTab.value === 'block') {
+      await localApi.putBlocked(parseLines(blockedText.value), blockEnabled.value)
+      await loadAdblock()
+      notify('拦截名单已保存生效')
+    } else if (domainTab.value === 'direct') {
+      await savePluginProxyPatch({ customDirect: parseLines(customDirectText.value) })
+      notify('直连名单已保存生效')
+    } else {
+      draft.value.custom_domains = parseLines(customDomainsText.value)
+      await store.applyAcceleration(draft.value)
+      notify('加速名单已保存生效')
+    }
+    domainsModalOpen.value = false
+  } catch (e) {
+    errorMsg.value = `保存域名清单失败：${e instanceof Error ? e.message : String(e)}`
+  } finally {
+    savingDomains.value = false
   }
 }
 
 onMounted(() => {
-  Promise.allSettled([store.refreshAll(), loadPluginProxyData()]).then(() => resetDraft())
+  Promise.allSettled([store.refreshAll(), loadPluginProxyData()]).then(() => resetDraftFromStore())
   localGatewayApi.getNodeStatus().then((st) => { peerList.value = st.peers || [] }).catch(() => undefined)
   localApi.getNodeNames()
     .then((res) => { nodeNames.value = mergePersistedNames(res.names || {}) })
@@ -654,13 +886,219 @@ onMounted(() => {
 })
 </script>
 
-<style scoped>
-.dns-row {
-  display: grid;
-  grid-template-columns: 24px 1fr 20px;
-  gap: 8px;
+<style lang="scss" scoped>
+.hero-toggle-item {
+  display: inline-flex;
   align-items: center;
+  gap: 8px;
 }
-.list-cols > div { display: flex; flex-direction: column; }
-.list-cols .q-field { flex: 1; }
+
+.hero-toggle-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ui-text-secondary);
+}
+
+.row-primary {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ui-text-primary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.row-muted {
+  font-weight: 500;
+  color: var(--ui-text-muted);
+}
+
+.row-sub {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--ui-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dns-chain-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.dns-chain-item {
+  display: grid;
+  grid-template-columns: 24px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-bg-canvas);
+}
+
+.dns-chain-idx {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--ui-bg-surface);
+  border: 1px solid var(--ui-border);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ui-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dns-chain-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ui-text-primary);
+}
+
+.dns-chain-addr {
+  font-size: 11.5px;
+  color: var(--ui-text-muted);
+  margin-top: 2px;
+}
+
+.drawer-field {
+  margin-bottom: 14px;
+}
+
+.drawer-field__label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ui-text-secondary);
+  margin-bottom: 6px;
+}
+
+.drawer-note {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--ui-bg-canvas);
+  border: 1px solid var(--ui-border);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ui-text-secondary);
+}
+
+.drawer-foot-hint {
+  font-size: 12px;
+  color: var(--ui-text-muted);
+}
+
+.drawer-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.domains-modal {
+  width: 680px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 56px);
+  background: var(--ui-bg-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: 14px;
+  box-shadow: var(--ui-shadow-modal);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.domains-modal__head {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--ui-border);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.domains-modal__title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ui-text-primary);
+}
+
+.domains-modal__sub {
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--ui-text-muted);
+}
+
+.domains-modal__close {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}
+
+.domains-modal__bar {
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.domains-modal__body {
+  padding: 16px 20px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.domains-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.domains-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.domains-col__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.domains-col__label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ui-text-secondary);
+  margin-bottom: 6px;
+}
+
+.domains-modal__foot {
+  padding: 12px 20px;
+  border-top: 1px solid var(--ui-border);
+  background: var(--ui-bg-canvas);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.spin-anim {
+  animation: uiSpin 0.9s linear infinite;
+}
+
+@keyframes uiSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
 </style>

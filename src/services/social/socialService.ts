@@ -59,8 +59,8 @@ export const socialService = {
     return response.data
   },
   // 删除好友
-  async removeFriend(friendId: string): Promise<BaseResponse> {
-    const response = await api.post('/social/friend/remove', { friend_id: friendId })
+  async removeFriend(friendId: string | number): Promise<BaseResponse> {
+    const response = await api.post('/social/friend/remove', { friend_user_id: Number(friendId) })
     return response.data
   },
 

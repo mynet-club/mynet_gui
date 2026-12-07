@@ -10,8 +10,8 @@ describe('本机 SPA 布局宽度护栏（1280 / 900 / 640）', () => {
   const layoutPath = join(__dirname, '../../layouts/LocalLayout.vue')
   const layout = readFileSync(layoutPath, 'utf-8')
 
-  it('内容壳 max-width 1280px', () => {
-    expect(layout).toMatch(/max-width:\s*1280px/)
+  it('内容壳 max-width 1200px', () => {
+    expect(layout).toMatch(/max-width:\s*(?:var\(--ui-content-max,\s*)?1200px\)?/)
   })
 
   it('小屏有收窄媒体查询', () => {
@@ -24,8 +24,9 @@ describe('本机 SPA 布局宽度护栏（1280 / 900 / 640）', () => {
     expect(layout).not.toMatch(/height:\s*100vh/)
   })
 
-  it('本地页面文件存在且使用响应式 col 类', () => {
+  it('本地首页使用统一响应式网格', () => {
     const home = readFileSync(join(__dirname, '../../pages/local/LocalHomePage.vue'), 'utf-8')
-    expect(home).toMatch(/col-12 col-md-/)
+    expect(home).toMatch(/local-home__grid/)
+    expect(home).toMatch(/@media/)
   })
 })

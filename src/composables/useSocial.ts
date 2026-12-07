@@ -3,6 +3,7 @@ import debug from 'src/utils/debug'
 import { socialService } from '../services/social/socialService'
 import { useNotify } from './useNotify'
 import { useI18n } from 'vue-i18n'
+import { useZoneWorkspaceStore } from '../stores/zoneWorkspace'
 import type { 
   Friend, 
   FriendRequest, 
@@ -15,9 +16,11 @@ import type {
 export function useSocial() {
   const { t } = useI18n()
   const notify = useNotify()
+  const zoneWorkspaceStore = useZoneWorkspaceStore()
 
   // 响应式状态
   const loading = ref(false)
+  let overviewReqSeq = 0
   const overview = ref<SocialOverview>({
     friend_count: 0,
     pending_requests: 0,
@@ -25,6 +28,7 @@ export function useSocial() {
     active_routes: 0
   })
   
+  const allFriends = ref<Friend[]>([])
   const friends = ref<Friend[]>([])
   const friendRequests = ref<FriendRequest[]>([])
   const sentRequests = ref<FriendRequest[]>([])
@@ -50,9 +54,11 @@ export function useSocial() {
 
   // 获取组网概览数据
   const fetchOverview = async () => {
+    const reqSeq = ++overviewReqSeq
     try {
       loading.value = true
       const response = await socialService.getOverview()
+      if (reqSeq !== overviewReqSeq) return false
       
       // 设置概览数据
       overview.value = {
@@ -61,20 +67,27 @@ export function useSocial() {
         connected_nodes: response.stats?.connected_nodes || 0,
         active_routes: response.stats?.active_routes || 0
       }
+      zoneWorkspaceStore.pendingFriends = overview.value.pending_requests
       
       // 直接使用 /social/data 已聚合的节点统计（nodes_count / online_nodes_count），
       // 消除原先对每个好友串行/并发 N 次调用 /social/friends/{id}/nodes 造成的 2s+ 瀑布延迟。
       if (response.friends) {
-        friends.value = response.friends.map((friend: any) => ({
+        const normalizedFriends = response.friends.map((friend: any) => ({
           ...friend,
           friendship_date: friend.created_at,
           node_count: Number(friend.nodes_count ?? friend.node_count ?? 0),
           online_node_count: Number(friend.online_nodes_count ?? friend.online_node_count ?? 0),
           available_node_count: Number(friend.nodes_count ?? friend.available_node_count ?? 0)
         }))
+        allFriends.value = normalizedFriends
+        friends.value = normalizedFriends
         currentPage.value = 1
         totalPages.value = 1
-        totalItems.value = response.friends.length
+        totalItems.value = normalizedFriends.length
+      } else {
+        allFriends.value = []
+        friends.value = []
+        totalItems.value = 0
       }
       
       // 设置好友请求数据
@@ -110,33 +123,40 @@ export function useSocial() {
       notify.error((error as { friendlyMessage?: string })?.friendlyMessage || t('social.fetchOverviewError'))
       return false
     } finally {
-      loading.value = false
+      if (reqSeq === overviewReqSeq) {
+        loading.value = false
+      }
     }
   }
 
-  // 获取好友列表（现在主要用于搜索和分页）
+  // 获取好友列表（基于全量副本过滤，避免反复搜索截断源列表或清空时误发全量请求）
   const fetchFriends = async (page = 1, search = '') => {
     try {
-      loading.value = true
-      
-      if (search) {
-        // 如果有搜索条件，从现有好友中过滤
-        const filteredFriends = friends.value.filter(friend => 
-          friend.name.toLowerCase().includes(search.toLowerCase())
-        )
+      const keyword = search.trim().toLowerCase()
+      if (allFriends.value.length === 0) {
+        await fetchOverview()
+      }
+      if (keyword) {
+        const filteredFriends = allFriends.value.filter(friend => {
+          const name = (friend.name || '').toLowerCase()
+          const email = (friend.email || '').toLowerCase()
+          const alias = ((friend as any).alias || '').toLowerCase()
+          const id = String(friend.id || '')
+          return name.includes(keyword) || email.includes(keyword) || alias.includes(keyword) || id.includes(keyword)
+        })
         friends.value = filteredFriends
         currentPage.value = 1
         totalPages.value = 1
         totalItems.value = filteredFriends.length
       } else {
-        // 如果没有搜索条件，重新获取完整数据
-        await fetchOverview()
+        friends.value = allFriends.value
+        currentPage.value = 1
+        totalPages.value = 1
+        totalItems.value = allFriends.value.length
       }
     } catch (error) {
       debug.error('获取好友列表失败:', error)
       notify.error(t('social.fetchFriendsError'))
-    } finally {
-      loading.value = false
     }
   }
 
@@ -187,89 +207,109 @@ export function useSocial() {
   }
 
   // 发送好友请求
-  const sendFriendRequest = async (targetId: string, message?: string) => {
+  const sendFriendRequest = async (targetId: string | number, message?: string): Promise<boolean> => {
     try {
       loading.value = true
-      const response = await socialService.sendFriendRequest(targetId, message)
+      const targetStr = String(targetId)
+      const response = await socialService.sendFriendRequest(targetStr, message)
       if (response.success) {
         notify.success(t('social.friendRequestSent'))
-        // 更新搜索结果中的状态
-        const userIndex = searchResults.value.findIndex(u => u.id === targetId)
+        // 更新搜索结果中的状态（后端返回字段为 user_id，兼容 id）
+        const userIndex = searchResults.value.findIndex(
+          (u: any) => String(u.user_id ?? u.id) === targetStr
+        )
         if (userIndex !== -1 && searchResults.value[userIndex]) {
           searchResults.value[userIndex].has_pending_request = true
         }
+        await fetchOverview()
+        return true
       } else {
         notify.error(response.message || t('social.friendRequestError'))
+        return false
       }
-    } catch (error) {
+    } catch (error: any) {
       debug.error('发送好友请求失败:', error)
-      notify.error(t('social.friendRequestError'))
+      notify.error(error?.response?.data?.message || error?.friendlyMessage || t('social.friendRequestError'))
+      return false
     } finally {
       loading.value = false
     }
   }
 
   // 接受好友请求
-  const acceptFriendRequest = async (requestId: string) => {
+  const acceptFriendRequest = async (requestId: string | number): Promise<boolean> => {
     try {
       loading.value = true
-      const response = await socialService.acceptFriendRequest(requestId)
+      const reqIdStr = String(requestId)
+      const response = await socialService.acceptFriendRequest(reqIdStr)
       if (response.success) {
         notify.success(t('social.friendRequestAccepted'))
         // 从请求列表中移除
-        friendRequests.value = friendRequests.value.filter(r => r.request_id !== parseInt(requestId))
+        friendRequests.value = friendRequests.value.filter(r => String(r.request_id) !== reqIdStr)
         // 刷新好友列表和概览
         await fetchOverview()
+        return true
       } else {
         notify.error(response.message || t('social.friendRequestAcceptError'))
+        return false
       }
-    } catch (error) {
+    } catch (error: any) {
       debug.error('接受好友请求失败:', error)
-      notify.error(t('social.friendRequestAcceptError'))
+      notify.error(error?.response?.data?.message || error?.friendlyMessage || t('social.friendRequestAcceptError'))
+      return false
     } finally {
       loading.value = false
     }
   }
 
   // 拒绝好友请求
-  const rejectFriendRequest = async (requestId: string) => {
+  const rejectFriendRequest = async (requestId: string | number): Promise<boolean> => {
     try {
       loading.value = true
-      const response = await socialService.rejectFriendRequest(requestId)
+      const reqIdStr = String(requestId)
+      const response = await socialService.rejectFriendRequest(reqIdStr)
       if (response.success) {
         notify.success(t('social.friendRequestRejected'))
         // 从请求列表中移除
-        friendRequests.value = friendRequests.value.filter(r => r.request_id !== parseInt(requestId))
+        friendRequests.value = friendRequests.value.filter(r => String(r.request_id) !== reqIdStr)
         // 刷新概览
         await fetchOverview()
+        return true
       } else {
         notify.error(response.message || t('social.friendRequestRejectError'))
+        return false
       }
-    } catch (error) {
+    } catch (error: any) {
       debug.error('拒绝好友请求失败:', error)
-      notify.error(t('social.friendRequestRejectError'))
+      notify.error(error?.response?.data?.message || error?.friendlyMessage || t('social.friendRequestRejectError'))
+      return false
     } finally {
       loading.value = false
     }
   }
 
   // 删除好友
-  const removeFriend = async (friendId: string, friendName: string) => {
+  const removeFriend = async (friendId: string | number, friendName: string): Promise<boolean> => {
     try {
       loading.value = true
+      const idStr = String(friendId)
       const response = await socialService.removeFriend(friendId)
       if (response.success) {
         notify.success(t('social.friendRemoved', { name: friendName }))
         // 从好友列表中移除
-        friends.value = friends.value.filter(f => f.id !== friendId)
+        allFriends.value = allFriends.value.filter(f => String(f.id) !== idStr)
+        friends.value = friends.value.filter(f => String(f.id) !== idStr)
         // 刷新概览
         await fetchOverview()
+        return true
       } else {
         notify.error(response.message || t('social.friendRemoveError'))
+        return false
       }
-    } catch (error) {
+    } catch (error: any) {
       debug.error('删除好友失败:', error)
-      notify.error(t('social.friendRemoveError'))
+      notify.error(error?.response?.data?.message || error?.friendlyMessage || t('social.friendRemoveError'))
+      return false
     } finally {
       loading.value = false
     }
@@ -337,7 +377,7 @@ export function useSocial() {
   };
 
   // 取消好友请求
-  const cancelFriendRequest = async (requestId: number) => {
+  const cancelFriendRequest = async (requestId: number): Promise<boolean> => {
     try {
       loading.value = true
       const response = await socialService.cancelFriendRequest(requestId)
@@ -347,12 +387,15 @@ export function useSocial() {
         sentRequests.value = sentRequests.value.filter(r => r.request_id !== requestId)
         // 刷新概览
         await fetchOverview()
+        return true
       } else {
         notify.error(response.message || t('social.friendRequestCancelError'))
+        return false
       }
-    } catch (error) {
+    } catch (error: any) {
       debug.error('取消好友请求失败:', error)
-      notify.error(t('social.friendRequestCancelError'))
+      notify.error(error?.response?.data?.message || error?.friendlyMessage || t('social.friendRequestCancelError'))
+      return false
     } finally {
       loading.value = false
     }
@@ -364,6 +407,8 @@ export function useSocial() {
     overview,
     friends,
     friendRequests: currentRequests,
+    receivedRequests: friendRequests,
+    sentRequests,
     searchResults,
     searchLoading,
     currentPage,

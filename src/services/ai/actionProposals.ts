@@ -8,11 +8,14 @@
  * 4. 云端控制面动作由前端携带当前登录用户 JWT 直接调 mynet_api REST 接口，服务端 AI 工具永不直接写库。
  */
 import { api } from '../api'
-import { LocalApiError } from '../local/localApi'
+import { LocalApiError, localApi, localHttp } from '../local/localApi'
 import { runRepairAction } from '../local/repairActions'
 
 export type ActionProposalKind =
   | 'local_repair'
+  | 'local_utc_relay_toggle'
+  | 'local_remote_monitor_policy'
+  | 'local_acceleration_toggle'
   | 'create_node'
   | 'rename_node'
   | 'update_node_status'
@@ -36,6 +39,8 @@ export type ActionProposalKind =
   | 'allocate_ip_pool'
   | 'release_ip_pool'
   | 'switch_tenant'
+  | 'update_personal_relay'
+  | 'delete_personal_relay'
 
 export type ActionProposalRiskLevel = 'normal' | 'danger'
 
@@ -59,8 +64,11 @@ export interface ActionProposalCard {
   errorText?: string
 }
 
-const VALID_KINDS = new Set<ActionProposalKind>([
+export const VALID_PROPOSAL_KINDS = new Set<ActionProposalKind>([
   'local_repair',
+  'local_utc_relay_toggle',
+  'local_remote_monitor_policy',
+  'local_acceleration_toggle',
   'create_node',
   'rename_node',
   'update_node_status',
@@ -84,15 +92,22 @@ const VALID_KINDS = new Set<ActionProposalKind>([
   'allocate_ip_pool',
   'release_ip_pool',
   'switch_tenant',
+  'update_personal_relay',
+  'delete_personal_relay',
 ])
+
+const VALID_KINDS = VALID_PROPOSAL_KINDS
 
 export const DANGER_PROPOSAL_KINDS = new Set<ActionProposalKind>([
   'delete_node',
   'delete_route',
   'delete_service',
+  'update_proxy_exit',
   'revoke_proxy_exit',
   'remove_friend',
   'release_ip_pool',
+  'delete_personal_relay',
+  'local_remote_monitor_policy',
 ])
 
 /**
@@ -168,6 +183,38 @@ export async function executeActionProposal(
         }
         throw e
       }
+    }
+
+    case 'local_utc_relay_toggle': {
+      const enabled = Boolean(proposal.payload.enabled)
+      await localHttp.put('/api/v1/utc/relay/toggle', { enabled })
+      return enabled
+        ? '已开启本机个人 UTC 加密中转（utc-edge）。'
+        : '已暂停本机个人 UTC 加密中转（utc-edge）。'
+    }
+
+    case 'local_remote_monitor_policy': {
+      const enabled = Boolean(proposal.payload.enabled)
+      await localHttp.put('/api/v1/policy/remote-monitor', { enabled })
+      return enabled
+        ? '已允许本机接收云端远程监控与运维指令。'
+        : '已关闭本机远程监控与指令接收（仅允许本机操作）。'
+    }
+
+    case 'local_acceleration_toggle': {
+      const enabled = Boolean(proposal.payload.enabled)
+      const current = await localApi.getAcceleration()
+      const next = {
+        ...current,
+        enabled,
+        // 遵守 localapi ValidateDNSSplit：关闭加速时必须同步关闭 dns_enabled
+        dns_enabled: enabled ? (current.dns_enabled ?? true) : false,
+      }
+      await localApi.putAcceleration(next)
+      await localApi.applyAcceleration()
+      return enabled
+        ? '已开启本机加速并应用 DNS 分流规则。'
+        : '已关闭本机加速并恢复系统 DNS/路由。'
     }
 
     // ── Nodes ──
@@ -313,10 +360,24 @@ export async function executeActionProposal(
       const friendIds = Array.isArray(proposal.payload.friend_ids)
         ? proposal.payload.friend_ids.map((x) => Number(x)).filter((n) => Number.isFinite(n))
         : []
-      await api.put(`/nodes/${encodeURIComponent(nodeId)}/proxy-exit`, { friend_ids: friendIds })
-      return friendIds.length > 0
-        ? `已更新节点 ${nodeId} 的代理出口白名单（授权 ${friendIds.length} 位好友）。`
-        : `已将节点 ${nodeId} 的代理出口设为网络区开放模式。`
+      const rawMode = String(proposal.payload.mode ?? (friendIds.length > 0 ? 'friends' : 'self_only')).toLowerCase()
+      if (rawMode === 'open' || rawMode === 'public') {
+        throw new Error('个人域名加速出口禁止公开共享，仅支持 self_only 或 friends')
+      }
+      const mode = rawMode === 'friends' ? 'friends' : 'self_only'
+      if (mode === 'friends' && friendIds.length === 0) {
+        throw new Error('friends 模式至少需要指定一位好友')
+      }
+      const riskAckVersion = String(proposal.payload.risk_ack_version ?? '2026-12-05')
+      await api.put(`/nodes/${encodeURIComponent(nodeId)}/proxy-exit`, {
+        mode,
+        friend_ids: mode === 'friends' ? friendIds : [],
+        risk_acknowledged: true,
+        risk_ack_version: riskAckVersion,
+      })
+      return mode === 'friends'
+        ? `已更新节点 ${nodeId} 的域名加速出口白名单（授权 ${friendIds.length} 位好友，0 计费）。`
+        : `已将节点 ${nodeId} 的域名加速出口设为仅自己使用（self_only，0 计费）。`
     }
 
     case 'revoke_proxy_exit': {
@@ -366,6 +427,36 @@ export async function executeActionProposal(
       const tenantName = String(proposal.payload.tenant_name ?? tenantId)
       await api.post('/user/tenants/switch', { tenant_id: tenantId })
       return `已切换当前活动网络区至「${tenantName}」，刷新页面后生效。`
+    }
+
+    // ── Personal UTC Relay ──
+    case 'update_personal_relay': {
+      const edgeId = Number(proposal.payload.edge_id)
+      if (!Number.isFinite(edgeId) || edgeId <= 0) {
+        throw new Error('缺少有效的 edge_id')
+      }
+      const body: Record<string, unknown> = {}
+      if (typeof proposal.payload.enabled === 'boolean') body.enabled = proposal.payload.enabled
+      if (typeof proposal.payload.visibility === 'string') {
+        const vis = proposal.payload.visibility.trim().toLowerCase()
+        if (!['private', 'friends', 'public'].includes(vis)) {
+          throw new Error('visibility 仅支持 private / friends / public')
+        }
+        body.visibility = vis
+      }
+      if (proposal.payload.bandwidth_mbps !== undefined) body.bandwidth_mbps = Number(proposal.payload.bandwidth_mbps)
+      if (proposal.payload.max_pairs !== undefined) body.max_pairs = Number(proposal.payload.max_pairs)
+      await api.patch(`/utc/personal-relays/${encodeURIComponent(String(edgeId))}`, body)
+      return `已更新个人 UTC 加密中转 Edge #${edgeId} 的配置。`
+    }
+
+    case 'delete_personal_relay': {
+      const edgeId = Number(proposal.payload.edge_id)
+      if (!Number.isFinite(edgeId) || edgeId <= 0) {
+        throw new Error('缺少有效的 edge_id')
+      }
+      await api.delete(`/utc/personal-relays/${encodeURIComponent(String(edgeId))}`)
+      return `已撤销并下线个人 UTC 加密中转 Edge #${edgeId}。`
     }
   }
 }

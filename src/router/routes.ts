@@ -19,21 +19,23 @@ const routes: RouteRecordRaw[] = [
     children: [
       { path: '', redirect: 'home' },
       { path: 'home', name: 'home', component: () => import('../pages/local/LocalHomePage.vue'), meta: { title: '本机状态', local: true } },
-      { path: 'acceleration', name: 'acceleration', component: () => import('../pages/local/LocalAccelerationPage.vue'), meta: { title: '本机加速', local: true } },
-      { path: 'node', name: 'node-local', component: () => import('../pages/local/LocalNodePage.vue'), meta: { title: '本机节点', local: true } },
-      { path: 'settings', name: 'settings-local', component: () => import('../pages/local/LocalSettingsPage.vue'), meta: { title: '本机设置', local: true } },
+      { path: 'acceleration', redirect: '/local/acceleration/proxy' },
+      { path: 'acceleration/proxy', name: 'acceleration-proxy', component: () => import('../pages/local/LocalAccelerationPage.vue'), meta: { title: '域名加速', local: true } },
+      { path: 'acceleration/utc', name: 'acceleration-utc', component: () => import('../pages/local/LocalUtcPage.vue'), meta: { title: 'TCP 加速', local: true } },
+      { path: 'node', name: 'node-local', component: () => import('../pages/local/LocalNodePage.vue'), meta: { title: '节点配置', local: true } },
+      { path: 'settings', name: 'settings-local', component: () => import('../pages/local/LocalSettingsPage.vue'), meta: { title: '系统配置', local: true } },
       // 旧 /console（iframe 套娃页）废弃，统一顶层跳转至云端空间
       { path: 'console', name: 'local-console', redirect: '/cloud/dashboard' },
       { path: 'onboarding', name: 'onboarding', component: () => import('../pages/local/LocalOnboardingPage.vue'), meta: { title: '初始化', local: true } },
       // 网关（capability=form:gw）
       { path: 'overview', name: 'overview', component: () => import('../pages/local/LocalOverviewPage.vue'), meta: { title: '网关总览', local: true, gatewayOnly: true } },
       { path: 'peers', name: 'peers', component: () => import('../pages/local/LocalPeersPage.vue'), meta: { title: '节点与对端', local: true } },
-      { path: 'network', name: 'network', component: () => import('../pages/local/LocalNetworkPage.vue'), meta: { title: '网络与路由', local: true } },
+      { path: 'network', name: 'network', component: () => import('../pages/local/LocalNetworkPage.vue'), meta: { title: '节点路由', local: true } },
       { path: 'split', name: 'split', component: () => import('../pages/local/LocalSplitPage.vue'), meta: { title: '分流与 DNS', local: true, gatewayOnly: true } },
       { path: 'exit', name: 'exit', component: () => import('../pages/local/LocalExitPage.vue'), meta: { title: '出口与 ACL', local: true, gatewayOnly: true } },
       { path: 'services', name: 'services-local', component: () => import('../pages/local/LocalServicesPage.vue'), meta: { title: '服务与插件', local: true, gatewayOnly: true } },
-      { path: 'diagnostics', name: 'diagnostics', component: () => import('../pages/local/LocalDiagnosticsPage.vue'), meta: { title: '诊断', local: true, gatewayOnly: true } },
-      { path: 'logs', name: 'logs', component: () => import('../pages/local/LocalLogsPage.vue'), meta: { title: '日志', local: true, gatewayOnly: true } }
+      { path: 'diagnostics', name: 'diagnostics', component: () => import('../pages/local/LocalDiagnosticsPage.vue'), meta: { title: '故障诊断', local: true, gatewayOnly: true } },
+      { path: 'logs', name: 'logs', component: () => import('../pages/local/LocalLogsPage.vue'), meta: { title: '运行日志', local: true, gatewayOnly: true } }
     ]
   },
 
@@ -104,7 +106,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('../layouts/MainLayout.vue'),
     children: [
       { path: '', redirect: 'dashboard' },
-      { path: 'dashboard', name: 'dashboard', component: () => import('../pages/dashboard/DashboardPage.vue'), meta: { title: '概览', requiresAuth: true } },
+      { path: 'dashboard', name: 'dashboard', component: () => import('../pages/dashboard/DashboardPage.vue'), meta: { title: '控制中心', requiresAuth: true } },
 
       // 设备管理模块路由
       {

@@ -1,329 +1,244 @@
 <template>
-  <PageLayout
-    :title="$t('social.invitations.title')"
-    :subtitle="$t('social.subtitle')"
-    icon="send"
-  >
-    <template #actions>
-      <q-btn
-        dense
-        no-caps
-        class="btn-ghost"
-        icon="arrow_back"
-        :label="$t('navigation.social.friends')"
-        to="/cloud/social/friends"
-      />
-    </template>
-
-    <!-- 功能选项卡 -->
-    <div class="row q-mb-md">
-      <q-tabs
-        v-model="activeTab"
-        dense
-        class="text-grey"
-        active-color="primary"
-        indicator-color="primary"
-        align="left"
+  <q-page class="cloud-page-pad">
+    <div class="ui-page-shell invitations-page">
+      <AppPageHeader
+        :title="$t('social.invitations.title')"
+        :subtitle="$t('social.subtitle')"
       >
-        <q-tab name="search" :label="$t('social.search.title')" icon="search" data-tip-target="invite-friend-btn" />
-        <q-tab name="invitations" :label="$t('social.invitations.title')" icon="card_giftcard" />
-      </q-tabs>
-    </div>
-
-    <!-- 搜索用户标签页 -->
-    <div v-show="activeTab === 'search'">
-      <!-- 搜索框 -->
-      <div class="row q-mb-md">
-        <div class="col-12 col-md-8">
-          <q-input
-            v-model="searchQuery"
-            :placeholder="$t('social.search.placeholder')"
-            outlined
-            dense
-            clearable
-            @keyup.enter="handleSearch"
-          >
-            <template v-slot:prepend>
-              <q-icon name="search" />
-            </template>
-            <template v-slot:append>
-              <q-btn
-                @click="handleSearch"
-                color="primary"
-                :label="$t('common.search')"
-                size="sm"
-                no-caps
-                :disable="!searchQuery.trim()"
-                :loading="searchLoading"
-              />
-            </template>
-          </q-input>
-        </div>
-      </div>
-
-      <!-- 搜索结果 -->
-      <ResponsiveCardGrid
-        :items="searchResults"
-        :loading="searchLoading"
-        :loading-count="6"
-        variant="standard"
-        spacing="normal"
-        :empty-icon="searchQuery.trim() ? 'search_off' : 'search'"
-        :empty-title="searchQuery.trim() ? $t('social.search.noResults') : $t('social.search.title')"
-        :clickable="false"
-      >
-        <template #default="{ item: user }">
-          <q-card-section>
-            <div class="row items-center">
-              <div class="col">
-                <div class="row items-center q-mb-sm">
-                  <q-avatar size="50px" class="q-mr-md">
-                    <img v-if="user.avatar" :src="user.avatar" :alt="user.name" />
-                    <q-icon v-else name="person" size="30px" />
-                  </q-avatar>
-                  <div>
-                    <div class="text-h6 text-weight-bold">{{ user.name }}</div>
-                    <div class="text-caption text-grey-6">
-                      {{ $t('social.search.zone') }}: {{ user.zone_name }}
-                    </div>
-                    <div class="text-caption text-grey-6">
-                      {{ $t('social.search.lastActive') }}: {{ formatDate(user.last_active) }}
-                    </div>
-                  </div>
-                </div>
-              </div>
-              
-              <div class="col-auto">
-                <q-btn
-                  v-if="user.is_friend"
-                  color="positive"
-                  :label="$t('social.search.friend')"
-                  size="sm"
-                  no-caps
-                  disabled
-                  icon="check"
-                />
-                <q-btn
-                  v-else-if="user.has_pending_request"
-                  color="orange"
-                  :label="$t('social.search.requested')"
-                  size="sm"
-                  no-caps
-                  disabled
-                  icon="schedule"
-                />
-                <q-btn
-                  v-else
-                  @click="sendFriendRequest(user.user_id, user.name)"
-                  color="primary"
-                  :label="$t('social.search.addFriend')"
-                  size="sm"
-                  no-caps
-                  icon="person_add"
-                  :loading="loading"
-                />
-              </div>
-            </div>
-          </q-card-section>
-
-          <q-card-section class="q-pt-none">
-            <div class="row q-gutter-md text-center">
-              <div class="col">
-                <div class="text-h6 text-primary">{{ user.node_count }}</div>
-                <div class="text-caption text-grey-6">{{ $t('social.friends.nodes') }}</div>
-              </div>
-              <div class="col">
-                <div class="text-h6 text-secondary">{{ (user as any).mutual_friends || 0 }}</div>
-                <div class="text-caption text-grey-6">{{ $t('social.friends.mutualFriends') }}</div>
-              </div>
-            </div>
-          </q-card-section>
+        <template #actions>
+          <div class="ui-segmented" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              data-tip-target="invite-friend-btn"
+              :class="{ 'is-active': activeTab === 'search' }"
+              @click="activeTab = 'search'"
+            >
+              {{ $t('social.search.title') }}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :class="{ 'is-active': activeTab === 'invitations' }"
+              @click="activeTab = 'invitations'"
+            >
+              {{ $t('social.invitations.title') }}
+            </button>
+          </div>
+          <router-link to="/cloud/social/friends" class="ui-btn ui-btn--outline ui-btn--sm">
+            <q-icon name="arrow_back" size="15px" />
+            <span>{{ $t('navigation.social.friends') }}</span>
+          </router-link>
         </template>
-      </ResponsiveCardGrid>
-    </div>
+      </AppPageHeader>
 
-    <!-- 邀请码标签页（框架 invite code：一个网络区一张个人码，用量与归因都在服务端） -->
-    <div v-show="activeTab === 'invitations'">
-      <!-- 无当前网络区时不请求：框架按请求上下文取码，上下文为空会在租户 0 上建出一张废码 -->
-      <q-banner v-if="!currentTenant" class="bg-orange-1 text-grey-9 q-mb-lg" rounded>
-        <template #avatar><q-icon name="warning" color="orange" /></template>
-        {{ $t('social.invitations.noZone') }}
-      </q-banner>
-
-      <!-- 我的邀请码 -->
-      <q-card flat bordered class="q-mb-lg">
-        <q-card-section>
-          <div class="text-h6">{{ $t('social.invitations.myCodeTitle') }}</div>
-          <div class="text-caption text-grey-6">{{ $t('social.invitations.myCodeHint') }}</div>
-        </q-card-section>
-
-        <q-card-section v-if="myCode" class="q-pt-none">
-          <div class="row items-center q-col-gutter-md">
-            <div class="col-auto">
-              <div class="text-h5 text-weight-bold text-mono">{{ myCode.code }}</div>
-            </div>
-            <div class="col-auto">
-              <q-chip :color="codeStatusColor" text-color="white" :label="codeStatusText" size="md" />
-            </div>
+      <!-- Tab 1: 搜索用户 -->
+      <section v-show="activeTab === 'search'" class="ui-card inv-card">
+        <div class="ui-table-toolbar">
+          <div class="inv-search-row">
+            <input
+              v-model="searchQuery"
+              type="text"
+              class="inv-input"
+              :placeholder="$t('social.search.placeholder')"
+              @keyup.enter="handleSearch"
+            />
+            <button
+              type="button"
+              class="ui-btn ui-btn--primary ui-btn--sm"
+              :disabled="!searchQuery.trim() || searchLoading"
+              @click="handleSearch"
+            >
+              <q-spinner v-if="searchLoading" size="13px" color="white" />
+              <span>{{ $t('common.search') }}</span>
+            </button>
           </div>
+        </div>
 
-          <div class="text-caption text-grey-6 q-mt-sm">
-            {{ usageLimitText }}
-            ·
-            <template v-if="myCode.expires_at">
-              {{ $t('social.invitations.expiresAt') }}: {{ formatDate(myCode.expires_at) }}
+        <div v-if="searchLoading" class="inv-center">
+          <q-spinner color="primary" size="26px" />
+        </div>
+
+        <div v-else-if="searchResults.length === 0" class="inv-center inv-muted">
+          {{ searchQuery.trim() ? $t('social.search.noResults') : $t('social.search.title') }}
+        </div>
+
+        <div v-else class="inv-table-wrap">
+          <table class="ui-table">
+            <thead>
+              <tr>
+                <th>用户</th>
+                <th>网络区</th>
+                <th>设备数 / 共同好友</th>
+                <th>最近活跃</th>
+                <th class="col-actions">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="user in searchResults" :key="user.user_id">
+                <td class="inv-strong">{{ user.name }}</td>
+                <td class="inv-muted">{{ user.zone_name || '—' }}</td>
+                <td class="ui-mono inv-muted">
+                  {{ user.node_count }} / {{ (user as any).mutual_friends || 0 }}
+                </td>
+                <td class="ui-mono inv-muted">{{ formatDate(user.last_active) }}</td>
+                <td class="col-actions">
+                  <span v-if="user.is_friend" class="ui-pill ui-pill--ok">{{ $t('social.search.friend') }}</span>
+                  <span v-else-if="user.has_pending_request" class="ui-pill ui-pill--warn">{{ $t('social.search.requested') }}</span>
+                  <button
+                    v-else
+                    type="button"
+                    class="ui-btn ui-btn--primary ui-btn--sm"
+                    :disabled="loading"
+                    @click="sendFriendRequest(user.user_id, user.name)"
+                  >
+                    {{ $t('social.search.addFriend') }}
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Tab 2: 邀请码管理 -->
+      <div v-show="activeTab === 'invitations'">
+        <AppNoticeBanner
+          v-if="!currentTenant"
+          tone="warn"
+          :message="$t('social.invitations.noZone')"
+        />
+
+        <AppSettingGroup
+          :title="$t('social.invitations.myCodeTitle')"
+          :description="$t('social.invitations.myCodeHint')"
+        >
+          <template v-if="myCode">
+            <AppSettingRow label="我的邀请码" :hint="`${usageLimitText} · ${myCode.expires_at ? $t('social.invitations.expiresAt') + ': ' + formatDate(myCode.expires_at) : $t('social.invitations.expiresNever')}`">
+              <div class="inv-code-row">
+                <span class="inv-code ui-mono">{{ myCode.code }}</span>
+                <span class="ui-pill" :class="codeStatusClass">{{ codeStatusText }}</span>
+              </div>
+              <template #action>
+                <button
+                  type="button"
+                  class="ui-btn ui-btn--primary ui-btn--sm"
+                  @click="copyText(myCode.code, 'social.invitations.codeCopied')"
+                >
+                  {{ $t('social.invitations.copyCode') }}
+                </button>
+                <button
+                  type="button"
+                  class="ui-btn ui-btn--outline ui-btn--sm"
+                  @click="copyText(inviteLink(myCode.code), 'social.invitations.linkCopied')"
+                >
+                  {{ $t('social.invitations.copyInviteLink') }}
+                </button>
+              </template>
+            </AppSettingRow>
+          </template>
+          <AppSettingRow v-else label="我的邀请码" :hint="$t('social.invitations.noCodeYet')">
+            <span class="inv-muted">暂未获取到邀请码</span>
+            <template #action>
+              <button
+                type="button"
+                class="ui-btn ui-btn--outline ui-btn--sm"
+                :disabled="inviteLoading || !currentTenant"
+                @click="fetchMyCode"
+              >
+                {{ $t('social.invitations.refreshCode') }}
+              </button>
             </template>
-            <template v-else>{{ $t('social.invitations.expiresNever') }}</template>
-          </div>
+          </AppSettingRow>
 
-          <div class="row q-gutter-sm q-mt-md">
-            <q-btn
-              @click="copyText(myCode.code, 'social.invitations.codeCopied')"
-              flat
-              dense
-              no-caps
-              color="primary"
-              icon="content_copy"
-              :label="$t('social.invitations.copyCode')"
-              size="sm"
-            />
-            <q-btn
-              @click="copyText(inviteLink(myCode.code), 'social.invitations.linkCopied')"
-              flat
-              dense
-              no-caps
-              color="primary"
-              icon="link"
-              :label="$t('social.invitations.copyInviteLink')"
-              size="sm"
-            />
-          </div>
-        </q-card-section>
-
-        <q-card-section v-else class="q-pt-none">
-          <div class="text-body2 text-grey-6 q-mb-sm">{{ $t('social.invitations.noCodeYet') }}</div>
-          <q-btn
-            @click="fetchMyCode"
-            outline
-            no-caps
-            color="primary"
-            icon="refresh"
-            :label="$t('social.invitations.refreshCode')"
-            :loading="inviteLoading"
-            :disable="!currentTenant"
-          />
-        </q-card-section>
-      </q-card>
-
-      <!-- 凭码入区：仅「还没有加入任何网络」的账号（已在区里的后端 422 拒绝，多区归属走 console 加成员）；未注册走注册页填码 -->
-      <q-card flat bordered class="q-mb-lg">
-        <q-card-section>
-          <div class="text-h6">{{ $t('social.invitations.joinTitle') }}</div>
-          <div class="text-caption text-grey-6">{{ $t('social.invitations.joinHint') }}</div>
-        </q-card-section>
-
-        <q-card-section class="q-pt-none row items-start q-col-gutter-sm">
-          <div class="col-12 col-md-6">
-            <q-input
+          <AppSettingRow :label="$t('social.invitations.joinTitle')" :hint="$t('social.invitations.joinHint')">
+            <input
               v-model="joinCode"
-              dense
-              outlined
+              type="text"
+              class="inv-input ui-mono"
               :placeholder="$t('social.invitations.joinPlaceholder')"
               @keyup.enter="handleJoin"
-            >
-              <template v-slot:prepend><q-icon name="vpn_key" /></template>
-            </q-input>
-          </div>
-          <div class="col-auto">
-            <q-btn
-              @click="handleJoin"
-              color="primary"
-              no-caps
-              :label="$t('social.invitations.joinButton')"
-              :loading="joining"
-              :disable="!joinCode.trim()"
             />
+            <template #action>
+              <button
+                type="button"
+                class="ui-btn ui-btn--primary ui-btn--sm"
+                :disabled="!joinCode.trim() || joining"
+                @click="handleJoin"
+              >
+                <q-spinner v-if="joining" size="13px" color="white" />
+                <span>{{ $t('social.invitations.joinButton') }}</span>
+              </button>
+            </template>
+          </AppSettingRow>
+        </AppSettingGroup>
+
+        <section class="ui-card inv-card">
+          <div class="ui-table-toolbar">
+            <div class="inv-strong">{{ $t('social.invitations.usagesTitle') }}</div>
+            <button
+              type="button"
+              class="ui-btn ui-btn--outline ui-btn--sm"
+              :disabled="inviteLoading || !currentTenant"
+              @click="fetchUsages(usagePage)"
+            >
+              {{ $t('common.refresh') }}
+            </button>
           </div>
-        </q-card-section>
-      </q-card>
 
-      <!-- 邀请记录（框架 invite_code_usages：谁用我的码进来了） -->
-      <q-card flat bordered>
-        <q-card-section class="row items-center">
-          <div class="text-h6">{{ $t('social.invitations.usagesTitle') }}</div>
-          <q-space />
-          <q-btn
-            @click="fetchUsages(usagePage)"
-            flat
-            dense
-            no-caps
-            icon="refresh"
-            :label="$t('common.refresh')"
-            :loading="inviteLoading"
-            :disable="!currentTenant"
-          />
-        </q-card-section>
+          <div v-if="usages.length > 0" class="inv-table-wrap">
+            <table class="ui-table">
+              <thead>
+                <tr>
+                  <th>受邀用户</th>
+                  <th>注册渠道</th>
+                  <th>使用时间</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="usage in usages" :key="usage.usage_id">
+                  <td class="inv-strong">{{ usage.invitee?.name || $t('social.invitations.unknownUser') }}</td>
+                  <td class="inv-muted">{{ channelText(usage.channel) }}</td>
+                  <td class="ui-mono inv-muted">{{ formatDate(usage.used_at) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-else class="inv-center inv-muted">{{ $t('social.invitations.noUsages') }}</div>
 
-        <q-separator />
-
-        <q-list v-if="usages.length" separator>
-          <q-item v-for="usage in usages" :key="usage.usage_id">
-            <q-item-section avatar>
-              <q-avatar
-                :text="usage.invitee?.name?.charAt(0) || '?'"
-                :source="usage.invitee?.avatar || undefined"
-                color="primary"
-                text-color="white"
-              />
-            </q-item-section>
-            <q-item-section>
-              <q-item-label>{{ usage.invitee?.name || $t('social.invitations.unknownUser') }}</q-item-label>
-              <q-item-label caption>
-                {{ channelText(usage.channel) }} · {{ formatDate(usage.used_at) }}
-              </q-item-label>
-            </q-item-section>
-          </q-item>
-        </q-list>
-
-        <q-card-section v-else class="text-center text-grey-6">
-          <q-icon name="card_giftcard" size="36px" />
-          <div class="q-mt-sm">{{ $t('social.invitations.noUsages') }}</div>
-        </q-card-section>
-
-        <q-card-actions v-if="usageLastPage > 1" align="center" class="q-py-sm">
-          <q-btn
-            flat
-            dense
-            no-caps
-            size="sm"
-            icon="chevron_left"
-            :label="$t('social.invitations.prevPage')"
-            :disable="usagePage <= 1"
-            @click="fetchUsages(usagePage - 1)"
-          />
-          <div class="text-caption text-grey-6">{{ usagePage }} / {{ usageLastPage }}</div>
-          <q-btn
-            flat
-            dense
-            no-caps
-            size="sm"
-            icon="chevron_right"
-            :label="$t('social.invitations.nextPage')"
-            :disable="usagePage >= usageLastPage"
-            @click="fetchUsages(usagePage + 1)"
-          />
-        </q-card-actions>
-      </q-card>
+          <div v-if="usageLastPage > 1" class="inv-foot">
+            <button
+              type="button"
+              class="ui-btn ui-btn--outline ui-btn--sm"
+              :disabled="usagePage <= 1"
+              @click="fetchUsages(usagePage - 1)"
+            >
+              {{ $t('social.invitations.prevPage') }}
+            </button>
+            <span class="ui-mono inv-muted">{{ usagePage }} / {{ usageLastPage }}</span>
+            <button
+              type="button"
+              class="ui-btn ui-btn--outline ui-btn--sm"
+              :disabled="usagePage >= usageLastPage"
+              @click="fetchUsages(usagePage + 1)"
+            >
+              {{ $t('social.invitations.nextPage') }}
+            </button>
+          </div>
+        </section>
+      </div>
     </div>
-  </PageLayout>
+  </q-page>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
-import PageLayout from '../../components/layout/PageLayout.vue'
-import ResponsiveCardGrid from '../../components/common/ResponsiveCardGrid.vue'
+import AppPageHeader from '../../components/ui/AppPageHeader.vue'
+import AppNoticeBanner from '../../components/ui/AppNoticeBanner.vue'
+import AppSettingGroup from '../../components/ui/AppSettingGroup.vue'
+import AppSettingRow from '../../components/ui/AppSettingRow.vue'
 import { useSocial } from '../../composables/useSocial'
 import { useInviteCode } from '../../composables/useInviteCode'
 import { useAuthStore } from '../../stores/auth'
@@ -332,8 +247,6 @@ const { t } = useI18n()
 const $q = useQuasar()
 const auth = useAuthStore()
 
-// 搜索标签页仍归 useSocial，邀请码这条线走 useInviteCode（框架 invite code）。
-// 两个 loading 不合并：搜索转圈不该让邀请码卡片显示忙态，反之亦然。
 const {
   searchResults,
   searchLoading,
@@ -358,22 +271,10 @@ const {
   inviteLink
 } = useInviteCode()
 
-const activeTab = ref<'search' | 'invitations'>('search')
+const activeTab = ref<'search' | 'invitations'>('invitations')
 const searchQuery = ref('')
 const joinCode = ref('')
-
 const currentTenant = computed(() => auth.currentTenant)
-
-/**
- * 档位由服务端给的三个字段现算（used_count/max_uses/expires_at），
- * 不再读旧实现那个 `invitation_status`（1=pending/2=used/0=expired）——
- * 框架没有这一列，也不允许前端再造一套状态机。
- */
-const CODE_STATUS_COLORS: Record<string, string> = {
-  active: 'positive',
-  usedUp: 'info',
-  expired: 'negative'
-}
 
 const codeStatus = computed(() => {
   if (isUsedUp.value) return 'usedUp'
@@ -381,7 +282,11 @@ const codeStatus = computed(() => {
   return 'active'
 })
 const codeStatusText = computed(() => t(`social.invitations.${codeStatus.value}`))
-const codeStatusColor = computed(() => CODE_STATUS_COLORS[codeStatus.value] ?? 'grey')
+const codeStatusClass = computed(() => {
+  if (codeStatus.value === 'active') return 'ui-pill--ok'
+  if (codeStatus.value === 'usedUp') return 'ui-pill--warn'
+  return 'ui-pill--err'
+})
 
 const handleSearch = async () => {
   if (searchQuery.value.trim()) {
@@ -399,7 +304,6 @@ const handleJoin = async () => {
   }
 }
 
-/** `oauth:wechat` 这类框架渠道值没有本地化词条，直接显示原值而不是假装未知 */
 const CHANNEL_KEYS: Record<string, string> = {
   email: 'social.invitations.channelEmail',
   sms: 'social.invitations.channelSms',
@@ -423,8 +327,6 @@ const copyText = (text: string, successKey: string) => {
 const formatDate = (dateString: string) => new Date(dateString).toLocaleString()
 
 onMounted(async () => {
-  // 直接刷新到本页时 store 可能还没定当前网络区；先补上下文再取码 ——
-  // 空上下文会让框架在租户 0 上懒建一张进不去任何区的废码。
   if (!auth.currentTenant) {
     await auth.restoreCurrentTenant().catch(() => null)
   }
@@ -433,8 +335,76 @@ onMounted(async () => {
 </script>
 
 <style lang="scss" scoped>
-.page-header {
-  border-bottom: 1px solid var(--q-separator-color);
-  padding-bottom: 1rem;
+.cloud-page-pad {
+  padding: 20px 24px 32px;
+}
+
+.inv-card {
+  overflow: hidden;
+}
+
+.inv-search-row {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  max-width: 460px;
+}
+
+.inv-input {
+  flex: 1;
+  max-width: 340px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--ui-border-strong);
+  background: var(--ui-bg-surface);
+  color: var(--ui-text-primary);
+  font-size: 13px;
+  outline: none;
+
+  &:focus {
+    border-color: var(--ui-accent);
+  }
+}
+
+.inv-code-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.inv-code {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ui-text-primary);
+  letter-spacing: 0.04em;
+}
+
+.inv-table-wrap {
+  overflow-x: auto;
+}
+
+.inv-center {
+  padding: 36px 20px;
+  text-align: center;
+}
+
+.inv-strong {
+  font-weight: 600;
+  color: var(--ui-text-primary);
+}
+
+.inv-muted {
+  font-size: 12.5px;
+  color: var(--ui-text-muted);
+}
+
+.inv-foot {
+  padding: 12px 20px;
+  border-top: 1px solid var(--ui-border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
 }
 </style>

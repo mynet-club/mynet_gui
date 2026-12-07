@@ -41,16 +41,13 @@ export class NodeKeysService {
   }
 
   /**
-   * 服务端生成密钥
-   * @param nodeId 节点ID
-   * @param request 生成请求参数
-   * @returns 生成的密钥（包含私钥，仅显示一次）
-   *
-   * v2: /keys/generate + /keys/upload 合并为 POST /keys（同一实现，通过 custom_public_key 字段区分）
+   * 已废弃：私钥一律在本机生成与保管，云端不再提供服务端生成私钥能力。
+   * 仅保留方法签名以避免历史引用编译报错，调用将直接抛错提示改用 uploadPublicKey。
    */
-  async generateNodeKeys(nodeId: string, request?: KeyGenerationRequest): Promise<ApiResponse<KeyGenerationApiResponse>> {
-    const response = await api.post(`/nodes/${nodeId}/keys`, request || { key_type: 'ed25519' })
-    return response.data
+  async generateNodeKeys(_nodeId: string, _request?: KeyGenerationRequest): Promise<ApiResponse<KeyGenerationApiResponse>> {
+    void _nodeId
+    void _request
+    throw new Error('云端已取消服务端生成私钥，请在本机生成密钥对后仅上传公钥')
   }
 
   /**

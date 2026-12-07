@@ -146,9 +146,14 @@ export interface PaginatedResponse<T> {
 // Social Module Types
 export interface Friend {
   id: string
+  friend_user_id?: string | number
   name: string
+  email?: string
+  alias?: string
+  remarks?: string
   avatar?: string
   node_count: number
+  online_node_count?: number
   connected_node_count: number
   active_route_count: number
   available_node_count?: number // 新增：可用节点数量
@@ -235,6 +240,7 @@ export interface SearchUser {
   id: string  // 保留id字段以保持向后兼容
   user_id: string  // 添加user_id字段，这是业务主键
   name: string
+  email?: string
   avatar?: string
   node_count: number
   zone_id: string

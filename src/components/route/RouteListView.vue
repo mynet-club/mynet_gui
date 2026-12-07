@@ -269,13 +269,13 @@ const filteredConnections = computed(() => {
   })
 })
 
-// 事件处理
-const handleRowClick = (evt: Event, row: NodeSummary) => {
-  router.push(`/cloud/routes/active/${props.nodeId}/p-${row.peer_id}`)
+// 事件处理（统一上抛给父页面弹框展示，不再强制跳新页）
+const handleRowClick = (_evt: Event, row: NodeSummary) => {
+  emit('connection-click', row)
 }
 
 const handleViewDetails = (row: NodeSummary) => {
-  router.push(`/cloud/routes/active/${props.nodeId}/p-${row.peer_id}`)
+  emit('connection-click', row)
 }
 </script>
 
