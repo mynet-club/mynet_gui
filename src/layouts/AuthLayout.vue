@@ -151,36 +151,40 @@ watch(locale, (newLocale) => {
   background: radial-gradient(circle at 20% 0%, #EFF6FF 0%, transparent 45%),
               radial-gradient(circle at 80% 100%, #DBEAFE 0%, transparent 50%),
               #F8FAFC;
+  height: 100vh;
   min-height: 100vh;
   position: relative;
-  
+  overflow: hidden;
+
   .settings-controls {
-    position: absolute;
-    top: 20px;
-    right: 20px;
+    position: fixed;
+    top: 14px;
+    right: 16px;
     z-index: 1000;
     display: flex;
     gap: 8px;
-    
+
     .q-btn {
-      background: rgba(255, 255, 255, 0.7);
+      background: rgba(255, 255, 255, 0.78);
       backdrop-filter: blur(10px);
-      border: 1px solid rgba(37, 99, 235, 0.12);
+      border: 1px solid rgba(37, 99, 235, 0.14);
       color: var(--primary) !important;
-      
+
       &:hover {
-        background: rgba(255, 255, 255, 0.95);
-        border-color: rgba(37, 99, 235, 0.25);
+        background: rgba(255, 255, 255, 0.96);
+        border-color: rgba(37, 99, 235, 0.28);
       }
     }
   }
-  
+
   .q-page-container {
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    width: 100%;
+    height: 100%;
     min-height: 100vh;
-    padding: 20px;
+    padding: 0 !important;
+    display: flex;
+    align-items: stretch;
+    justify-content: center;
   }
 }
 

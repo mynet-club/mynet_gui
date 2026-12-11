@@ -314,12 +314,91 @@ async function fetchAuthenticatedCloudNodes(): Promise<Record<string, unknown>[]
 }
 
 /**
+ * 已下沉至 `mynetd /mcp`（JSON-RPC 2.0）的本机工具集合。
+ * 优先走 `POST /mcp` 单一事实源；当连接旧版 mynetd（无 /mcp 端点）或网络不可达时，
+ * 自动回退至下方既有 localapi 直连分支，确保向后兼容。
+ */
+const MCP_DELEGATED_LOCAL_TOOLS = new Set<string>([
+  'get_local_status',
+  'run_local_check',
+  'run_local_parity',
+  'get_local_logs',
+  'get_local_utc_relay_status',
+  'get_local_remote_monitor_policy',
+  'get_local_acceleration_status',
+  'set_local_acceleration',
+  'set_local_utc_relay',
+  'run_local_repair',
+])
+
+let mcpRequestSeq = 1
+
+function resolveLocalMcpUrl(): string {
+  const env = (import.meta.env.VITE_LOCAL_API_BASE as string | undefined)?.trim()
+  if (env) return env.replace(/\/$/, '') + '/mcp'
+  return '/mcp'
+}
+
+/**
+ * 尝试通过本机 `mynetd` 内置 `/mcp`（Streamable HTTP JSON-RPC 2.0）执行工具。
+ * 若端点不存在、返回非 JSON-RPC 响应或发生传输异常，返回 `null` 触发回退。
+ */
+async function tryCallLocalMcpTool(
+  name: string,
+  args: Record<string, unknown>,
+): Promise<ToolExecutionResult | null> {
+  if (!MCP_DELEGATED_LOCAL_TOOLS.has(name)) return null
+  try {
+    const resp = await localHttp.post(
+      resolveLocalMcpUrl(),
+      {
+        jsonrpc: '2.0',
+        id: `byo-${mcpRequestSeq++}`,
+        method: 'tools/call',
+        params: {
+          name,
+          arguments: args,
+        },
+      },
+      { baseURL: '', timeout: 30000 },
+    )
+    const body = resp.data as {
+      jsonrpc?: string
+      error?: { code?: number; message?: string }
+      result?: {
+        content?: Array<{ type?: string; text?: string }>
+        isError?: boolean
+      }
+    } | null
+    if (!body || body.jsonrpc !== '2.0') return null
+    if (body.error) {
+      // -32601 (Method not found) 或未知工具回退至前端本地实现
+      if (body.error.code === -32601) return null
+      return { content: truncateRedacted({ error: body.error.message || 'MCP 工具执行失败' }) }
+    }
+    const textParts = (body.result?.content ?? [])
+      .filter((c) => c && typeof c.text === 'string')
+      .map((c) => c.text as string)
+    if (textParts.length === 0) return null
+    const merged = textParts.join('\n')
+    return { content: truncateRedacted(merged) }
+  } catch {
+    return null
+  }
+}
+
+/**
  * 执行一次由本机 BYO 模型发起的 tool call：
- * - 只读工具与受白名单约束的本机运维工具直接调用 localapi 执行；
+ * - 已下沉的本机工具优先通过 `mynetd /mcp` 执行，失败时无缝回退至 localapi 直连；
  * - 改变安全边界的高危动作（remote-monitor）仅生成 HITL 确认卡片。
  */
 export async function dispatchLocalAiTool(name: string, rawArgs: string): Promise<ToolExecutionResult> {
   const args = safeJsonParse(rawArgs)
+
+  if (MCP_DELEGATED_LOCAL_TOOLS.has(name)) {
+    const delegated = await tryCallLocalMcpTool(name, args)
+    if (delegated) return delegated
+  }
 
   switch (name) {
     case 'get_onboarding_status': {

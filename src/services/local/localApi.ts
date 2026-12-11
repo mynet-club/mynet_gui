@@ -293,7 +293,7 @@ export const localApi = {
         exit_probe: rt.exit_probe
       },
       message: rt.active
-        ? `DNS 钉扎 ${rt.domains ?? 0} 个域名`
+        ? `DNS 加速 ${rt.domains ?? 0} 个域名`
         : rt.wanted
           ? '等待隧道连接'
           : c.enabled

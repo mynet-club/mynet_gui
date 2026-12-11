@@ -145,9 +145,22 @@
           </q-list>
         </div>
 
-        <!-- 4. 底部仅保留配置向导与帮助文档 -->
+        <!-- 4. 底部保留极致版切换、配置向导与帮助文档 -->
         <div class="sidebar-footer">
           <q-list dense>
+            <q-item
+              clickable
+              to="/lite"
+              class="sidebar-item"
+            >
+              <q-item-section avatar>
+                <q-icon name="bolt" size="18px" />
+              </q-item-section>
+              <q-item-section>
+                <q-item-label>极致版视图</q-item-label>
+              </q-item-section>
+            </q-item>
+
             <q-item
               clickable
               to="/local/onboarding"

@@ -239,9 +239,18 @@
           </q-list>
         </div>
 
-        <!-- 4. 底部仅保留帮助文档（个人资料与退出登录统一收口至右上角用户菜单，杜绝重复） -->
+        <!-- 4. 底部保留极致版视图与帮助文档 -->
         <div class="sidebar-footer">
           <q-list dense>
+            <q-item clickable to="/lite" class="sidebar-item">
+              <q-item-section avatar>
+                <q-icon name="bolt" size="18px" />
+              </q-item-section>
+              <q-item-section>
+                <q-item-label>极致版视图</q-item-label>
+              </q-item-section>
+            </q-item>
+
             <q-item clickable class="sidebar-item" @click="openHelpDocs">
               <q-item-section avatar>
                 <q-icon name="help_outline" size="18px" />

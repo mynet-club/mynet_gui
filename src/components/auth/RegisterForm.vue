@@ -1,28 +1,28 @@
 <template>
-  <q-card class="auth-card q-pa-md">
-    <!-- Logo区域 -->
+  <q-card class="auth-card">
+    <!-- Logo区域（仅窄屏单栏显示，宽屏左侧已有品牌区） -->
     <div class="auth-logo">
       <img :src="iconUrl" alt="MyNet" class="logo-icon" />
       <div class="logo-text">MyNet</div>
       <div class="logo-tagline">{{ $t('app.tagline') }}</div>
     </div>
-    
+
     <q-card-section class="auth-header">
       <div class="auth-title">{{ $t('auth.registerTitle') }}</div>
       <div class="auth-subtitle">{{ $t('auth.registerSubtitle') }}</div>
     </q-card-section>
-    
+
     <q-card-section>
-      <q-form @submit="handleRegister" class="auth-form q-gutter-md">
-        <q-input 
+      <q-form @submit="handleRegister" class="auth-form">
+        <q-input
           v-model="registerForm.name"
           outlined
           class="form-field"
           :placeholder="$t('auth.namePlaceholder')"
           :rules="[val => !!val || $t('auth.nameRequired')]"
         />
-        
-        <q-input 
+
+        <q-input
           v-model="registerForm.email"
           type="email"
           outlined
@@ -33,56 +33,59 @@
             val => validateEmail(val) || $t('auth.emailInvalid')
           ]"
         />
-        
-        <q-input 
-          v-model="registerForm.password"
-          type="password"
-          outlined
-          class="form-field"
-          :placeholder="$t('auth.passwordPlaceholder')"
-          :rules="[
-            val => !!val || $t('auth.passwordRequired'),
-            val => val.length >= 8 || $t('auth.passwordMinLength')
-          ]"
-        />
-        
-        <q-input 
-          v-model="registerForm.confirmPassword"
-          type="password"
-          outlined
-          class="form-field"
-          :placeholder="$t('auth.confirmPasswordPlaceholder')"
-          :rules="[
-            val => !!val || $t('auth.confirmPasswordRequired'),
-            val => val === registerForm.password || $t('auth.passwordMismatch')
-          ]"
-        />
-        
+
+        <div class="form-row-2">
+          <q-input
+            v-model="registerForm.password"
+            type="password"
+            outlined
+            class="form-field"
+            :placeholder="$t('auth.passwordPlaceholder')"
+            :rules="[
+              val => !!val || $t('auth.passwordRequired'),
+              val => val.length >= 8 || $t('auth.passwordMinLength')
+            ]"
+          />
+
+          <q-input
+            v-model="registerForm.confirmPassword"
+            type="password"
+            outlined
+            class="form-field"
+            :placeholder="$t('auth.confirmPasswordPlaceholder')"
+            :rules="[
+              val => !!val || $t('auth.confirmPasswordRequired'),
+              val => val === registerForm.password || $t('auth.passwordMismatch')
+            ]"
+          />
+        </div>
+
         <div class="invite-code-field-wrapper">
-          <q-input 
+          <q-input
             v-model="registerForm.invite_code"
             outlined
             class="form-field"
             :placeholder="$t('auth.inviteCodePlaceholder')"
-          />
-          
-          <div class="invite-code-help">
-            <span class="invite-code-help-text" @click="showInviteCodeHelp = true">
-              {{ $t('auth.noInviteCode') }}
-            </span>
-          </div>
+          >
+            <template v-slot:append>
+              <span class="invite-code-help-text" @click="showInviteCodeHelp = true">
+                {{ $t('auth.noInviteCode') }}
+              </span>
+            </template>
+          </q-input>
         </div>
-        
-        <q-checkbox 
+
+        <q-checkbox
           v-model="registerForm.agreeTerms"
+          dense
           :label="$t('auth.agreeTerms')"
         />
-        
+
         <q-btn
           type="submit"
           color="primary"
           :label="$t('auth.registerButton')"
-          class="submit-btn"
+          class="submit-btn q-mt-xs"
           :loading="isLoading"
           :disable="!registerForm.agreeTerms"
         />
@@ -228,22 +231,17 @@ onMounted(() => {
 
 .invite-code-field-wrapper {
   position: relative;
-  
-  .invite-code-help {
-    margin-top: 0.5rem;
-    text-align: right;
-    
-    .invite-code-help-text {
-      font-size: 0.8125rem;
-      color: var(--q-primary);
-      cursor: pointer;
-      text-decoration: none;
-      transition: color 0.15s ease;
-      
-      &:hover {
-        color: var(--q-primary);
-        text-decoration: underline;
-      }
+
+  .invite-code-help-text {
+    font-size: 0.78rem;
+    color: var(--primary, #0066FF);
+    cursor: pointer;
+    white-space: nowrap;
+    text-decoration: none;
+    transition: color 0.15s ease;
+
+    &:hover {
+      text-decoration: underline;
     }
   }
 }

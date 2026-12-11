@@ -437,7 +437,7 @@ const accelDetail = computed(() => {
   if (!a) return ''
   if (a.runtime?.state === 'dns_overridden') return 'DNS 已被外部更改'
   const n = a.runtime?.domains ?? 0
-  return a.runtime?.active && n ? `DNS 钉扎 ${n} 个域名` : ''
+  return a.runtime?.active && n ? `DNS 加速 ${n} 个域名` : ''
 })
 const exitPeer = computed(() => {
   const a = store.acceleration

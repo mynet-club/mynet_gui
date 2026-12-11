@@ -13,6 +13,7 @@ import {
   sideLabel,
   usagePercent,
   utcModeLabel,
+  utcPairReasonLabel,
   utcPairStateMeta
 } from '../utcFormat'
 
@@ -107,6 +108,23 @@ describe('utcPairStateMeta', () => {
     expect(utcPairStateMeta('tcp').tone).toBe('positive')
     expect(utcPairStateMeta('rejected').tone).toBe('negative')
     expect(utcPairStateMeta('unknown-state').label).toBe('未知')
+  })
+})
+
+describe('utcPairReasonLabel', () => {
+  it('maps known machine reason codes to readable Chinese labels', () => {
+    expect(utcPairReasonLabel('lease_expired')).toContain('租约已过期')
+    expect(utcPairReasonLabel('bridge_down')).toContain('TCP 桥未连通')
+    expect(utcPairReasonLabel('waiting_projection')).toBe('等待通道配置生效')
+    expect(utcPairReasonLabel('waiting_cloud')).toBe('等待云端下发配对')
+    expect(utcPairReasonLabel('revoke_pending')).toBe('等待云端撤销生效')
+    expect(utcPairReasonLabel('not_ready')).toBe('通道未就绪')
+    expect(utcPairReasonLabel('')).toBe('')
+    expect(utcPairReasonLabel(null)).toBe('')
+  })
+
+  it('passes through custom cloud rejection messages unchanged', () => {
+    expect(utcPairReasonLabel('quota_exceeded: 仅允许 2 个配对')).toBe('quota_exceeded: 仅允许 2 个配对')
   })
 })
 

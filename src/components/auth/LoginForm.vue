@@ -1,6 +1,6 @@
 <template>
-  <q-card class="auth-card q-pa-md">
-    <!-- Logo区域 -->
+  <q-card class="auth-card">
+    <!-- Logo区域（仅窄屏单栏显示，宽屏左侧已有品牌区） -->
     <div class="auth-logo">
       <img :src="iconUrl" alt="MyNet" class="logo-icon" />
       <div class="logo-text">MyNet</div>
@@ -17,8 +17,9 @@
         <!-- 错误提示区域 -->
         <q-banner
           v-if="loginError"
-          class="text-white bg-negative q-mb-md"
+          class="text-white bg-negative q-mb-sm"
           dense
+          rounded
           inline-actions
         >
           <template v-slot:avatar>
@@ -36,42 +37,69 @@
           </template>
         </q-banner>
 
-        <!-- 当前网关域名已自动识别时展示简洁信息条 -->
-        <div v-if="resolvedZoneLabel" class="q-mb-md">
-          <q-banner dense rounded class="bg-blue-1 text-primary">
-            <template v-slot:avatar>
-              <q-icon name="public" color="primary" />
-            </template>
-            <div class="text-body2 text-weight-medium">
-              当前网关：{{ resolvedZoneLabel }}
-            </div>
-            <template v-slot:action>
-              <q-btn
-                flat
-                dense
-                size="sm"
-                color="primary"
-                :label="showManualZoneInput ? '使用当前网关' : '更换网关'"
-                @click="toggleManualZone"
-              />
-            </template>
-          </q-banner>
+        <!-- 当前网络区：单行紧凑栏，避免 banner 换行错位与概念混用 -->
+        <div
+          v-if="zoneName"
+          class="zone-bar row items-center justify-between no-wrap q-mb-md"
+          :class="isDefaultZone ? 'zone-bar--default' : 'zone-bar--custom'"
+        >
+          <div class="row items-center no-wrap zone-bar__left">
+            <q-icon name="public" size="16px" class="q-mr-xs shrink-0" :color="isDefaultZone ? 'grey-7' : 'primary'" />
+            <span class="zone-bar__name ellipsis">网络区：{{ zoneName }}</span>
+            <span v-if="zoneGatewayHost" class="zone-bar__host ellipsis">{{ zoneGatewayHost }}</span>
+          </div>
+          <q-btn
+            flat
+            dense
+            no-caps
+            size="sm"
+            color="primary"
+            class="zone-bar__btn shrink-0"
+            :label="showManualZoneInput ? '取消' : '切换'"
+            @click="toggleManualZone"
+          />
+        </div>
+        <div
+          v-else-if="zoneContextLoading"
+          class="zone-bar zone-bar--default row items-center no-wrap q-mb-sm"
+        >
+          <q-spinner size="14px" color="grey-6" class="q-mr-xs" />
+          <span class="text-caption text-grey-6">正在识别网络区…</span>
         </div>
 
-        <!-- 未自动识别或用户主动更换时输入网关地址 -->
-        <q-input
-          v-if="showManualZoneInput || (!zoneContextLoading && !zoneContext?.resolved)"
-          v-model="loginForm.zone"
-          :placeholder="$t('auth.gatewayAddress')"
-          outlined
-          class="form-field"
-          :hint="zoneContext?.default_gateway ? `默认网关 ${zoneContext.default_gateway.host}，输入你的网络区网关域名` : $t('auth.gatewayAddressHint')"
-          :rules="[val => (zoneContext?.resolved && !showManualZoneInput) || !!val || $t('auth.gatewayAddressRequired')]"
-        >
-          <template v-slot:prepend>
-            <q-icon name="public" color="grey-6" size="18px" />
-          </template>
-        </q-input>
+        <!-- 切换网络区或未自动识别时：支持即时识别预览 -->
+        <div v-if="showManualZoneInput || (!zoneContextLoading && !zoneContext?.resolved)" class="q-mb-sm">
+          <div class="row items-start no-wrap q-gutter-xs">
+            <q-input
+              v-model="loginForm.zone"
+              dense
+              outlined
+              class="col"
+              placeholder="输入网络区域名（如 team.mynet.club）"
+              :error="Boolean(zoneResolveError)"
+              :error-message="zoneResolveError || undefined"
+              :disable="zoneContextLoading"
+              @update:model-value="zoneResolveError = null"
+              @keydown.enter.prevent="onApplyZone"
+            >
+              <template v-slot:prepend>
+                <q-icon name="public" color="grey-6" size="16px" />
+              </template>
+            </q-input>
+            <q-btn
+              outline
+              color="primary"
+              label="识别"
+              class="zone-apply-btn shrink-0"
+              :loading="zoneContextLoading"
+              :disable="!loginForm.zone.trim()"
+              @click="onApplyZone"
+            />
+          </div>
+          <div v-if="!zoneResolveError" class="text-caption text-grey-6 q-mt-xs">
+            默认网络区 {{ zoneContext?.default_gateway?.host || 'gw.mynet.club' }}；输入企业/私有网络区域名后点击「识别」
+          </div>
+        </div>
 
         <q-input
           v-model="loginForm.email"
@@ -138,13 +166,18 @@ const {
   loginError,
   zoneContext,
   zoneContextLoading,
+  zoneResolveError,
   showManualZoneInput,
-  resolvedZoneLabel,
+  zoneName,
+  zoneGatewayHost,
+  isDefaultZone,
+  applyManualZone,
   login,
   clearError
 } = useAuth()
 
 const toggleManualZone = () => {
+  zoneResolveError.value = null
   showManualZoneInput.value = !showManualZoneInput.value
   if (!showManualZoneInput.value) {
     loginForm.zone = ''
@@ -152,8 +185,58 @@ const toggleManualZone = () => {
     loginForm.zone = zoneContext.value?.gateway_host || zoneContext.value?.default_gateway?.host || 'gw.mynet.club'
   }
 }
+
+const onApplyZone = async () => {
+  await applyManualZone()
+}
 </script>
 
 <style lang="scss" scoped>
 @import '../../styles/auth.scss';
+
+.zone-bar {
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.3;
+  user-select: none;
+  gap: 8px;
+
+  &--default {
+    background: #f5f7fa;
+    border: 1px solid #e6e9ef;
+    color: #3d4757;
+  }
+
+  &--custom {
+    background: #eef6ff;
+    border: 1px solid #cce2ff;
+    color: #1664d9;
+  }
+
+  &__left {
+    min-width: 0;
+    gap: 6px;
+  }
+
+  &__name {
+    font-weight: 500;
+  }
+
+  &__host {
+    font-size: 12px;
+    opacity: 0.72;
+  }
+
+  &__btn {
+    font-size: 12px;
+    padding: 0 6px;
+    min-height: 24px;
+  }
+}
+
+.zone-apply-btn {
+  height: 40px;
+  padding: 0 12px;
+}
 </style>

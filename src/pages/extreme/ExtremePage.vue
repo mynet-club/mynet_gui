@@ -1,0 +1,1562 @@
+<template>
+  <div class="ex-page">
+    <!-- 左侧栏：添加设备 + 本机配对码 + 设备分组 + 底部 MCP/配额入口 -->
+    <aside class="ex-sidebar">
+      <div class="ex-sidebar-head">
+        <span class="ex-sidebar-title">设备</span>
+        <button type="button" class="ex-add-btn" @click="showPairModal = true">
+          <span>+ 添加设备</span>
+          <span v-if="incomingRequests.length > 0" class="ex-badge-count">
+            {{ incomingRequests.length }}
+          </span>
+        </button>
+      </div>
+
+      <!-- 本机 5 分钟一次性配对码卡片 -->
+      <div class="ex-code-card">
+        <div class="ex-code-card-head">
+          <span>本机配对码</span>
+          <span v-if="codeCountdown > 0" class="ex-pill accent">
+            {{ formatCountdown(codeCountdown) }}
+          </span>
+          <span v-else class="ex-hint">5 分钟有效</span>
+        </div>
+        <div class="ex-code-value">
+          {{ pairingCode ? formatPairingCode(pairingCode) : '--- ---' }}
+        </div>
+        <div class="ex-code-actions">
+          <button
+            type="button"
+            class="ex-btn primary"
+            :disabled="generatingCode || !localDevice"
+            @click="generateCode(!!pairingCode)"
+          >
+            {{ generatingCode ? '生成中...' : pairingCode ? '换码' : '生成配对码' }}
+          </button>
+          <button
+            v-if="pairingCode"
+            type="button"
+            class="ex-btn"
+            @click="copyText(pairingCode, '已复制配对码')"
+          >
+            复制
+          </button>
+        </div>
+      </div>
+
+      <!-- 设备列表（扁平单列表，对齐原型，不区分我的/朋友） -->
+      <div class="ex-sidebar-scroll">
+        <div class="ex-dev-list">
+          <button
+            v-for="dev in sortedDevices"
+            :key="dev.id"
+            type="button"
+            class="ex-dev-item"
+            :class="{ active: selectedDevice?.id === dev.id }"
+            @click="selectDevice(dev.id)"
+          >
+            <span class="ex-dev-emoji">{{ deviceEmoji(dev) }}</span>
+            <div class="ex-dev-meta">
+              <div class="ex-dev-name">
+                <span class="ex-dev-name-text">{{ dev.name }}</span>
+                <span v-if="dev.isLocal" class="ex-pill accent">本机</span>
+              </div>
+              <div class="ex-dev-sub">
+                {{ deviceStatusText(dev) }}{{ dev.vip ? ` · ${dev.vip}` : '' }}
+              </div>
+            </div>
+            <span class="ex-dot" :class="deviceDotClass(dev)" />
+          </button>
+          <div v-if="!loading && sortedDevices.length === 0" class="ex-hint" style="padding: 6px 4px">
+            未检测到节点，请先完成节点初始化或点击“+ 添加设备”
+          </div>
+        </div>
+      </div>
+
+      <!-- 底部工具入口 -->
+      <div class="ex-sidebar-foot">
+        <button type="button" class="ex-foot-btn" @click="openMcpModal">
+          <span>🤖 Agent 接入（MCP / CLI）</span>
+          <span class="ex-hint">{{ mcpToolsCount !== null ? `${mcpToolsCount} 工具` : '配置' }}</span>
+        </button>
+        <button type="button" class="ex-foot-btn" @click="showSettingsModal = true">
+          <span>⚙️ 主动关联设置</span>
+          <span class="ex-hint">{{ pairingSettings.outbound_used }} / {{ pairingSettings.outbound_limit }}</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- 右侧主详情区（无顶部 Tab，随左侧选中设备切换本机 / 对端视图） -->
+    <main class="ex-main">
+      <!-- 未登录云端时的温和提示（不阻塞本机节点与本机分流操作） -->
+      <div v-if="cloudAuthMissing" class="ex-banner-warn">
+        <span>当前仅展示本机节点与已组网对端；登录云端账号后可同步全部自有设备并使用好友配对码。</span>
+        <button type="button" class="ex-btn" @click="goCloudLogin">去登录</button>
+      </div>
+
+      <!-- 待确认配对请求横幅 -->
+      <div v-if="incomingRequests.length > 0" class="ex-banner-warn">
+        <span>收到 {{ incomingRequests.length }} 条新的好友设备配对请求，等待你的确认。</span>
+        <button type="button" class="ex-btn primary" @click="showPairModal = true">去处理</button>
+      </div>
+
+      <!-- 正在进行的入站远程桌面会话横幅（可随时强制断开） -->
+      <div v-for="act in incomingRemoteActive" :key="act.session_id" class="ex-banner-warn">
+        <span>
+          🖥️ {{ act.source_user_name || '对方' }}（{{ act.source_node_name }}）正在远程访问你的设备
+          {{ act.target_node_name }}
+        </span>
+        <button
+          type="button"
+          class="ex-btn danger"
+          :disabled="endingRemoteId === act.session_id"
+          @click="forceStopIncomingRemote(act)"
+        >
+          {{ endingRemoteId === act.session_id ? '断开中...' : '强制结束远程桌面' }}
+        </button>
+      </div>
+
+      <!-- 1. 顶部设备概览卡 -->
+      <section v-if="selectedDevice" class="ex-card ex-header-card">
+        <div class="ex-header-left">
+          <div class="ex-header-icon">{{ deviceEmoji(selectedDevice) }}</div>
+          <div>
+            <div class="ex-header-title">
+              <span>{{ selectedDevice.name }}</span>
+              <span class="ex-pill" :class="selectedDevice.online ? 'online' : 'offline'">
+                <span class="ex-dot" :class="{ online: selectedDevice.online }" />
+                {{ selectedDevice.online ? '在线' : '离线' }}
+              </span>
+              <span v-if="selectedDevice.isLocal" class="ex-pill accent">本机</span>
+              <span v-else-if="selectedDevice.isFriend" class="ex-pill accent">朋友的设备</span>
+            </div>
+            <div class="ex-header-sub">
+              <button
+                v-if="selectedDevice.vip"
+                type="button"
+                class="ex-ip-chip"
+                title="点击复制虚拟 IP"
+                @click="copyText(selectedDevice.vip, '已复制 Overlay IP')"
+              >
+                {{ selectedDevice.vip }}
+              </button>
+              <span v-else>等待分配 Overlay IP</span>
+              <span v-if="selectedDevice.os">· {{ selectedDevice.os }}</span>
+              <span v-if="selectedDevice.isLocal && localDriver">· {{ localDriver }}</span>
+              <span v-if="selectedDevice.ownerName">· 来自 {{ selectedDevice.ownerName }}</span>
+              <span v-if="selectedDevice.isExitCandidate">· 可用作出口</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="ex-row">
+          <button type="button" class="ex-btn" :disabled="loading" @click="refreshAll">
+            {{ loading ? '刷新中...' : '刷新' }}
+          </button>
+        </div>
+      </section>
+
+      <!-- ================= 视图 A：选中本机设备 ================= -->
+      <template v-if="selectedDevice?.isLocal">
+        <!-- 卡片 2：本机共享文件夹（M3） -->
+        <section class="ex-card">
+          <div class="ex-card-head">
+            <div>
+              <div class="ex-card-title">共享文件夹</div>
+              <div class="ex-hint">仅绑定组网虚拟 IP 提供 SMB 访问，同时开放给本地 MCP 文件工具</div>
+            </div>
+            <div class="ex-row">
+              <span class="ex-pill" :class="shareConfig.running ? 'online' : shareConfig.enabled ? 'warn' : 'offline'">
+                {{ shareConfig.running ? '共享运行中' : shareConfig.enabled ? '已配置' : '未开启' }}
+              </span>
+              <button
+                type="button"
+                class="ex-btn"
+                :class="shareConfig.running ? 'danger' : 'primary'"
+                :disabled="togglingShare || (!shareConfig.running && !selectedDevice.vip)"
+                @click="toggleShareServe"
+              >
+                {{ togglingShare ? '处理中...' : shareConfig.running ? '停止共享' : '开启共享' }}
+              </button>
+            </div>
+          </div>
+
+          <div v-if="shareConfig.guidance" class="ex-banner-warn">
+            <span>{{ shareConfig.guidance }}</span>
+          </div>
+
+          <div class="ex-row" style="gap: 8px">
+            <input
+              v-model="sharePathInput"
+              class="ex-input"
+              style="flex: 1"
+              placeholder="~/MyNet 共享"
+            />
+            <button
+              type="button"
+              class="ex-btn"
+              :disabled="savingShareConfig"
+              @click="saveShareConfig"
+            >
+              {{ savingShareConfig ? '保存中...' : '保存目录' }}
+            </button>
+          </div>
+
+          <div class="ex-action-row">
+            <div>
+              <div style="font-weight: 600; font-size: 13px">
+                {{ shareConfig.share_name || 'MyNetShare' }}
+                <label style="margin-left: 10px; font-weight: 400; font-size: 12px; color: #647084; cursor: pointer">
+                  <input
+                    v-model="shareAllowFriends"
+                    type="checkbox"
+                    style="margin-right: 4px"
+                    @change="saveShareConfig"
+                  />
+                  允许已配对好友访问
+                </label>
+              </div>
+              <div class="ex-mono">{{ shareAddress }}</div>
+            </div>
+            <button
+              type="button"
+              class="ex-btn"
+              :disabled="!selectedDevice.vip"
+              @click="copyText(shareAddress, '已复制本机共享地址')"
+            >
+              复制 SMB 地址
+            </button>
+          </div>
+        </section>
+
+        <!-- 卡片 3：网络出口与域名分流 -->
+        <section class="ex-card">
+          <div class="ex-card-head">
+            <div>
+              <div class="ex-card-title">网络出口</div>
+              <div class="ex-hint">
+                单出口 + 服务包/自定义域名分流（仅展示已授权的 Linux / OpenWrt 出口节点）
+              </div>
+            </div>
+            <span class="ex-pill" :class="accelRuntimeActive ? 'online' : 'offline'">
+              {{ accelStatusText }}
+            </span>
+          </div>
+
+          <div>
+            <div class="ex-field-label">当前出口节点</div>
+            <select v-model="selectedExitPeer" class="ex-select">
+              <option value="">本机直连（不走出口）</option>
+              <option v-for="node in exitCandidates" :key="node.id" :value="node.id">
+                {{ node.name }}{{ node.vip ? ` (${node.vip})` : '' }} ·
+                {{ node.isFriend ? '好友' : '自有' }}{{ node.online ? '' : '（离线）' }}
+              </option>
+            </select>
+          </div>
+
+          <div>
+            <div class="ex-field-label">应用 / 服务预设域名包（点击多选）</div>
+            <div class="ex-pack-grid">
+              <button
+                v-for="pack in SERVICE_PACKS"
+                :key="pack.id"
+                type="button"
+                class="ex-pack-chip"
+                :class="{ selected: selectedPackIds.includes(pack.id) }"
+                @click="togglePack(pack.id)"
+              >
+                {{ pack.label }} ({{ pack.domains.length }})
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <div class="ex-field-label">自定义分流域名（逗号或换行分隔）</div>
+            <textarea
+              v-model="customDomainsText"
+              rows="3"
+              class="ex-textarea"
+              placeholder="例如：example.com, internal.corp"
+            />
+          </div>
+
+          <div class="ex-row-between">
+            <div class="ex-hint">
+              共 {{ mergedDomains.length }} 条分流域名 · 引擎：本机 DNS Hook
+            </div>
+            <button
+              type="button"
+              class="ex-btn primary"
+              :disabled="applyingExit"
+              @click="applyExitConfig"
+            >
+              {{ applyingExit ? '应用中...' : '应用出口与分流' }}
+            </button>
+          </div>
+        </section>
+
+        <!-- 卡片 4：网络加速（UTC 一键开关） -->
+        <section class="ex-card">
+          <div class="ex-card-head">
+            <div>
+              <div class="ex-card-title">网络加速（UTC）</div>
+              <div class="ex-hint">
+                UDP 受限或跨运营商丢包时，自动切换至加密 TCP 加速通道
+              </div>
+            </div>
+            <div class="ex-row">
+              <span class="ex-pill" :class="utcRunning ? 'online' : utcEnabled ? 'warn' : 'offline'">
+                {{ utcRunning ? '加速运行中' : utcEnabled ? '已开启待建链' : '未开启' }}
+              </span>
+              <button
+                type="button"
+                class="ex-switch"
+                :class="{ on: utcEnabled }"
+                :disabled="togglingUtc"
+                aria-label="切换本机 UTC 网络加速"
+                @click="toggleUtc"
+              >
+                <span class="ex-switch-thumb" />
+              </button>
+            </div>
+          </div>
+        </section>
+      </template>
+
+      <!-- ================= 视图 B：选中对端设备（自有 / 朋友） ================= -->
+      <template v-else-if="selectedDevice">
+        <!-- 卡片 2：共享文件夹（M3） -->
+        <section class="ex-card">
+          <div class="ex-card-head">
+            <div>
+              <div class="ex-card-title">共享文件夹</div>
+              <div class="ex-hint">通过加密内网一键挂载对方共享目录（Finder / 资源管理器）</div>
+            </div>
+          </div>
+          <div class="ex-action-row">
+            <div>
+              <div style="font-weight: 600; font-size: 13px">{{ selectedDevice.name }} 的共享目录</div>
+              <div class="ex-mono">{{ shareAddress }}</div>
+            </div>
+            <button
+              type="button"
+              class="ex-btn primary"
+              :disabled="!selectedDevice.vip || openingShare"
+              @click="openPeerShare"
+            >
+              {{ openingShare ? '挂载中...' : '打开文件夹' }}
+            </button>
+          </div>
+        </section>
+
+        <!-- 卡片 3：远程桌面（M4） -->
+        <section class="ex-card">
+          <div class="ex-card-head">
+            <div>
+              <div class="ex-card-title">远程桌面</div>
+              <div class="ex-hint">经由加密组网连接对方桌面，每次连接均需对方 60 秒内确认</div>
+            </div>
+            <span
+              v-if="activeOutgoingForSelected"
+              class="ex-pill"
+              :class="activeOutgoingForSelected.status === 'approved' ? 'online' : 'warn'"
+            >
+              {{ activeOutgoingForSelected.status === 'approved' ? '已授权' : `等待确认 (${outgoingRemoteCountdown}s)` }}
+            </span>
+          </div>
+          <div class="ex-action-row">
+            <div>
+              <div style="font-weight: 600; font-size: 13px">原生屏幕共享 / RDP</div>
+              <div class="ex-mono">{{ desktopAddress }}</div>
+            </div>
+            <div class="ex-row">
+              <button
+                v-if="!activeOutgoingForSelected"
+                type="button"
+                class="ex-btn primary"
+                :disabled="!selectedDevice.vip || requestingRemote"
+                @click="openPeerDesktop"
+              >
+                {{ requestingRemote ? '发起中...' : '打开电脑' }}
+              </button>
+              <template v-else-if="activeOutgoingForSelected.status === 'pending'">
+                <button
+                  type="button"
+                  class="ex-btn danger"
+                  @click="endOutgoingRemote"
+                >
+                  取消申请
+                </button>
+              </template>
+              <template v-else-if="activeOutgoingForSelected.status === 'approved'">
+                <button
+                  type="button"
+                  class="ex-btn primary"
+                  @click="launchNativeRemote(activeOutgoingForSelected)"
+                >
+                  打开客户端
+                </button>
+                <button
+                  type="button"
+                  class="ex-btn danger"
+                  @click="endOutgoingRemote"
+                >
+                  结束会话
+                </button>
+              </template>
+            </div>
+          </div>
+
+          <!-- 获批后展示一次性口令 -->
+          <div
+            v-if="activeOutgoingForSelected?.status === 'approved' && activeOutgoingForSelected.one_time_password"
+            class="ex-action-row"
+          >
+            <div>
+              <div style="font-weight: 600; font-size: 12px; color: #157a42">本次会话一次性口令（结束会话立即作废）</div>
+              <div class="ex-mono" style="font-size: 14px; font-weight: 700; letter-spacing: 1px">
+                {{ activeOutgoingForSelected.one_time_password }}
+              </div>
+            </div>
+            <button
+              type="button"
+              class="ex-btn"
+              @click="copyText(activeOutgoingForSelected.one_time_password || '', '已复制一次性口令')"
+            >
+              复制口令
+            </button>
+          </div>
+        </section>
+
+        <!-- 朋友设备底部操作：解除配对 -->
+        <section v-if="selectedDevice.isFriend && selectedDevice.routeId" class="ex-card">
+          <div class="ex-row-between">
+            <div>
+              <div class="ex-card-title">解除配对</div>
+              <div class="ex-hint">
+                解除后立即断开双向组网；若当前出口指向该设备，将自动回退为本机直连
+              </div>
+            </div>
+            <button
+              type="button"
+              class="ex-btn danger"
+              :disabled="unlinking"
+              @click="unlinkFriend(selectedDevice)"
+            >
+              {{ unlinking ? '解除中...' : '解除配对' }}
+            </button>
+          </div>
+        </section>
+      </template>
+    </main>
+
+    <!-- 弹窗 1：添加设备 / 好友配对 -->
+    <div v-if="showPairModal" class="ex-modal-mask" @click.self="showPairModal = false">
+      <div class="ex-modal">
+        <div class="ex-modal-head">
+          <span class="ex-modal-title">添加朋友的设备</span>
+          <button type="button" class="ex-modal-close" @click="showPairModal = false">×</button>
+        </div>
+
+        <div class="ex-hint">
+          输入对方左侧展示的 6 位配对码；对方同意后自动完成好友关系与双向组网（默认不开放公网出口）。
+        </div>
+
+        <div>
+          <div class="ex-field-label">6 位配对码</div>
+          <input
+            v-model="inputCode"
+            class="ex-input"
+            maxlength="12"
+            placeholder="例如：MTB 7K4"
+          />
+        </div>
+        <div>
+          <div class="ex-field-label">附言（可选）</div>
+          <input
+            v-model="inputMessage"
+            class="ex-input"
+            maxlength="80"
+            placeholder="例如：我是 Arthur 的 MacBook"
+          />
+        </div>
+        <div class="ex-row-between">
+          <span class="ex-hint">
+            主动关联额度：{{ pairingSettings.outbound_used }} / {{ pairingSettings.outbound_limit }}
+          </span>
+          <button
+            type="button"
+            class="ex-btn primary"
+            :disabled="submittingPair || !inputCode.trim() || !localDevice"
+            @click="submitPairingRequest"
+          >
+            {{ submittingPair ? '发送中...' : '发起配对请求' }}
+          </button>
+        </div>
+
+        <div style="border-top: 1px solid #e9edf4; padding-top: 12px; display: grid; gap: 8px">
+          <div class="ex-row-between">
+            <span style="font-weight: 700; font-size: 13px">待我确认的配对请求</span>
+            <span class="ex-hint">接受被动连接不消耗主动额度</span>
+          </div>
+          <div v-if="incomingRequests.length === 0" class="ex-hint">暂无待处理的入站配对请求</div>
+          <div v-for="req in incomingRequests" :key="String(req.id)" class="ex-req-item">
+            <div>
+              <div style="font-weight: 600; font-size: 13px">
+                {{ req.source_user_name || `用户 #${req.source_user_id}` }} ·
+                {{ req.source_node_name || `节点 #${req.source_node_id}` }}
+              </div>
+              <div class="ex-hint">
+                请求连接至 {{ req.target_node_name || `节点 #${req.target_node_id}` }}
+                <span v-if="req.request_message"> · “{{ req.request_message }}”</span>
+              </div>
+            </div>
+            <div class="ex-row">
+              <button
+                type="button"
+                class="ex-btn primary"
+                :disabled="respondingId === String(req.id)"
+                @click="respondPairing(req.id, 'accept')"
+              >
+                同意
+              </button>
+              <button
+                type="button"
+                class="ex-btn danger"
+                :disabled="respondingId === String(req.id)"
+                @click="respondPairing(req.id, 'reject')"
+              >
+                拒绝
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 弹窗 2：Agent 接入（MCP / CLI） -->
+    <div v-if="showMcpModal" class="ex-modal-mask" @click.self="showMcpModal = false">
+      <div class="ex-modal">
+        <div class="ex-modal-head">
+          <span class="ex-modal-title">Agent 接入（MCP / CLI）</span>
+          <button type="button" class="ex-modal-close" @click="showMcpModal = false">×</button>
+        </div>
+        <div class="ex-row-between">
+          <span class="ex-hint">mynetd 内置本地 MCP Server（127.0.0.1:8096/mcp），零依赖云端登录态</span>
+          <button type="button" class="ex-btn" :disabled="probingMcp" @click="probeMcp">
+            {{ probingMcp ? '探测中...' : mcpToolsCount !== null ? `已就绪 (${mcpToolsCount} 工具)` : '重新探测' }}
+          </button>
+        </div>
+        <div>
+          <div class="ex-row-between" style="margin-bottom: 6px">
+            <span class="ex-field-label" style="margin: 0">方式一：Streamable HTTP（推荐）</span>
+            <button type="button" class="ex-btn" @click="copyText(mcpHttpSnippet, '已复制 HTTP 配置')">
+              复制 JSON
+            </button>
+          </div>
+          <pre class="ex-pre">{{ mcpHttpSnippet }}</pre>
+        </div>
+        <div>
+          <div class="ex-row-between" style="margin-bottom: 6px">
+            <span class="ex-field-label" style="margin: 0">方式二：Stdio 桥接（Claude / Cursor 本地 CLI）</span>
+            <button type="button" class="ex-btn" @click="copyText(mcpStdioSnippet, '已复制 Stdio 配置')">
+              复制 JSON
+            </button>
+          </div>
+          <pre class="ex-pre">{{ mcpStdioSnippet }}</pre>
+        </div>
+      </div>
+    </div>
+
+    <!-- 弹窗 3：主动关联设置 -->
+    <div v-if="showSettingsModal" class="ex-modal-mask" @click.self="showSettingsModal = false">
+      <div class="ex-modal">
+        <div class="ex-modal-head">
+          <span class="ex-modal-title">主动关联设置</span>
+          <button type="button" class="ex-modal-close" @click="showSettingsModal = false">×</button>
+        </div>
+        <div class="ex-hint">
+          限制本账号可主动发起并保持的朋友设备数量；朋友主动连向你时接受不占此额度。
+        </div>
+        <div>
+          <div class="ex-field-label">
+            最多可主动关联朋友设备数（已用 {{ pairingSettings.outbound_used }}，平台上限 {{ pairingSettings.max_outbound_limit }}）
+          </div>
+          <input
+            v-model.number="editOutboundLimit"
+            type="number"
+            min="0"
+            :max="pairingSettings.max_outbound_limit"
+            class="ex-input"
+          />
+        </div>
+        <div class="ex-row-between">
+          <span class="ex-hint">仅影响新增主动配对，不影响已有连接</span>
+          <button type="button" class="ex-btn primary" :disabled="savingSettings" @click="savePairingSettings">
+            {{ savingSettings ? '保存中...' : '保存设置' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 弹窗 4：入站远程桌面 60 秒逐次审批（M4） -->
+    <div v-if="currentIncomingRemote" class="ex-modal-mask">
+      <div class="ex-modal">
+        <div class="ex-modal-head">
+          <span class="ex-modal-title">🖥️ 远程桌面访问请求</span>
+          <span class="ex-pill warn">剩余 {{ currentIncomingRemote.expires_in }}s</span>
+        </div>
+        <div style="font-size: 14px; line-height: 1.6">
+          <strong>{{ currentIncomingRemote.source_user_name || '对方用户' }}</strong>
+          （{{ currentIncomingRemote.source_node_name }}）请求远程访问你的设备
+          <strong>{{ currentIncomingRemote.target_node_name }}</strong>。
+        </div>
+        <div v-if="currentIncomingRemote.message" class="ex-hint">
+          附言：“{{ currentIncomingRemote.message }}”
+        </div>
+        <div class="ex-hint">
+          仅允许对方通过加密组网（{{ currentIncomingRemote.protocol.toUpperCase() }}:{{ currentIncomingRemote.port }}）建立本次会话，你可随时在顶部横幅一键断开。
+        </div>
+        <div class="ex-row-between">
+          <button
+            type="button"
+            class="ex-btn danger"
+            :disabled="respondingRemoteId === currentIncomingRemote.session_id"
+            @click="respondIncomingRemote(currentIncomingRemote, 'reject')"
+          >
+            拒绝
+          </button>
+          <button
+            type="button"
+            class="ex-btn primary"
+            :disabled="respondingRemoteId === currentIncomingRemote.session_id"
+            @click="respondIncomingRemote(currentIncomingRemote, 'approve')"
+          >
+            {{ respondingRemoteId === currentIncomingRemote.session_id ? '处理中...' : '同意本次访问' }}
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { useQuasar } from 'quasar'
+import { nodeService } from '../../services/node/nodeService'
+import { routesService } from '../../services/route/routesService'
+import { pairingService, type PairingRequestItem, type PairingSettings } from '../../services/pairing/pairingService'
+import {
+  peerSessionService,
+  type LocalShareConfig,
+  type RemoteDesktopSession,
+} from '../../services/peer/peerSessionService'
+import { localApi, localGatewayApi, localHttp } from '../../services/local/localApi'
+import { tokenManager } from '../../utils/tokenManager'
+import {
+  SERVICE_PACKS,
+  buildDesktopAddress,
+  buildMcpHttpSnippet,
+  buildMcpStdioSnippet,
+  buildShareAddress,
+  deviceEmoji,
+  formatCountdown,
+  formatPairingCode,
+  isLinuxOrRouter,
+  type ExtremeDevice,
+} from './extremePresets'
+import './extreme.css'
+
+const $q = useQuasar()
+const router = useRouter()
+
+const loading = ref(false)
+const cloudAuthMissing = ref(false)
+const devices = ref<ExtremeDevice[]>([])
+const deviceStatusMap = ref<Record<string, 'online' | 'waiting' | 'offline'>>({})
+const selectedId = ref('')
+const localNodeId = ref('')
+const localDriver = ref('')
+
+// Modals
+const showPairModal = ref(false)
+const showMcpModal = ref(false)
+const showSettingsModal = ref(false)
+
+// M3 Local & Peer Share state
+const shareConfig = ref<LocalShareConfig>({
+  enabled: false,
+  allow_friends: true,
+  path: '~/MyNet 共享',
+  share_name: 'MyNetShare',
+  username: 'mynetshare',
+  running: false,
+})
+const sharePathInput = ref('~/MyNet 共享')
+const shareAllowFriends = ref(true)
+const savingShareConfig = ref(false)
+const togglingShare = ref(false)
+const openingShare = ref(false)
+
+// M4 Remote Desktop state
+const requestingRemote = ref(false)
+const outgoingRemoteSession = ref<RemoteDesktopSession | null>(null)
+const outgoingRemoteCountdown = ref(0)
+const outgoingLaunchedId = ref('')
+const incomingRemotePending = ref<RemoteDesktopSession[]>([])
+const incomingRemoteActive = ref<RemoteDesktopSession[]>([])
+const respondingRemoteId = ref('')
+const endingRemoteId = ref('')
+
+// Exit & DNS split routing state
+const selectedExitPeer = ref('')
+const selectedExitLabel = ref('')
+const dnsSources = ref<string[]>(['peer', 'clean_public'])
+const selectedPackIds = ref<string[]>([])
+const customDomainsText = ref('')
+const accelRuntimeActive = ref(false)
+const accelStatusText = ref('未开启')
+const applyingExit = ref(false)
+const unlinking = ref(false)
+
+// UTC state
+const utcEnabled = ref(false)
+const utcRunning = ref(false)
+const togglingUtc = ref(false)
+
+// Pairing state
+const pairingCode = ref('')
+const codeCountdown = ref(0)
+const generatingCode = ref(false)
+const inputCode = ref('')
+const inputMessage = ref('')
+const submittingPair = ref(false)
+const respondingId = ref('')
+const incomingRequests = ref<PairingRequestItem[]>([])
+const pairingSettings = ref<PairingSettings>({
+  outbound_used: 0,
+  outbound_limit: 5,
+  max_outbound_limit: 20,
+})
+const editOutboundLimit = ref(5)
+const savingSettings = ref(false)
+
+// MCP probe state
+const probingMcp = ref(false)
+const mcpToolsCount = ref<number | null>(null)
+const mcpHttpSnippet = buildMcpHttpSnippet(8096)
+const mcpStdioSnippet = buildMcpStdioSnippet()
+
+let countdownTimer: ReturnType<typeof setInterval> | null = null
+let incomingRemoteTimer: ReturnType<typeof setInterval> | null = null
+let outgoingRemotePollTimer: ReturnType<typeof setInterval> | null = null
+let outgoingRemoteTickTimer: ReturnType<typeof setInterval> | null = null
+
+const currentIncomingRemote = computed(() => incomingRemotePending.value[0] || null)
+const activeOutgoingForSelected = computed(() => {
+  const s = outgoingRemoteSession.value
+  if (!s || !selectedDevice.value) return null
+  if (s.target_node_id !== selectedDevice.value.id) return null
+  if (s.status !== 'pending' && s.status !== 'approved') return null
+  return s
+})
+
+const sortedDevices = computed(() => {
+  const rank = (d: ExtremeDevice) => {
+    if (d.isLocal) return 0
+    const st = deviceStatusMap.value[d.id]
+    if (st === 'online' || d.online) return 1
+    if (st === 'waiting') return 2
+    return 3
+  }
+  return [...devices.value].sort((a, b) => rank(a) - rank(b))
+})
+const localDevice = computed(
+  () => sortedDevices.value.find((d) => d.isLocal) || sortedDevices.value[0] || null
+)
+const selectedDevice = computed(
+  () => devices.value.find((d) => d.id === selectedId.value) || localDevice.value
+)
+
+const exitCandidates = computed(() => {
+  const cands = devices.value.filter((d) => !d.isLocal && d.isExitCandidate)
+  // 若本机已配置了一个出口（例如未登录云端时从 localapi 读到），兜底展示在下拉框中，避免显示空白
+  if (selectedExitPeer.value && !cands.some((c) => c.id === selectedExitPeer.value)) {
+    const matched = devices.value.find((d) => d.id === selectedExitPeer.value)
+    if (matched) {
+      return [matched, ...cands]
+    }
+    return [
+      {
+        id: selectedExitPeer.value,
+        name: selectedExitLabel.value || `出口节点 ${selectedExitPeer.value}`,
+        vip: '',
+        os: 'linux',
+        online: true,
+        isLocal: false,
+        isFriend: false,
+        isExitCandidate: true,
+      },
+      ...cands,
+    ]
+  }
+  return cands
+})
+
+const shareAddress = computed(() => buildShareAddress(selectedDevice.value?.vip || ''))
+const desktopAddress = computed(() => buildDesktopAddress(selectedDevice.value?.vip || ''))
+
+const mergedDomains = computed(() => {
+  const set = new Set<string>()
+  for (const pack of SERVICE_PACKS) {
+    if (selectedPackIds.value.includes(pack.id)) {
+      for (const d of pack.domains) set.add(d)
+    }
+  }
+  const extra = customDomainsText.value
+    .split(/[\n,;\s]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+  for (const d of extra) set.add(d)
+  return Array.from(set)
+})
+
+function notify(message: string, type: 'positive' | 'negative' | 'info' = 'info') {
+  $q.notify({ message, type, position: 'top', timeout: 2400 })
+}
+
+async function copyText(text: string, okMsg: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    notify(okMsg, 'positive')
+  } catch {
+    notify('复制失败，请手动选中复制', 'negative')
+  }
+}
+
+function goCloudLogin() {
+  void router.push('/auth/login?redirect=/lite')
+}
+
+function selectDevice(id: string) {
+  selectedId.value = id
+}
+
+function togglePack(packId: string) {
+  if (selectedPackIds.value.includes(packId)) {
+    selectedPackIds.value = selectedPackIds.value.filter((id) => id !== packId)
+  } else {
+    selectedPackIds.value = [...selectedPackIds.value, packId]
+  }
+}
+
+function startCountdown(seconds: number) {
+  if (countdownTimer) clearInterval(countdownTimer)
+  codeCountdown.value = Math.max(0, Math.floor(seconds))
+  countdownTimer = setInterval(() => {
+    if (codeCountdown.value <= 1) {
+      codeCountdown.value = 0
+      pairingCode.value = ''
+      if (countdownTimer) {
+        clearInterval(countdownTimer)
+        countdownTimer = null
+      }
+      return
+    }
+    codeCountdown.value -= 1
+  }, 1000)
+}
+
+function resolveCloudStatusState(item: Record<string, unknown>): 'online' | 'waiting' | 'offline' {
+  const ns = item.node_status ?? item.status
+  if (ns === 2 || ns === '2' || ns === 'online' || item.is_online === true || item.online === true) {
+    return 'online'
+  }
+  if (ns === 1 || ns === '1' || ns === 'active' || ns === 'enabled') {
+    return 'waiting'
+  }
+  return 'offline'
+}
+
+function deviceDotClass(dev: ExtremeDevice): string {
+  if (dev.isLocal) return dev.online ? 'online' : 'offline'
+  const st = deviceStatusMap.value[dev.id]
+  if (st) return st
+  return dev.online ? 'online' : 'offline'
+}
+
+function deviceStatusText(dev: ExtremeDevice): string {
+  const st = deviceDotClass(dev)
+  if (st === 'online') return '在线'
+  if (st === 'waiting') return '待连接'
+  return '离线'
+}
+
+function formatPlatform(raw: string): string {
+  const s = (raw || '').toLowerCase()
+  if (s === 'darwin' || s.includes('mac')) return 'macOS'
+  if (s.includes('win')) return 'Windows'
+  if (s.includes('openwrt')) return 'OpenWrt'
+  if (s.includes('linux')) return 'Linux'
+  return raw
+}
+
+/**
+ * 第一层：无条件从本机 localapi 组装本机节点与已组网对端，
+ * 确保即使未登录云端 JWT，本机节点、VIP、在线态与当前出口也 100% 真实可见。
+ */
+async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
+  const map = new Map<string, ExtremeDevice>()
+
+  const [nodeStatusRes, identityRes, capRes, accRes, utcRes, shareRes] = await Promise.allSettled([
+    localGatewayApi.getNodeStatus(),
+    localHttp.get('/config/identity'),
+    localApi.getCapabilities(),
+    localApi.getAccelerationStatus(),
+    localApi.getUtcStatus(),
+    peerSessionService.getLocalShareConfig(),
+  ])
+
+  let identityName = ''
+  if (identityRes.status === 'fulfilled') {
+    const raw = (identityRes.value.data as { data?: { node_name?: string; node_id?: string } })?.data
+    identityName = String(raw?.node_name || '')
+    if (!localNodeId.value && raw?.node_id) {
+      localNodeId.value = String(raw.node_id)
+    }
+  }
+
+  let localPlatform = ''
+  if (capRes.status === 'fulfilled') {
+    localPlatform = formatPlatform(capRes.value.platform || '')
+  }
+
+  if (nodeStatusRes.status === 'fulfilled') {
+    const ns = nodeStatusRes.value
+    const id = String(ns.node_id || localNodeId.value || '')
+    if (id) localNodeId.value = id
+    localDriver.value = ns.driver === 'wireguard' ? 'WireGuard' : ns.driver ? 'OpenGNB' : ''
+    const online = ns.state === 'RUNNING' || ns.tun_up === true || ns.process_up === true
+    if (id || ns.overlay_ip) {
+      const devId = id || 'local-node'
+      map.set(devId, {
+        id: devId,
+        name: identityName || `本机节点 ${id ? id.slice(-4) : ''}`.trim(),
+        vip: String(ns.overlay_ip || ''),
+        os: localPlatform || '本机',
+        online,
+        isLocal: true,
+        isFriend: false,
+        isExitCandidate: isLinuxOrRouter(localPlatform),
+      })
+    }
+
+    // 同步本机已知对端（先读名字缓存）
+    const peers = (ns.peers || []).filter((p) => !p.is_self && p.node_id)
+    if (peers.length > 0) {
+      let peerNames: Record<string, string> = {}
+      try {
+        const res = await localApi.getNodeNames(peers.map((p) => String(p.node_id)))
+        peerNames = res.names || {}
+      } catch {
+        /* 无缓存时回退 peer.node_name / node_id */
+      }
+      for (const p of peers) {
+        const pid = String(p.node_id)
+        if (!pid || map.has(pid)) continue
+        const pName = peerNames[pid] || p.node_name || `节点 ${pid.slice(-4)}`
+        map.set(pid, {
+          id: pid,
+          name: pName,
+          vip: String(p.overlay || ''),
+          os: '',
+          online: !!p.routed,
+          isLocal: false,
+          isFriend: false,
+          isExitCandidate: false,
+        })
+      }
+    }
+  }
+
+  if (accRes.status === 'fulfilled') {
+    const acc = accRes.value
+    selectedExitPeer.value = acc.exit_peer || ''
+    selectedExitLabel.value = acc.exit_label || ''
+    if (Array.isArray(acc.dns_sources) && acc.dns_sources.length > 0) {
+      dnsSources.value = acc.dns_sources
+    }
+    accelRuntimeActive.value = !!acc.runtime?.active
+    accelStatusText.value = acc.message || (acc.enabled ? '已启用' : '未开启')
+    if (Array.isArray(acc.custom_domains) && acc.custom_domains.length > 0) {
+      const packDomainSet = new Set(SERVICE_PACKS.flatMap((p) => p.domains))
+      const matchedPacks = SERVICE_PACKS.filter((p) =>
+        p.domains.every((d) => acc.custom_domains!.includes(d))
+      ).map((p) => p.id)
+      selectedPackIds.value = matchedPacks
+      const extras = acc.custom_domains.filter((d) => !packDomainSet.has(d))
+      customDomainsText.value = extras.join('\n')
+    }
+  }
+
+  if (utcRes.status === 'fulfilled') {
+    utcEnabled.value = !!utcRes.value.enabled
+    utcRunning.value = !!utcRes.value.running
+  }
+
+  if (shareRes.status === 'fulfilled' && shareRes.value) {
+    shareConfig.value = shareRes.value
+    sharePathInput.value = shareRes.value.path || '~/MyNet 共享'
+    shareAllowFriends.value = shareRes.value.allow_friends !== false
+  }
+
+  return map
+}
+
+/**
+ * 第二层：若已登录云端，叠加完整自有设备、朋友设备、OS/出口资格与配对请求。
+ */
+async function mergeCloudLayer(map: Map<string, ExtremeDevice>) {
+  if (!tokenManager.getAccessToken()) {
+    cloudAuthMissing.value = true
+    return
+  }
+
+  const [nodesRes, routesRes, reqRes, setRes] = await Promise.allSettled([
+    nodeService.getNodes({ per_page: 100 }, true),
+    routesService.getOverview(),
+    pairingService.listRequests(),
+    pairingService.getSettings(),
+  ])
+
+  const anyCloudOk =
+    nodesRes.status === 'fulfilled' ||
+    routesRes.status === 'fulfilled' ||
+    reqRes.status === 'fulfilled'
+  cloudAuthMissing.value = !anyCloudOk
+
+  const ownNodeIds = new Set<string>()
+  if (localNodeId.value) ownNodeIds.add(localNodeId.value)
+
+  if (nodesRes.status === 'fulfilled') {
+    const raw = nodesRes.value as unknown as { data?: { nodes?: unknown[]; data?: unknown[] } | unknown[] }
+    const arr = Array.isArray(raw.data)
+      ? raw.data
+      : Array.isArray((raw.data as { nodes?: unknown[] })?.nodes)
+        ? (raw.data as { nodes: unknown[] }).nodes
+        : Array.isArray((raw.data as { data?: unknown[] })?.data)
+          ? (raw.data as { data: unknown[] }).data
+          : []
+
+    for (const item of arr as Record<string, unknown>[]) {
+      const id = String(item.node_id ?? item.id ?? '')
+      if (!id) continue
+      ownNodeIds.add(id)
+      const existing = map.get(id)
+      const os = formatPlatform(String(item.os_type ?? item.os ?? item.platform ?? existing?.os ?? ''))
+      const isLocal = existing?.isLocal || (localNodeId.value !== '' && id === localNodeId.value)
+      const st = resolveCloudStatusState(item)
+      deviceStatusMap.value[id] = isLocal && existing?.online ? 'online' : st
+      map.set(id, {
+        id,
+        name: String(item.node_name ?? item.name ?? existing?.name ?? `节点 ${id}`),
+        // 本机实时 VIP / 在线态优先于云端心跳
+        vip: existing?.vip || String(item.virtual_ip ?? item.vip ?? item.ip ?? ''),
+        os,
+        online: isLocal && existing ? existing.online : st === 'online',
+        isLocal,
+        isFriend: false,
+        isExitCandidate: isLinuxOrRouter(os),
+      })
+    }
+  }
+
+  if (routesRes.status === 'fulfilled') {
+    const ov = routesRes.value as unknown as {
+      active_routes?: Record<string, unknown>[]
+      routes?: Record<string, unknown>[]
+    }
+    const routes = ov.active_routes || ov.routes || []
+    for (const r of routes) {
+      const targetId = String(r.target_node_id ?? r.peer_node_id ?? '')
+      const sourceId = String(r.source_node_id ?? '')
+      const peerId = targetId && targetId !== localNodeId.value ? targetId : sourceId
+      if (!peerId) continue
+      const existing = map.get(peerId)
+      const owner = String(r.peer_user_name ?? r.target_user_name ?? r.owner_name ?? '')
+      const isCrossUser =
+        r.is_friend === true ||
+        owner !== '' ||
+        (ownNodeIds.size > 0 && !ownNodeIds.has(peerId))
+      if (existing && !existing.isFriend && !isCrossUser) continue
+
+      const os = formatPlatform(String(r.peer_os ?? r.target_os ?? r.os ?? existing?.os ?? ''))
+      const routeId = String(r.id ?? r.route_id ?? '')
+      const st = resolveCloudStatusState(r)
+      if (!deviceStatusMap.value[peerId]) {
+        deviceStatusMap.value[peerId] = st
+      }
+      map.set(peerId, {
+        id: peerId,
+        name: String(r.peer_node_name ?? r.target_node_name ?? existing?.name ?? `节点 ${peerId}`),
+        vip: existing?.vip || String(r.peer_virtual_ip ?? r.target_virtual_ip ?? r.virtual_ip ?? ''),
+        os,
+        online: st === 'online' || !!existing?.online,
+        isLocal: false,
+        isFriend: isCrossUser,
+        isExitCandidate: isLinuxOrRouter(os) && r.allow_exit !== false,
+        ...(owner ? { ownerName: owner } : {}),
+        ...(routeId ? { routeId } : {}),
+      })
+    }
+  }
+
+  if (reqRes.status === 'fulfilled') {
+    incomingRequests.value = (reqRes.value.incoming || []).filter((r) => r.status === 'pending')
+  }
+  if (setRes.status === 'fulfilled') {
+    pairingSettings.value = setRes.value
+    editOutboundLimit.value = setRes.value.outbound_limit
+  }
+}
+
+async function refreshAll() {
+  loading.value = true
+  try {
+    const map = await loadLocalLayer()
+    await mergeCloudLayer(map)
+    const list = Array.from(map.values())
+    devices.value = list
+    if (!selectedId.value || !list.some((d) => d.id === selectedId.value)) {
+      selectedId.value = localDevice.value?.id || list[0]?.id || ''
+    }
+  } finally {
+    loading.value = false
+  }
+}
+
+async function applyExitConfig() {
+  applyingExit.value = true
+  try {
+    const enabled = selectedExitPeer.value !== ''
+    await localApi.putAcceleration({
+      enabled,
+      dns_enabled: enabled,
+      dns_sources: dnsSources.value,
+      exit_peer: selectedExitPeer.value,
+      custom_domains: mergedDomains.value,
+    })
+    await localApi.applyAcceleration()
+    await refreshAll()
+    notify(enabled ? '出口与分流规则已生效' : '已切换回本机直连', 'positive')
+  } catch (err) {
+    notify(err instanceof Error ? err.message : '应用出口配置失败', 'negative')
+  } finally {
+    applyingExit.value = false
+  }
+}
+
+async function toggleUtc() {
+  togglingUtc.value = true
+  try {
+    const next = !utcEnabled.value
+    const res = await localApi.putUtcAcceleration(next)
+    utcEnabled.value = !!res.enabled
+    utcRunning.value = !!res.running
+    notify(next ? '已开启本机 UTC 加速' : '已关闭本机 UTC 加速', 'positive')
+  } catch (err) {
+    notify(err instanceof Error ? err.message : '切换 UTC 加速失败', 'negative')
+  } finally {
+    togglingUtc.value = false
+  }
+}
+
+function clearOutgoingRemoteTimers() {
+  if (outgoingRemotePollTimer) {
+    clearInterval(outgoingRemotePollTimer)
+    outgoingRemotePollTimer = null
+  }
+  if (outgoingRemoteTickTimer) {
+    clearInterval(outgoingRemoteTickTimer)
+    outgoingRemoteTickTimer = null
+  }
+}
+
+async function saveShareConfig() {
+  savingShareConfig.value = true
+  try {
+    const res = await peerSessionService.updateLocalShareConfig({
+      path: sharePathInput.value.trim() || '~/MyNet 共享',
+      allow_friends: shareAllowFriends.value,
+    })
+    if (res) {
+      shareConfig.value = res
+      sharePathInput.value = res.path || sharePathInput.value
+      shareAllowFriends.value = res.allow_friends !== false
+    }
+    notify('共享目录配置已保存', 'positive')
+  } catch (err) {
+    notify(err instanceof Error ? err.message : '保存共享目录配置失败', 'negative')
+  } finally {
+    savingShareConfig.value = false
+  }
+}
+
+async function toggleShareServe() {
+  const action = shareConfig.value.running ? 'stop' : 'start'
+  togglingShare.value = true
+  try {
+    const res = await peerSessionService.toggleLocalShareServe(
+      action,
+      action === 'start' ? localDevice.value?.vip : undefined
+    )
+    if (res) {
+      shareConfig.value = res
+    }
+    notify(action === 'start' ? '本机共享文件夹已开启' : '本机共享文件夹已停止', 'positive')
+  } catch (err: unknown) {
+    const errData = (err as { response?: { data?: { message?: string; data?: LocalShareConfig } } })
+      ?.response?.data
+    if (errData?.data) {
+      shareConfig.value = errData.data
+    }
+    notify(errData?.message || (err instanceof Error ? err.message : '操作共享服务失败'), 'negative')
+  } finally {
+    togglingShare.value = false
+  }
+}
+
+async function openPeerShare() {
+  if (!selectedDevice.value?.vip) return
+  openingShare.value = true
+  try {
+    let vip = selectedDevice.value.vip
+    let shareName = 'MyNetShare'
+    let username = 'mynetshare'
+
+    if (!cloudAuthMissing.value && localDevice.value?.id && selectedDevice.value.id !== localDevice.value.id) {
+      const session = await peerSessionService.openShare({
+        source_node_id: localDevice.value.id,
+        target_node_id: selectedDevice.value.id,
+      })
+      vip = session.vip || vip
+      shareName = session.share_name || shareName
+      username = session.username || username
+    }
+
+    await peerSessionService.mountPeerShare({
+      vip,
+      share_name: shareName,
+      username,
+    })
+    notify('已拉起系统文件管理器连接共享目录', 'positive')
+  } catch (err) {
+    await copyText(shareAddress.value, '原生挂载未就绪，已复制 SMB 地址供手动连接')
+    if (err instanceof Error && err.message) {
+      notify(err.message, 'info')
+    }
+  } finally {
+    openingShare.value = false
+  }
+}
+
+async function launchNativeRemote(session: RemoteDesktopSession) {
+  try {
+    await peerSessionService.openNativeRemoteDesktop({
+      vip: session.vip,
+      port: session.port,
+      protocol: session.protocol,
+    })
+    notify(`已拉起原生远程桌面客户端（${session.protocol.toUpperCase()}）`, 'positive')
+  } catch {
+    const addr = `${session.protocol}://${session.vip}:${session.port}`
+    await copyText(addr, '未能自动拉起客户端，已复制连接地址')
+  }
+}
+
+function startOutgoingRemotePolling(session: RemoteDesktopSession) {
+  clearOutgoingRemoteTimers()
+  outgoingRemoteCountdown.value = Math.max(0, session.expires_in || 60)
+
+  outgoingRemoteTickTimer = setInterval(() => {
+    if (outgoingRemoteCountdown.value > 0) {
+      outgoingRemoteCountdown.value -= 1
+    }
+  }, 1000)
+
+  outgoingRemotePollTimer = setInterval(() => {
+    void pollOutgoingRemoteSession(session.session_id)
+  }, 2000)
+}
+
+async function pollOutgoingRemoteSession(sessionId: string) {
+  try {
+    const latest = await peerSessionService.getRemoteDesktopSession(sessionId)
+    outgoingRemoteSession.value = latest
+    if (latest.status === 'pending') {
+      outgoingRemoteCountdown.value = Math.max(0, latest.expires_in || 0)
+      return
+    }
+    clearOutgoingRemoteTimers()
+    if (latest.status === 'approved') {
+      if (outgoingLaunchedId.value !== latest.session_id) {
+        outgoingLaunchedId.value = latest.session_id
+        notify('对方已同意远程桌面访问，正在打开客户端', 'positive')
+        await launchNativeRemote(latest)
+      }
+    } else if (latest.status === 'rejected') {
+      notify(latest.reject_reason || '对方已拒绝本次远程桌面访问', 'negative')
+      outgoingRemoteSession.value = null
+    } else if (latest.status === 'expired') {
+      notify('远程桌面申请已超时（60 秒未确认）', 'info')
+      outgoingRemoteSession.value = null
+    } else if (latest.status === 'ended') {
+      notify('远程桌面会话已结束', 'info')
+      outgoingRemoteSession.value = null
+    }
+  } catch {
+    /* 轮询瞬时失败忽略，等待下次重试 */
+  }
+}
+
+async function openPeerDesktop() {
+  if (!selectedDevice.value?.vip) return
+  if (cloudAuthMissing.value || !localDevice.value?.id) {
+    notify('请先登录云端账号后再发起远程桌面审批', 'info')
+    return
+  }
+  requestingRemote.value = true
+  try {
+    const session = await peerSessionService.requestRemoteDesktop({
+      source_node_id: localDevice.value.id,
+      target_node_id: selectedDevice.value.id,
+    })
+    outgoingRemoteSession.value = session
+    outgoingLaunchedId.value = ''
+    startOutgoingRemotePolling(session)
+    notify('远程桌面申请已发送，等待对方 60 秒内确认', 'positive')
+  } catch (err: unknown) {
+    const msg =
+      (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+      (err instanceof Error ? err.message : '发起远程桌面申请失败')
+    notify(msg, 'negative')
+  } finally {
+    requestingRemote.value = false
+  }
+}
+
+async function endOutgoingRemote() {
+  const s = outgoingRemoteSession.value
+  clearOutgoingRemoteTimers()
+  outgoingRemoteSession.value = null
+  outgoingLaunchedId.value = ''
+  if (!s) return
+  try {
+    await peerSessionService.respondRemoteDesktop(s.session_id, 'end')
+    notify('远程桌面会话已结束', 'info')
+  } catch {
+    /* 已过期或已结束忽略 */
+  }
+}
+
+async function pollIncomingRemote() {
+  if (!tokenManager.getAccessToken()) return
+  try {
+    const res = await peerSessionService.listIncomingRemote()
+    incomingRemotePending.value = res.pending || []
+    incomingRemoteActive.value = res.active || []
+  } catch {
+    /* 静默忽略轮询异常 */
+  }
+}
+
+async function respondIncomingRemote(session: RemoteDesktopSession, action: 'approve' | 'reject') {
+  respondingRemoteId.value = session.session_id
+  try {
+    if (action === 'approve') {
+      try {
+        const localRes = await peerSessionService.startLocalRemoteDesktop({
+          peer_vip: session.source_vip,
+          session_id: session.session_id,
+          port: session.port,
+        })
+        if (localRes?.guidance) {
+          notify(localRes.guidance, 'info')
+        }
+      } catch (localErr: unknown) {
+        const guidance = (
+          localErr as { response?: { data?: { data?: { guidance?: string }; message?: string } } }
+        )?.response?.data?.data?.guidance
+        if (guidance) {
+          notify(guidance, 'info')
+        }
+      }
+    }
+    await peerSessionService.respondRemoteDesktop(session.session_id, action)
+    notify(action === 'approve' ? '已同意本次远程桌面访问' : '已拒绝该远程桌面请求', 'positive')
+    await pollIncomingRemote()
+  } catch (err) {
+    notify(err instanceof Error ? err.message : '处理远程桌面请求失败', 'negative')
+  } finally {
+    respondingRemoteId.value = ''
+  }
+}
+
+async function forceStopIncomingRemote(session: RemoteDesktopSession) {
+  endingRemoteId.value = session.session_id
+  try {
+    try {
+      await peerSessionService.stopLocalRemoteDesktop(session.session_id)
+    } catch {
+      /* 本机停止失败仍继续吊销云端会话 */
+    }
+    await peerSessionService.respondRemoteDesktop(session.session_id, 'end')
+    notify('已强制结束远程桌面会话并收回一次性口令', 'positive')
+    await pollIncomingRemote()
+  } catch (err) {
+    notify(err instanceof Error ? err.message : '断开远程桌面会话失败', 'negative')
+  } finally {
+    endingRemoteId.value = ''
+  }
+}
+
+async function unlinkFriend(dev: ExtremeDevice) {
+  if (!dev.routeId) return
+  unlinking.value = true
+  try {
+    await routesService.disconnectRoute(dev.routeId)
+    if (selectedExitPeer.value === dev.id) {
+      selectedExitPeer.value = ''
+      try {
+        await localApi.putAcceleration({
+          enabled: false,
+          dns_enabled: false,
+          dns_sources: dnsSources.value,
+          exit_peer: '',
+          custom_domains: mergedDomains.value,
+        })
+        await localApi.applyAcceleration()
+      } catch {
+        /* 出口自动回退失败不阻断解绑 */
+      }
+    }
+    notify(`已解除与 ${dev.name} 的好友连接`, 'positive')
+    await refreshAll()
+  } catch (err) {
+    notify(err instanceof Error ? err.message : '解除连接失败', 'negative')
+  } finally {
+    unlinking.value = false
+  }
+}
+
+async function generateCode(renew: boolean) {
+  if (!localDevice.value) return
+  if (cloudAuthMissing.value) {
+    notify('请先登录云端账号后再生成配对码', 'info')
+    return
+  }
+  generatingCode.value = true
+  try {
+    const res = await pairingService.createCode(localDevice.value.id, renew)
+    pairingCode.value = res.code
+    startCountdown(res.expires_in || 300)
+    notify('配对码已生成（5 分钟有效）', 'positive')
+  } catch (err) {
+    notify(err instanceof Error ? err.message : '生成配对码失败', 'negative')
+  } finally {
+    generatingCode.value = false
+  }
+}
+
+async function submitPairingRequest() {
+  if (!localDevice.value || !inputCode.value.trim()) return
+  submittingPair.value = true
+  try {
+    const cleanCode = inputCode.value.replace(/\s+/g, '')
+    await pairingService.createRequest({
+      code: cleanCode,
+      source_node_id: localDevice.value.id,
+      ...(inputMessage.value.trim() ? { message: inputMessage.value.trim() } : {}),
+    })
+    inputCode.value = ''
+    inputMessage.value = ''
+    notify('配对请求已发送，等待对方确认', 'positive')
+    await refreshAll()
+  } catch (err) {
+    notify(err instanceof Error ? err.message : '发送配对请求失败', 'negative')
+  } finally {
+    submittingPair.value = false
+  }
+}
+
+async function respondPairing(reqId: string | number, action: 'accept' | 'reject') {
+  respondingId.value = String(reqId)
+  try {
+    await pairingService.respondRequest(reqId, action)
+    notify(action === 'accept' ? '已同意连接，节点即将互通' : '已拒绝该配对请求', 'positive')
+    await refreshAll()
+  } catch (err) {
+    notify(err instanceof Error ? err.message : '处理配对请求失败', 'negative')
+  } finally {
+    respondingId.value = ''
+  }
+}
+
+async function savePairingSettings() {
+  savingSettings.value = true
+  try {
+    const res = await pairingService.updateSettings(editOutboundLimit.value)
+    pairingSettings.value = res
+    showSettingsModal.value = false
+    notify('主动关联配额已更新', 'positive')
+  } catch (err) {
+    notify(err instanceof Error ? err.message : '保存设置失败', 'negative')
+  } finally {
+    savingSettings.value = false
+  }
+}
+
+async function openMcpModal() {
+  showMcpModal.value = true
+  if (mcpToolsCount.value === null) {
+    await probeMcp()
+  }
+}
+
+async function probeMcp() {
+  probingMcp.value = true
+  try {
+    const base = (localHttp.defaults.baseURL || '/api/v1').replace(/\/api\/v1\/?$/, '')
+    const url = `${base}/mcp`
+    const res = await localHttp.post(
+      url,
+      { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
+      { baseURL: '', timeout: 8000 }
+    )
+    const tools = (res.data as { result?: { tools?: unknown[] } })?.result?.tools
+    if (Array.isArray(tools)) {
+      mcpToolsCount.value = tools.length
+    }
+  } catch {
+    mcpToolsCount.value = null
+  } finally {
+    probingMcp.value = false
+  }
+}
+
+onMounted(() => {
+  void refreshAll()
+  void probeMcp()
+  void pollIncomingRemote()
+  incomingRemoteTimer = setInterval(() => {
+    void pollIncomingRemote()
+  }, 5000)
+})
+
+onBeforeUnmount(() => {
+  if (countdownTimer) clearInterval(countdownTimer)
+  if (incomingRemoteTimer) clearInterval(incomingRemoteTimer)
+  clearOutgoingRemoteTimers()
+})
+</script>

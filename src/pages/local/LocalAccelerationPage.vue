@@ -37,7 +37,7 @@
     <AppNoticeBanner
       v-else-if="!draft.dns_enabled"
       tone="warn"
-      message="域名加速已开启，但 DNS 接管未开启：当前仅按出口/路由转发，不做域名钉扎。"
+      message="域名加速已开启，但 DNS 接管未开启：当前仅按出口/路由转发，不做域名加速。"
     />
 
     <MynetAsyncState :state="store.uiState" :error="store.error" @retry="onRefreshAll">
@@ -265,51 +265,73 @@
       </template>
     </AppSideDrawer>
 
-    <!-- 第 2 层：域名三名单管理 Modal -->
+    <!-- 第 2 层：域名清单管理 Modal -->
     <q-dialog v-model="domainsModalOpen">
       <div class="domains-modal">
         <div class="domains-modal__head">
           <div>
             <h2 class="domains-modal__title">管理域名清单</h2>
-            <div class="domains-modal__sub">云端预定义只读生效，本机三名单按「拦截 &gt; 直连 &gt; 加速」叠加。</div>
+            <div class="domains-modal__sub">
+              {{ domainExpertMode
+                ? '云端预定义只读生效，本机三名单按「拦截 > 直连 > 加速」叠加。'
+                : '按服务商一键管理国外 AI 与开发工具加速，已默认由云端清单覆盖（不含敏感站点）。' }}
+            </div>
           </div>
-          <button
-            type="button"
-            class="ui-btn ui-btn--ghost domains-modal__close"
-            aria-label="关闭"
-            @click="domainsModalOpen = false"
-          >
-            <q-icon name="close" size="18px" />
-          </button>
+          <div class="domains-modal__head-actions">
+            <q-toggle
+              v-model="domainExpertMode"
+              class="ui-accent-toggle domains-modal__expert-toggle"
+              dense
+              label="专家模式"
+              :disable="savingDomains"
+            />
+            <button
+              type="button"
+              class="ui-btn ui-btn--ghost domains-modal__close"
+              aria-label="关闭"
+              @click="domainsModalOpen = false"
+            >
+              <q-icon name="close" size="18px" />
+            </button>
+          </div>
         </div>
 
         <div class="domains-modal__bar">
           <div class="ui-segmented">
             <button
               type="button"
-              :class="{ 'is-active': domainTab === 'accel' }"
-              @click="domainTab = 'accel'"
+              :class="{ 'is-active': domainTab === 'presets' }"
+              @click="domainTab = 'presets'"
             >
-              加速名单（{{ draft.custom_domains.length }}）
+              AI 与开发加速（{{ enabledPresetCount }}/{{ AI_DOMAIN_PRESETS.length }}）
             </button>
-            <button
-              type="button"
-              :class="{ 'is-active': domainTab === 'direct' }"
-              @click="domainTab = 'direct'"
-            >
-              直连名单（{{ localDirectCount }}）
-            </button>
-            <button
-              type="button"
-              :class="{ 'is-active': domainTab === 'block' }"
-              @click="domainTab = 'block'"
-            >
-              拦截名单（{{ localBlockedCount }}）
-            </button>
+            <template v-if="domainExpertMode">
+              <button
+                type="button"
+                :class="{ 'is-active': domainTab === 'accel' }"
+                @click="domainTab = 'accel'"
+              >
+                加速名单（{{ draft.custom_domains.length }}）
+              </button>
+              <button
+                type="button"
+                :class="{ 'is-active': domainTab === 'direct' }"
+                @click="domainTab = 'direct'"
+              >
+                直连名单（{{ localDirectCount }}）
+              </button>
+              <button
+                type="button"
+                :class="{ 'is-active': domainTab === 'block' }"
+                @click="domainTab = 'block'"
+              >
+                拦截名单（{{ localBlockedCount }}）
+              </button>
+            </template>
           </div>
 
           <button
-            v-if="domainTab === 'accel'"
+            v-if="domainTab === 'presets' || domainTab === 'accel'"
             type="button"
             class="ui-btn ui-btn--outline ui-btn--sm"
             :disabled="refreshingDomains"
@@ -321,8 +343,74 @@
         </div>
 
         <div class="domains-modal__body">
-          <!-- 加速名单 -->
-          <div v-if="domainTab === 'accel'" class="domains-grid">
+          <!-- 默认 Tab：AI 与开发加速 -->
+          <div v-if="domainTab === 'presets'" class="presets-pane">
+            <div class="presets-toolbar">
+              <div class="presets-cats">
+                <button
+                  type="button"
+                  class="presets-cat-btn"
+                  :class="{ 'is-active': presetCategory === 'all' }"
+                  @click="presetCategory = 'all'"
+                >
+                  全部（{{ AI_DOMAIN_PRESETS.length }}）
+                </button>
+                <button
+                  v-for="cat in AI_PRESET_CATEGORIES"
+                  :key="cat.id"
+                  type="button"
+                  class="presets-cat-btn"
+                  :class="{ 'is-active': presetCategory === cat.id }"
+                  @click="presetCategory = cat.id"
+                >
+                  {{ cat.label }}
+                </button>
+              </div>
+              <q-input
+                v-model="presetSearch"
+                dense
+                outlined
+                clearable
+                placeholder="筛选服务商或域名…"
+                class="presets-search"
+              />
+            </div>
+
+            <div v-if="filteredPresets.length" class="presets-grid">
+              <div
+                v-for="preset in filteredPresets"
+                :key="preset.id"
+                class="preset-card"
+                :class="{ 'is-enabled': presetEnabledMap[preset.id] }"
+              >
+                <div class="preset-card__info">
+                  <div class="preset-card__title-row">
+                    <span class="preset-card__name">{{ preset.name }}</span>
+                    <span
+                      class="ui-pill"
+                      :class="(presetCoverageMap[preset.id]?.covered ?? 0) >= preset.domains.length ? 'ui-pill--ok' : 'ui-pill--muted'"
+                    >
+                      {{ (presetCoverageMap[preset.id]?.covered ?? 0) >= preset.domains.length
+                        ? `云端已覆盖 · ${preset.domains.length} 域`
+                        : `云端 ${presetCoverageMap[preset.id]?.covered ?? 0}/${preset.domains.length} 域` }}
+                    </span>
+                  </div>
+                  <div class="preset-card__sub ui-mono">{{ preset.subtitle }}</div>
+                </div>
+                <q-toggle
+                  :model-value="!!presetEnabledMap[preset.id]"
+                  class="ui-accent-toggle"
+                  dense
+                  :disable="savingDomains"
+                  @update:model-value="(v) => onTogglePreset(preset, !!v)"
+                />
+              </div>
+            </div>
+            <div v-else class="presets-empty">未找到匹配的 AI 或开发工具服务。</div>
+          </div>
+
+          <!-- 加速名单（专家模式） -->
+          <div v-else-if="domainTab === 'accel'" class="domains-grid">
             <div class="domains-col">
               <div class="domains-col__label">本机自定义加速（每行一个域名）</div>
               <q-input
@@ -428,7 +516,11 @@
         </div>
 
         <div class="domains-modal__foot">
-          <span class="drawer-foot-hint">保存后立即同步本机规则并重载域名加速</span>
+          <span class="drawer-foot-hint">
+            {{ domainTab === 'presets'
+              ? `已开启 ${enabledPresetCount} / ${AI_DOMAIN_PRESETS.length} 项服务 · 保存后立即同步并生效`
+              : '保存后立即同步本机规则并重载域名加速' }}
+          </span>
           <div class="drawer-foot-actions">
             <button
               type="button"
@@ -445,7 +537,7 @@
               @click="onSaveDomainsModal"
             >
               <q-spinner v-if="savingDomains" size="14px" color="white" />
-              <span>保存当前名单</span>
+              <span>{{ domainTab === 'presets' ? '保存并生效' : '保存当前名单' }}</span>
             </button>
           </div>
         </div>
@@ -456,9 +548,18 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useQuasar } from 'quasar'
+import { LocalStorage, useQuasar } from 'quasar'
 import { mergePersistedNames, loadPersistedNames, peerDisplayName, type NodeNameSource } from '../../utils/nodeDisplay'
 import { formatExitNodeDetail, formatExitNodeLine, exitNodeTone } from '../../utils/exitProbe'
+import {
+  AI_DOMAIN_PRESETS,
+  AI_PRESET_CATEGORIES,
+  isPresetEnabled,
+  presetCloudCoverage,
+  togglePresetDomains,
+  type AiDomainPreset,
+  type AiPresetCategoryId
+} from '../../utils/aiDomainPresets'
 import { useExperienceStore } from '../../stores/experience'
 import { localApi, localGatewayApi } from '../../services/local/localApi'
 import type { AccelerationConfig, LocalPeer } from '../../types/local'
@@ -469,6 +570,8 @@ import AppSettingRow from '../../components/ui/AppSettingRow.vue'
 import AppNoticeBanner from '../../components/ui/AppNoticeBanner.vue'
 import AppPickerDialog, { type PickerOption } from '../../components/ui/AppPickerDialog.vue'
 import AppSideDrawer from '../../components/ui/AppSideDrawer.vue'
+
+const DOMAIN_EXPERT_MODE_KEY = 'mynet_domain_expert_mode'
 
 const $q = useQuasar()
 const store = useExperienceStore()
@@ -490,7 +593,10 @@ const peerList = ref<LocalPeer[]>([])
 const nodeNames = ref<NodeNameSource>({})
 const cloudDomains = ref<string[]>([])
 const cloudSearch = ref('')
-const domainTab = ref<'accel' | 'direct' | 'block'>('accel')
+const domainExpertMode = ref<boolean>(LocalStorage.getItem<boolean>(DOMAIN_EXPERT_MODE_KEY) ?? false)
+const domainTab = ref<'presets' | 'accel' | 'direct' | 'block'>('presets')
+const presetCategory = ref<'all' | AiPresetCategoryId>('all')
+const presetSearch = ref('')
 const blockedText = ref('')
 const cloudDirect = ref<string[]>([])
 const cloudDirectSearch = ref('')
@@ -631,6 +737,62 @@ const cloudDirectBox = computed(() => {
   const q = cloudDirectSearch.value.trim().toLowerCase()
   if (!q) return cloudDirect.value.join('\n')
   return cloudDirect.value.filter((d) => d.toLowerCase().includes(q)).join('\n')
+})
+
+const customDirectList = computed(() => parseLines(customDirectText.value))
+
+const presetEnabledMap = computed<Record<string, boolean>>(() => {
+  const map: Record<string, boolean> = {}
+  const accel = draft.value.custom_domains
+  const direct = customDirectList.value
+  for (const preset of AI_DOMAIN_PRESETS) {
+    map[preset.id] = isPresetEnabled(preset, cloudDomains.value, accel, direct)
+  }
+  return map
+})
+
+const presetCoverageMap = computed<Record<string, { covered: number; total: number }>>(() => {
+  const map: Record<string, { covered: number; total: number }> = {}
+  for (const preset of AI_DOMAIN_PRESETS) {
+    map[preset.id] = presetCloudCoverage(preset, cloudDomains.value)
+  }
+  return map
+})
+
+const enabledPresetCount = computed(() =>
+  AI_DOMAIN_PRESETS.filter((p) => presetEnabledMap.value[p.id]).length
+)
+
+const filteredPresets = computed(() => {
+  const q = presetSearch.value.trim().toLowerCase()
+  return AI_DOMAIN_PRESETS.filter((p) => {
+    if (presetCategory.value !== 'all' && p.category !== presetCategory.value) return false
+    if (!q) return true
+    return (
+      p.name.toLowerCase().includes(q) ||
+      p.subtitle.toLowerCase().includes(q) ||
+      p.domains.some((d) => d.toLowerCase().includes(q))
+    )
+  })
+})
+
+function onTogglePreset(preset: AiDomainPreset, enable: boolean) {
+  const next = togglePresetDomains(
+    preset,
+    enable,
+    cloudDomains.value,
+    parseLines(customDomainsText.value),
+    parseLines(customDirectText.value)
+  )
+  customDomainsText.value = next.customAccel.join('\n')
+  customDirectText.value = next.customDirect.join('\n')
+}
+
+watch(domainExpertMode, (enabled) => {
+  LocalStorage.set(DOMAIN_EXPERT_MODE_KEY, enabled)
+  if (!enabled && domainTab.value !== 'presets') {
+    domainTab.value = 'presets'
+  }
 })
 
 watch(customDomainsText, (text) => {
@@ -834,6 +996,9 @@ async function onSaveDnsDrawer() {
 }
 
 function openDomainsModal() {
+  if (!domainExpertMode.value) {
+    domainTab.value = 'presets'
+  }
   domainsModalOpen.value = true
 }
 
@@ -854,7 +1019,12 @@ async function onSaveDomainsModal() {
   savingDomains.value = true
   errorMsg.value = ''
   try {
-    if (domainTab.value === 'block') {
+    if (domainTab.value === 'presets') {
+      draft.value.custom_domains = parseLines(customDomainsText.value)
+      await store.applyAcceleration(draft.value)
+      await savePluginProxyPatch({ customDirect: parseLines(customDirectText.value) })
+      notify('AI 与开发加速设置已保存生效')
+    } else if (domainTab.value === 'block') {
       await localApi.putBlocked(parseLines(blockedText.value), blockEnabled.value)
       await loadAdblock()
       notify('拦截名单已保存生效')
@@ -1001,7 +1171,7 @@ onMounted(() => {
 }
 
 .domains-modal {
-  width: 680px;
+  width: 720px;
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 56px);
   background: var(--ui-bg-surface);
@@ -1022,6 +1192,19 @@ onMounted(() => {
   gap: 12px;
 }
 
+.domains-modal__head-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.domains-modal__expert-toggle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ui-text-secondary);
+}
+
 .domains-modal__title {
   margin: 0;
   font-size: 15.5px;
@@ -1039,6 +1222,119 @@ onMounted(() => {
   width: 30px;
   height: 30px;
   padding: 0;
+}
+
+.presets-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.presets-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.presets-cats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.presets-cat-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-bg-canvas);
+  color: var(--ui-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+
+  &:hover {
+    border-color: var(--ui-border-strong);
+    color: var(--ui-text-primary);
+  }
+
+  &.is-active {
+    background: var(--ui-brand-local-soft, #d9f5f0);
+    border-color: var(--ui-brand-local-border, #99dfd3);
+    color: var(--ui-brand-local, #0f766e);
+  }
+}
+
+.presets-search {
+  width: 200px;
+  max-width: 100%;
+}
+
+.presets-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .presets-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.preset-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-bg-canvas);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+
+  &.is-enabled {
+    border-color: var(--ui-brand-local-border, #99dfd3);
+    background: var(--ui-bg-surface);
+  }
+}
+
+.preset-card__info {
+  min-width: 0;
+  flex: 1;
+}
+
+.preset-card__title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.preset-card__name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ui-text-primary);
+}
+
+.preset-card__sub {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--ui-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.presets-empty {
+  padding: 28px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ui-text-muted);
 }
 
 .domains-modal__bar {

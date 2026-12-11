@@ -159,8 +159,8 @@
               <span class="ui-pill" :class="pairPillClass(row.pair?.state)">
                 {{ utcPairStateMeta(row.pair?.state).label }}
               </span>
-              <div v-if="row.pair?.reason" class="peer-reason">
-                {{ row.pair.reason }}
+              <div v-if="row.pair?.reason" class="peer-reason" :title="row.pair.reason">
+                {{ utcPairReasonLabel(row.pair.reason) }}
               </div>
             </td>
             <td class="ui-mono">
@@ -301,7 +301,7 @@ import { useQuasar } from 'quasar'
 import { localApi, localGatewayApi } from '../../services/local/localApi'
 import { describeUtcError, utcService } from '../../services/utc/utcService'
 import type { LocalNodeStatus, LocalUtcPairView, LocalUtcStatus } from '../../types/local'
-import { utcModeLabel, utcPairStateMeta } from '../../utils/utcFormat'
+import { utcModeLabel, utcPairReasonLabel, utcPairStateMeta } from '../../utils/utcFormat'
 import { loadPersistedNames, peerDisplayName } from '../../utils/nodeDisplay'
 import { applyPairIntent } from '../../utils/utcPairAction'
 import AppPageHeader from '../../components/ui/AppPageHeader.vue'

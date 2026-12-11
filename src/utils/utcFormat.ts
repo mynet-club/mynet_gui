@@ -154,6 +154,35 @@ export function utcPairStateMeta(state?: string | null): {
   }
 }
 
+/**
+ * 把后端 pair_view / utcPairAction 的机器 reason 码翻译成用户可读的中文说明；
+ * 未知或云端返回的自定义拒绝文案原样透传。
+ */
+export function utcPairReasonLabel(reason?: string | null): string {
+  const code = String(reason || '').trim()
+  if (!code) return ''
+  switch (code) {
+    case 'lease_expired':
+      return '租约已过期（未续期或未连上中转）'
+    case 'bridge_down':
+      return 'TCP 桥未连通（等待对端或中转就绪）'
+    case 'waiting_projection':
+      return '等待通道配置生效'
+    case 'waiting_cloud':
+      return '等待云端下发配对'
+    case 'cloud_sync_pending':
+      return '等待云端同步'
+    case 'revoke_pending':
+      return '等待云端撤销生效'
+    case 'not_ready':
+      return '通道未就绪'
+    case 'remote_not_enabled':
+      return '对端未开启 TCP 加速'
+    default:
+      return code
+  }
+}
+
 // ── approved-pair 查找（本地动作 → 云端撤销用）────────────────
 
 /** 在 approved-pair 列表里找同时包含两个 transport 的 approved 记录。 */

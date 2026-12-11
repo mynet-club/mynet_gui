@@ -21,6 +21,7 @@ export function useAuth() {
   const loginError = ref<string | null>(null)
   const zoneContext = ref<ZoneContext | null>(null)
   const zoneContextLoading = ref(false)
+  const zoneResolveError = ref<string | null>(null)
 
   // 归一化网关地址：去掉协议头、路径与端口，仅保留主机名（如 gw.mynet.club）
   const normalizeGatewayHost = (raw: string): string => {
@@ -42,14 +43,73 @@ export function useAuth() {
     rememberMe: false
   })
 
+  const zoneName = computed(() => {
+    if (!zoneContext.value?.resolved) return ''
+    return zoneContext.value.name || (zoneContext.value.is_default_gateway ? '默认网络区' : '网络区')
+  })
+
+  const zoneGatewayHost = computed(() => {
+    if (!zoneContext.value?.resolved) return ''
+    return zoneContext.value.gateway_host || ''
+  })
+
+  const isDefaultZone = computed(() => Boolean(zoneContext.value?.is_default_gateway))
+
   const resolvedZoneLabel = computed(() => {
     if (zoneContext.value?.resolved) {
-      const name = zoneContext.value.name || (zoneContext.value.is_default_gateway ? '默认网络区' : '网络区')
-      const host = zoneContext.value.gateway_host
-      return host ? `${name}（${host}）` : name
+      return zoneGatewayHost.value ? `${zoneName.value}（${zoneGatewayHost.value}）` : zoneName.value
     }
     return ''
   })
+
+  const applyManualZone = async (): Promise<boolean> => {
+    zoneResolveError.value = null
+    const raw = loginForm.zone.trim()
+    if (!raw) {
+      zoneResolveError.value = '请输入网络区域名或网关地址'
+      return false
+    }
+    if (/^\d+$/.test(raw)) {
+      zoneContext.value = {
+        resolved: true,
+        tenant_id: raw,
+        name: `网络区 #${raw}`,
+        gateway_host: '',
+        is_default_gateway: false
+      } as ZoneContext
+      showManualZoneInput.value = false
+      return true
+    }
+
+    const gatewayHost = normalizeGatewayHost(raw)
+    if (!gatewayHost) {
+      zoneResolveError.value = '网关域名格式无效'
+      return false
+    }
+
+    zoneContextLoading.value = true
+    try {
+      const ctx = await apiService.getZoneContext(gatewayHost)
+      if (ctx?.resolved) {
+        zoneContext.value = ctx
+        window.localStorage?.setItem('login_gateway', gatewayHost)
+        showManualZoneInput.value = false
+        return true
+      }
+      zoneResolveError.value = '未识别到该域名对应的网络区，请检查输入'
+      return false
+    } catch (err: any) {
+      if (err?.response?.status === 404) {
+        window.localStorage?.setItem('login_gateway', gatewayHost)
+        showManualZoneInput.value = false
+        return true
+      }
+      zoneResolveError.value = err?.response?.data?.message || err?.message || '网络区识别失败，请稍后重试'
+      return false
+    } finally {
+      zoneContextLoading.value = false
+    }
+  }
 
   const loadZoneContext = async (hostOverride?: string) => {
     zoneContextLoading.value = true
@@ -503,8 +563,13 @@ export function useAuth() {
     loginError,
     zoneContext,
     zoneContextLoading,
+    zoneResolveError,
     showManualZoneInput,
+    zoneName,
+    zoneGatewayHost,
+    isDefaultZone,
     resolvedZoneLabel,
+    applyManualZone,
     loginForm,
     registerForm,
     forgotPasswordForm,

@@ -184,4 +184,37 @@ describe('localToolBridge', () => {
       risk_ack_version: '2026-12-05',
     })
   })
+
+  it('delegates sunken local tools to mynetd POST /mcp first and falls back when /mcp is unavailable', async () => {
+    const postSpy = vi.spyOn(localHttp, 'post').mockResolvedValueOnce({
+      data: {
+        jsonrpc: '2.0',
+        id: 'byo-1',
+        result: {
+          content: [{ type: 'text', text: JSON.stringify({ via: 'mynetd-mcp', running: true }) }],
+        },
+      },
+    } as never)
+    const getSpy = vi.spyOn(localHttp, 'get')
+
+    const res = await dispatchLocalAiTool('get_local_acceleration_status', '{}')
+    expect(postSpy).toHaveBeenCalledWith(
+      '/mcp',
+      expect.objectContaining({
+        jsonrpc: '2.0',
+        method: 'tools/call',
+        params: { name: 'get_local_acceleration_status', arguments: {} },
+      }),
+      expect.objectContaining({ baseURL: '' }),
+    )
+    expect(JSON.parse(res.content)).toEqual({ via: 'mynetd-mcp', running: true })
+    expect(getSpy).not.toHaveBeenCalled()
+
+    postSpy.mockRejectedValueOnce(new Error('404 Not Found'))
+    getSpy.mockResolvedValueOnce({ data: { success: true, data: { fallback: true } } } as never)
+
+    const fallbackRes = await dispatchLocalAiTool('get_local_acceleration_status', '{}')
+    expect(JSON.parse(fallbackRes.content)).toEqual({ fallback: true })
+    expect(getSpy).toHaveBeenCalledWith('/api/v1/acceleration/status')
+  })
 })

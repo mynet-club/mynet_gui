@@ -584,17 +584,48 @@
 
     <!-- 一次性装机引导 Token 对话框 -->
     <q-dialog v-model="showClaimTokenDialog">
-      <q-card style="min-width: 460px; max-width: 92vw">
+      <q-card style="min-width: 480px; max-width: 94vw">
         <q-card-section class="row items-center justify-between">
-          <div class="text-h6">节点装机引导 Token</div>
+          <div>
+            <div class="text-h6">设备装机扫码 / 引导 Token</div>
+            <div v-if="claimTokenInfo" class="text-caption text-grey-7">
+              {{ claimTokenInfo.node_name || node?.node_name }} · 网关 {{ claimGatewayHost }}
+            </div>
+          </div>
           <q-btn icon="close" flat round dense v-close-popup />
         </q-card-section>
         <q-card-section class="q-pt-none q-gutter-md">
           <q-banner dense rounded class="bg-blue-1 text-blue-10">
-            此 Token 仅在 10 分钟内单次有效，用完即焚，不含账号登录态 JWT。节点在本地生成私钥，仅上传公钥完成绑定。
+            此凭证仅在 10 分钟内单次有效，用完即焚，不含账号登录态 JWT。二维码在浏览器本地生成，手机/终端认领时在本地生成私钥，仅上传公钥完成绑定。
           </q-banner>
           <div v-if="claimTokenInfo">
-            <div class="text-caption text-grey-7 q-mb-xs">一次性 Token（供 OpenWrt LuCI 或终端粘贴）</div>
+            <div class="column items-center q-pa-md rounded-borders bg-grey-1 q-mb-md" style="border: 1px solid #e5e7eb">
+              <img
+                v-if="claimQrDataUri"
+                :src="claimQrDataUri"
+                alt="设备认领二维码"
+                width="208"
+                height="208"
+                style="display: block; border-radius: 8px; background: #ffffff; padding: 6px; border: 1px solid #e5e7eb"
+              />
+              <div class="text-body2 text-weight-medium q-mt-sm">使用 MyNet 手机 App 扫码绑定</div>
+              <div class="text-caption text-grey-7">设置 → 设备绑定 → 扫码（纯本地生成）</div>
+            </div>
+
+            <div class="text-caption text-grey-7 q-mb-xs">扫码深链（可直接复制粘贴至手机端）</div>
+            <q-input
+              :model-value="claimQrPayload"
+              readonly
+              outlined
+              dense
+              input-class="text-mono"
+            >
+              <template #append>
+                <q-btn flat dense icon="content_copy" @click="copyText(claimQrPayload, '认领链接已复制')" />
+              </template>
+            </q-input>
+
+            <div class="text-caption text-grey-7 q-mt-md q-mb-xs">一次性 Token（供 OpenWrt LuCI 或终端粘贴）</div>
             <q-input
               :model-value="claimTokenInfo.claim_token"
               readonly
@@ -662,6 +693,9 @@ import { useI18n } from 'vue-i18n'
 import { useNode, useNotify } from '../../composables'
 import { NodeStatus, VpnType, NODE_STATUS, NODE_TYPE, NODE_TYPE_NAMES, type NodeIndexService, type NodeDeviceInfo } from '../../types/node'
 import { nodeService } from '../../services/node/nodeService'
+import { localApi } from '../../services/local/localApi'
+import { isLocalMode } from '../../config/localMode'
+import { buildClaimQrPayload, normalizeGatewayHost, renderQrDataUri } from '../../utils/qrCode'
 import type { NodeNetworkConfig } from '../../types/node'
 import AppPageHeader from '../../components/ui/AppPageHeader.vue'
 
@@ -683,6 +717,7 @@ const isDeleting = ref(false)
 const isRefreshing = ref(false)
 const showClaimTokenDialog = ref(false)
 const issuingClaimToken = ref(false)
+const claimGatewayHost = ref(normalizeGatewayHost(typeof window !== 'undefined' ? window.location.hostname : ''))
 const claimTokenInfo = ref<{
   node_id: number
   node_name: string
@@ -690,16 +725,47 @@ const claimTokenInfo = ref<{
   expires_in: number
   back_pub_hex: string
 } | null>(null)
+const claimQrPayload = computed(() => {
+  if (!claimTokenInfo.value?.claim_token) return ''
+  return buildClaimQrPayload(claimGatewayHost.value, claimTokenInfo.value.claim_token)
+})
+const claimQrDataUri = computed(() => {
+  if (!claimQrPayload.value) return ''
+  try {
+    return renderQrDataUri(claimQrPayload.value, { size: 208, margin: 3 })
+  } catch (err) {
+    debug.error('本地渲染认领二维码失败:', err)
+    return ''
+  }
+})
 const claimCommandText = computed(() => {
   if (!claimTokenInfo.value) return ''
   return `mynet node claim --token ${claimTokenInfo.value.claim_token}`
 })
 
+const resolveClaimGatewayHost = async (): Promise<string> => {
+  if (isLocalMode()) {
+    try {
+      const cfg = await localApi.getGatewayConfig()
+      if (cfg?.gateway) {
+        return normalizeGatewayHost(cfg.gateway)
+      }
+    } catch {
+      /* 本机未配置时回退默认网关 */
+    }
+  }
+  return normalizeGatewayHost(typeof window !== 'undefined' ? window.location.hostname : '')
+}
+
 const openClaimTokenDialog = async () => {
   if (!nodeId.value || issuingClaimToken.value) return
   issuingClaimToken.value = true
   try {
-    const resp = await nodeService.issueNodeClaimToken(nodeId.value)
+    const [resp, gwHost] = await Promise.all([
+      nodeService.issueNodeClaimToken(nodeId.value),
+      resolveClaimGatewayHost(),
+    ])
+    claimGatewayHost.value = gwHost
     if (resp?.success && resp.data?.claim_token) {
       claimTokenInfo.value = resp.data
       showClaimTokenDialog.value = true

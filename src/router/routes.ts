@@ -12,6 +12,20 @@ const routes: RouteRecordRaw[] = [
     }
   },
 
+  // 极致版（/lite，轻量双栏视图，与专业控制台自由切换）
+  {
+    path: '/lite',
+    component: () => import('../layouts/ExtremeLayout.vue'),
+    children: [
+      {
+        path: '',
+        name: 'extreme-home',
+        component: () => import('../pages/extreme/ExtremePage.vue'),
+        meta: { title: 'MyNet 极致版' }
+      }
+    ]
+  },
+
   // 本机面（/local/*，本机嵌入式部署下为 /gui/local/*，与 /cloud/* 对称）
   {
     path: '/local',
