@@ -39,19 +39,25 @@ const MUTATING_REPAIR_ACTION_IDS = REPAIR_ACTIONS.filter((a) => a.mutating).map(
 
 export const LOCAL_AI_TOOL_LABELS: Record<string, string> = {
   get_onboarding_status: '检查当前新手上手进度（只读）',
+  auth_status: '检查本机云端登录态与凭据状态',
   get_local_status: '查询本机节点与隧道状态',
   run_local_check: '运行本机健康检查 (mynet check)',
   run_local_parity: '检查对端配置一致性 (parity)',
   get_local_logs: '查阅本机脱敏运行日志',
   get_local_utc_relay_status: '查询本机个人 UTC 加密中转状态',
   get_local_remote_monitor_policy: '查询本机远程监控与指令策略',
-  get_local_acceleration_status: '查询本机 PC/DNS 加速状态',
+  get_local_acceleration_status: '查询本机学习/AI 域名加速状态',
+  mynet_list_devices: '列出本机可见组网设备与节点',
+  mynet_manage_exit_domains: '管理学习与 AI 研发域名加速规则',
+  mynet_list_share_files: '列出共享目录文件',
+  mynet_read_share_file: '读取共享目录文件内容',
+  mynet_write_share_file: '写入共享目录文件',
   search_mynet_kb: '检索本地同步的 MyNet 知识库',
   get_cloud_nodes_summary: '查询云端节点精简列表（只读）',
   get_cloud_node_detail: '查询云端单节点与对端白名单（只读）',
   get_cloud_connections_summary: '查询云端路由与待审批摘要（只读）',
   get_cloud_utc_summary: '查询云端 UTC 加速与个人中转摘要（只读）',
-  set_local_acceleration: '开关本机 PC/DNS 加速',
+  set_local_acceleration: '开关本机学习/AI 域名加速与 DNS 分流',
   set_local_utc_relay: '启停本机个人 UTC 加密中转',
   run_local_repair: '执行本机网络修复动作',
   propose_local_remote_monitor_policy: '生成本机远程指令策略变更卡片',
@@ -230,6 +236,79 @@ export const LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
   {
     type: 'function',
     function: {
+      name: 'auth_status',
+      description: '检查本机 mynetd 是否已登录云端、网关地址与凭据有效状态（只读）。',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'mynet_list_devices',
+      description: '通过本机 MCP 列出已组网设备/对端节点及可达状态（只读）。',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'mynet_manage_exit_domains',
+      description: '查询或管理本机「面向学习与 AI 研发场景」的域名加速规则列表（通过本机 MCP 执行）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['list', 'add', 'remove'], description: '操作类型：list/add/remove' },
+          domain: { type: 'string', description: '目标域名（add/remove 时填写）' },
+        },
+        required: ['action'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'mynet_list_share_files',
+      description: '列出本机已配置共享目录中的文件与子目录（只读）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '相对子路径（可选，默认为根目录）' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'mynet_read_share_file',
+      description: '读取本机共享目录中指定文本文件的内容（只读，带敏感内容脱敏）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '文件相对路径' },
+        },
+        required: ['path'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'mynet_write_share_file',
+      description: '向本机共享目录写入或更新指定文本文件。',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '文件相对路径' },
+          content: { type: 'string', description: '要写入的文本内容' },
+        },
+        required: ['path', 'content'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'propose_local_remote_monitor_policy',
       description: '提案修改本机「远程监控与指令接收」安全策略（高危安全边界变更，生成 HITL 确认卡片由用户确认）。',
       parameters: {
@@ -319,6 +398,7 @@ async function fetchAuthenticatedCloudNodes(): Promise<Record<string, unknown>[]
  * 自动回退至下方既有 localapi 直连分支，确保向后兼容。
  */
 const MCP_DELEGATED_LOCAL_TOOLS = new Set<string>([
+  'auth_status',
   'get_local_status',
   'run_local_check',
   'run_local_parity',
@@ -326,6 +406,11 @@ const MCP_DELEGATED_LOCAL_TOOLS = new Set<string>([
   'get_local_utc_relay_status',
   'get_local_remote_monitor_policy',
   'get_local_acceleration_status',
+  'mynet_list_devices',
+  'mynet_manage_exit_domains',
+  'mynet_list_share_files',
+  'mynet_read_share_file',
+  'mynet_write_share_file',
   'set_local_acceleration',
   'set_local_utc_relay',
   'run_local_repair',

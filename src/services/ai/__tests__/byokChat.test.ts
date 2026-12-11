@@ -1,16 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  BYOK_COMPLIANCE_REFUSAL,
   BYOK_HISTORY_STORAGE_KEY,
+  BYOK_PRIVATE_KEY_REFUSAL,
   BYOK_PROVIDER_PRESETS,
   BYOK_STORAGE_KEY,
   buildCompletionsEndpoint,
   buildLocalSystemPrompt,
+  checkByokComplianceGuard,
+  checkByokRateLimit,
   clearByokApiKey,
   clearByokHistory,
   loadByokConfig,
   loadByokHistory,
   loadByokTokenUsage,
   parseOpenAiSseLine,
+  resetByokRateLimitForTest,
   saveByokConfig,
   saveByokHistory,
   streamByokChat,
@@ -107,8 +112,13 @@ describe('byokChat presets & config persistence', () => {
 describe('parseOpenAiSseLine & streamByokChat', () => {
   const originalFetch = globalThis.fetch
 
+  beforeEach(() => {
+    resetByokRateLimitForTest()
+  })
+
   afterEach(() => {
     globalThis.fetch = originalFetch
+    resetByokRateLimitForTest()
   })
 
   it('parses OpenAI SSE lines and [DONE] marker', () => {
@@ -207,5 +217,46 @@ describe('parseOpenAiSseLine & streamByokChat', () => {
       },
       messages: [{ role: 'user', content: 'hi' }],
     })).rejects.toThrow('API Key')
+  })
+
+  it('blocks circumvention/GFW topics and private keys before calling LLM', async () => {
+    const fetchMock = vi.fn()
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const gfwRes = await streamByokChat({
+      config: {
+        provider: 'gemini',
+        model: 'gemini-2.5-flash',
+        apiKey: 'demo-key',
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      },
+      messages: [{ role: 'user', content: '怎么配置翻墙梯子过 GFW？' }],
+    })
+    expect(gfwRes.text).toBe(BYOK_COMPLIANCE_REFUSAL)
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    const fakePem = ['-----BEGIN', 'PRIVATE KEY-----\nabc\n-----END', 'PRIVATE KEY-----'].join(' ') // GUARD-OK synthetic test fixture
+    const keyRes = await streamByokChat({
+      config: {
+        provider: 'gemini',
+        model: 'gemini-2.5-flash',
+        apiKey: 'demo-key',
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      },
+      messages: [{ role: 'user', content: fakePem }],
+    })
+    expect(keyRes.text).toBe(BYOK_PRIVATE_KEY_REFUSAL)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(checkByokComplianceGuard('如何开启面向学习与 AI 的域名加速').blocked).toBe(false)
+  })
+
+  it('enforces local BYO rate limit (15 req/min)', () => {
+    const base = 1_700_000_000_000
+    for (let i = 0; i < 15; i++) {
+      expect(checkByokRateLimit(base + i * 100).allowed).toBe(true)
+    }
+    const blocked = checkByokRateLimit(base + 2000)
+    expect(blocked.allowed).toBe(false)
+    expect(blocked.retryAfterSec).toBeGreaterThan(0)
   })
 })

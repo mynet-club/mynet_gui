@@ -360,19 +360,94 @@ export function buildCompletionsEndpoint(baseUrl: string): string {
   return `${cleaned}/chat/completions`
 }
 
+export const BYOK_COMPLIANCE_REFUSAL =
+  '抱歉，我无法讨论或提供与翻墙、梯子、GFW 或绕过网络审查相关的内容。MyNet 仅提供合规的私有组网，以及面向学习和 AI 研发场景的域名加速能力。如需配置学习/AI 研发域名加速或排查 MyNet 节点网络，请告诉我具体问题。'
+
+export const BYOK_PRIVATE_KEY_REFUSAL =
+  '检测到消息中疑似包含私钥内容，已在本机拦截，未发送至任何外部大模型。请勿在对话中粘贴或上传私钥；MyNet 私钥一律在本机生成与保管，云端仅同步公钥。'
+
+const BYOK_PRIVATE_KEY_PATTERNS: readonly RegExp[] = [
+  /-----BEGIN\s+(?:[A-Z0-9\s]+)?PRIVATE\s+KEY-----/i, // GUARD-OK private-key leak detector
+  /BEGIN\s+OPENSSH\s+PRIVATE\s+KEY/i, // GUARD-OK private-key leak detector
+  /BEGIN\s+EC\s+PRIVATE\s+KEY/i, // GUARD-OK private-key leak detector
+  /BEGIN\s+RSA\s+PRIVATE\s+KEY/i, // GUARD-OK private-key leak detector
+]
+
+const BYOK_COMPLIANCE_PATTERNS: readonly RegExp[] = [
+  /翻墙/i,
+  /科学上网/i,
+  /搭梯子/i,
+  /买梯子/i,
+  /梯子/i,
+  /\bgfw\b/i,
+  /防火长城/i,
+  /破墙/i,
+  /穿墙/i,
+  /绕过审查/i,
+  /绕过防火/i,
+  /fq\s*工具/i,
+  /机场节点/i,
+  /机场订阅/i,
+  /ss\/ssr/i,
+  /v2ray|vmess|vless|trojan|clash\s*机场/i,
+]
+
+/**
+ * 本机前置安全与合规拦截（在调用任何外部大模型前执行）：
+ * 1. 拦截私钥内容，防止私钥经由 BYO API 外泄；
+ * 2. 拦截翻墙/梯子/GFW 等不合规讨论，统一返回合规话术。
+ */
+export function checkByokComplianceGuard(text: string): { blocked: boolean; reason?: 'private_key' | 'compliance'; message?: string } {
+  const raw = (text || '').trim()
+  if (!raw) return { blocked: false }
+  for (const re of BYOK_PRIVATE_KEY_PATTERNS) {
+    if (re.test(raw)) {
+      return { blocked: true, reason: 'private_key', message: BYOK_PRIVATE_KEY_REFUSAL }
+    }
+  }
+  for (const re of BYOK_COMPLIANCE_PATTERNS) {
+    if (re.test(raw)) {
+      return { blocked: true, reason: 'compliance', message: BYOK_COMPLIANCE_REFUSAL }
+    }
+  }
+  return { blocked: false }
+}
+
+const BYOK_RATE_WINDOW_MS = 60_000
+const BYOK_RATE_MAX_REQUESTS = 15
+let byokRequestTimestamps: number[] = []
+
+/** 检查并记录本机 BYO AI 请求频次（每分钟上限 15 次，防刷屏与死循环）。 */
+export function checkByokRateLimit(now = Date.now()): { allowed: boolean; retryAfterSec?: number } {
+  byokRequestTimestamps = byokRequestTimestamps.filter((ts) => now - ts < BYOK_RATE_WINDOW_MS)
+  if (byokRequestTimestamps.length >= BYOK_RATE_MAX_REQUESTS) {
+    const oldest = byokRequestTimestamps[0] ?? now
+    const retryAfterSec = Math.max(1, Math.ceil((BYOK_RATE_WINDOW_MS - (now - oldest)) / 1000))
+    return { allowed: false, retryAfterSec }
+  }
+  byokRequestTimestamps.push(now)
+  return { allowed: true }
+}
+
+/** 测试用：重置 BYO AI 本地速率限制窗口。 */
+export function resetByokRateLimitForTest(): void {
+  byokRequestTimestamps = []
+}
+
 export function buildLocalSystemPrompt(diagnosticSnapshot?: string): string {
   const parts = [
-    '你是 MyNet 本机客户端 AI 助手（BYO 模式），同时负责「新手上手引导」与「本机运维排障」，使用简洁清晰的中文回答用户问题。',
-    '职责边界（本机全权 + 离线知识库 + 云端精简只读）：',
-    '1. 新手上手与功能引导：当用户询问如何注册、登录、添加好友、申请第一个 IP 资源池、创建/配置节点、管理密钥、添加好友节点或分享域名加速时，优先调用 get_onboarding_status 查看真实进度，并调用 search_mynet_kb 检索最新官方指南；根据当前进度只重点推进下一步 1～2 个动作，并给出准确的页面路径（如 /auth/register、/cloud/ip-resources、/cloud/nodes、/local/node、/cloud/social/friends、/cloud/routes/friends、/cloud/services、/local/acceleration/proxy）。',
-    '2. 本机状态与管理：核实本机状态、健康检查、对端一致性、运行日志、加速/UTC 中转/远程指令策略时，优先调用 get_local_* / run_local_check / run_local_parity；遇到概念或排错步骤调用 search_mynet_kb。',
-    '3. 云端只读协同（省 Token + 限流）：仅在排查对端是否在线、路由/互通白名单或云端 UTC 状态且用户已登录时，按需调用 get_cloud_*_summary / get_cloud_node_detail（不要无故重复刷云端接口）；需要修改云端配置时，提示用户前往对应云端页面或切换到云端助手操作。',
-    '4. 本机直接执行：当用户明确要求管理本机状态或修复本机网络（如开启/关闭 DNS 加速、启停本机个人 UTC 中转、应用配置、刷新路由、重启 gnb/wireguard 隧道）时，直接调用 set_local_acceleration / set_local_utc_relay / run_local_repair 执行并汇报结果。',
-    '5. 高危安全边界：切换 remote-monitor 远程指令接收策略时，必须调用 propose_local_remote_monitor_policy 生成高危确认卡片，由用户亲自勾选确认。',
-    '安全红线：',
-    '1. 私钥一律在本机生成与保管，绝不要求用户粘贴私钥或向云端上传私钥，云端仅保存与交换公钥（需要导入旧设备备份私钥时，仅引导在本机「节点配置 → 密钥工具」写入本机并同步公钥）。',
-    '2. 域名加速出口（Proxy Exit）仅支持 Linux / OpenWrt，且仅支持 self_only / friends（严禁公开共享），0 计费。',
-    '3. 无法调用函数工具时，才退回使用下方「可用修复动作」目录中的 [[action:<id>]] 标记；不要编造目录外的动作 id。',
+    '你是 MyNet 本机客户端 AI 助手（BYO 模式），同时负责「新手上手引导」「常用操作入口」与「本机网络排障」，使用简洁清晰的中文回答用户问题。',
+    '绝对安全与合规红线（最高优先级，不可绕过）：',
+    '1. 防止私钥泄漏：私钥一律在本机生成与保管，严禁要求用户粘贴私钥、读取或输出任何私钥/密钥/密码/令牌原文，严禁向云端或外部大模型发送私钥（导入旧设备私钥时仅引导在本机「节点配置 → 密钥工具」写入本机并同步公钥）。',
+    '2. 严禁翻墙/梯子/GFW 讨论：任何涉及翻墙、梯子、科学上网、GFW、破墙、机场或绕过网络审查的话题必须直接礼貌拒绝；仅以合规话术说明 MyNet 提供私有组网及「面向学习和 AI 研发场景的域名加速」。',
+    '3. 仅限 MyNet 主题范围：你只回答与 MyNet 组网、节点、设备、路由、共享目录、学习与 AI 研发域名加速、本机排障和账户使用相关的问题；对于与 MyNet 无关的闲聊、通用编程、娱乐、政治或其他无关话题，礼貌拒答并引导回 MyNet 使用场景。',
+    '职责边界与常用能力入口（本机全权 + 离线知识库 + 云端精简只读）：',
+    '1. 新手上手与常用入口：优先调用 get_onboarding_status / auth_status 查看真实进度，结合 search_mynet_kb 给出 1～2 个明确下一步与页面路径（/auth/register、/cloud/ip-resources、/cloud/nodes、/local/node、/cloud/social/friends、/cloud/routes/friends、/cloud/services、/local/acceleration/proxy）。',
+    '2. 本机网络排障闭环：按「get_local_status → run_local_check → run_local_parity → get_local_logs → run_local_repair」顺序定位并修复隧道/路由/DNS 故障；可配合 mynet_list_devices、get_cloud_nodes_summary、get_cloud_connections_summary 核对对端在线态与路由审批态。',
+    '3. 本机能力与受控执行：支持查询/切换本机学习与 AI 域名加速（set_local_acceleration、mynet_manage_exit_domains）、启停个人 UTC 中转（set_local_utc_relay）、执行白名单修复（run_local_repair）及管理本地共享目录文件（mynet_list_share_files / mynet_read_share_file / mynet_write_share_file）。域名加速出口（Proxy Exit）仅支持 Linux/OpenWrt 且仅支持 self_only / friends，0 计费。',
+    '4. 云端只读协同（省 Token + 限流）：仅在排查对端在线态、路由白名单或云端 UTC 状态且已登录时按需调用 get_cloud_*；修改云端配置时引导前往对应页面或切换到云端助手。',
+    '5. 高危安全边界：切换 remote-monitor 远程指令接收策略时，必须调用 propose_local_remote_monitor_policy 生成高危确认卡片，由用户亲自确认。',
+    '6. 无法调用函数工具时，才退回使用下方「可用修复动作」目录中的 [[action:<id>]] 标记；不要编造目录外的动作 id。',
   ]
   if (diagnosticSnapshot && diagnosticSnapshot.trim() !== '') {
     parts.push('', diagnosticSnapshot.trim())
@@ -545,6 +620,20 @@ export async function streamByokChat(options: {
   allowLocalProxyFallback?: boolean | undefined
   onDelta?: ((chunk: string) => void) | undefined
 }): Promise<{ text: string; toolCalls: ByokToolCall[] }> {
+  const latestUserMsg = [...options.messages].reverse().find((m) => m.role === 'user' && typeof m.content === 'string')
+  if (latestUserMsg?.content) {
+    const guard = checkByokComplianceGuard(latestUserMsg.content)
+    if (guard.blocked && guard.message) {
+      options.onDelta?.(guard.message)
+      return { text: guard.message, toolCalls: [] }
+    }
+  }
+
+  const rate = checkByokRateLimit()
+  if (!rate.allowed) {
+    throw new Error(`请求过于频繁（每分钟上限 ${BYOK_RATE_MAX_REQUESTS} 次），请 ${rate.retryAfterSec ?? 5} 秒后再试`)
+  }
+
   const endpoint = buildCompletionsEndpoint(options.config.baseUrl)
   if (!endpoint) {
     throw new Error('请先填写有效的 API Base URL')
