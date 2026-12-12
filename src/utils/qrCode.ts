@@ -501,9 +501,20 @@ export function normalizeGatewayHost(raw?: string | null): string {
 }
 
 /**
- * 构造手机端与桌面端通用的设备认领二维码载荷（mynet://claim?gw=...&token=...）。
+ * 构造手机端与桌面端通用的设备认领二维码载荷
+ * （mynet://claim?gw=...&token=...&node=<node_id>）。
+ *
+ * node 让手机端在消费一次性 token **之前**就能判断「本机是否已有该设备」，
+ * 从而先问用户要不要重建密钥；旧客户端会忽略该参数，不影响兼容。
  */
-export function buildClaimQrPayload(gatewayHost: string | null | undefined, claimToken: string): string {
+export function buildClaimQrPayload(
+  gatewayHost: string | null | undefined,
+  claimToken: string,
+  nodeId?: string | number | null,
+): string {
   const gw = normalizeGatewayHost(gatewayHost)
-  return `mynet://claim?gw=${encodeURIComponent(gw)}&token=${encodeURIComponent(claimToken.trim())}`
+  const parts = [`gw=${encodeURIComponent(gw)}`, `token=${encodeURIComponent(claimToken.trim())}`]
+  const nid = nodeId === null || nodeId === undefined ? '' : String(nodeId).trim()
+  if (nid) parts.push(`node=${encodeURIComponent(nid)}`)
+  return `mynet://claim?${parts.join('&')}`
 }

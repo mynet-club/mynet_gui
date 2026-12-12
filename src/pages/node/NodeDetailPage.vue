@@ -727,7 +727,11 @@ const claimTokenInfo = ref<{
 } | null>(null)
 const claimQrPayload = computed(() => {
   if (!claimTokenInfo.value?.claim_token) return ''
-  return buildClaimQrPayload(claimGatewayHost.value, claimTokenInfo.value.claim_token)
+  return buildClaimQrPayload(
+    claimGatewayHost.value,
+    claimTokenInfo.value.claim_token,
+    claimTokenInfo.value.node_id,
+  )
 })
 const claimQrDataUri = computed(() => {
   if (!claimQrPayload.value) return ''
