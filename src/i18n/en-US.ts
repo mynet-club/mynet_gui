@@ -174,7 +174,8 @@ export default {
       up: 'Up',
       down: 'Down',
       connecting: 'Connecting'
-    }
+    },
+    warning: 'Warning',
   },
   errors: {
     loadFailed: 'Load failed',
@@ -402,7 +403,8 @@ export default {
       offlineNodes: 'Offline Nodes',
       totalRoutes: 'Total Routes',
       activeRoutes: 'Active Routes',
-      onlineRate: 'Online Rate'
+      onlineRate: 'Online Rate',
+      friendConnections: 'Friend connections',
     },
     realtimeMetrics: 'Real-time Metrics',
     cpuUsage: 'CPU Usage',
@@ -410,7 +412,46 @@ export default {
     networkTraffic: 'Network Traffic',
     activeConnections: 'Active Connections',
     recentActivities: 'Recent Activities',
-    noActivities: 'No activities yet'
+    noActivities: 'No activities yet',
+    health: {
+      healthy: 'Healthy',
+      warning: 'Warning',
+      critical: 'Critical',
+    },
+    healthMessages: {
+      allOnline: 'Network running normally ({count} devices online)',
+      someOffline: '{count} offline devices detected, please check',
+      criticalIssues: '{count} devices in error state, need immediate attention',
+      lowOnlineRate: 'Network needs attention (online rate {rate}%)',
+      unconfigured: '{count} devices not yet configured',
+      noNodes: 'No devices yet, create one to get started',
+    },
+    pendingTasks: {
+      offlineNodes: '{count} devices offline',
+      pendingConnections: '{count} pending connections',
+      unconfiguredNodes: '{count} devices unconfigured',
+      failedRoutes: '{count} connection failures',
+    },
+    abnormalItems: {
+      title: 'Issues needing attention',
+      noIssues: 'All systems running normally, nothing to address',
+      allNormal: 'All {nodes} devices online, {routes} connections running normally',
+      offlineNodes: 'Offline devices',
+      pendingConnections: 'Pending connections',
+      unconfiguredNodes: 'Not yet configured',
+      viewAll: 'View all',
+      handleNow: 'Handle now',
+      completeConfig: 'Complete setup',
+      lastSeen: 'Last online: {time}',
+      neverOnline: 'Never online',
+      morePending: '{count} more pending items',
+    },
+    quickActions: {
+      title: 'Quick actions',
+      createNode: 'Create device',
+      createRoute: 'Create connection',
+      handleConnections: 'Manage connections ({count})',
+    },
   },
   nodes: {
     title: 'Node Management',
@@ -454,7 +495,8 @@ export default {
       active: 'Online',
       inactive: 'Offline',
       pending: 'Pending',
-      updateFailed: 'Failed to update node status'
+      updateFailed: 'Failed to update node status',
+      updateSuccess: 'Device status updated to: {status}',
     },
 
     // Node information fields
@@ -967,7 +1009,51 @@ export default {
       operationInProgress: '{operation} operation is in progress...',
       operationCancelled: 'Operation cancelled',
       cancelOperation: 'Cancel Operation',
-      operationProgress: 'Operation progress: {percent}%'
+      operationProgress: 'Operation progress: {percent}%',
+      migrate: 'Migrate',
+      clone: 'Clone',
+      test: 'Test',
+      monitor: 'Monitor',
+      diagnose: 'Diagnose',
+      optimize: 'Optimize',
+      confirmPause: 'Are you sure you want to pause device "{name}"?',
+      confirmUpgrade: 'Are you sure you want to upgrade device "{name}"?',
+      confirmMigrate: 'Are you sure you want to migrate device "{name}"?',
+      startSuccess: 'Device {name} started successfully',
+      stopSuccess: 'Device {name} stopped successfully',
+      restartSuccess: 'Device {name} restarted successfully',
+      commandCreated: '{action} command created, waiting for device {name} to execute',
+      commandCreatedSimple: '{action} command created, waiting for device {name} to execute',
+      actionFailed: 'Device {action} failed',
+      pauseSuccess: 'Device paused successfully',
+      resumeSuccess: 'Device resumed successfully',
+      backupSuccess: 'Device backed up successfully',
+      restoreSuccess: 'Device restored successfully',
+      upgradeSuccess: 'Device upgraded successfully',
+      migrateSuccess: 'Device migrated successfully',
+      syncSuccess: 'Device synced successfully',
+      testSuccess: 'Device test passed',
+      startFailed: 'Failed to start device',
+      stopFailed: 'Failed to stop device',
+      restartFailed: 'Failed to restart device',
+      pauseFailed: 'Failed to pause device',
+      resumeFailed: 'Failed to resume device',
+      backupFailed: 'Failed to back up device',
+      restoreFailed: 'Failed to restore device',
+      upgradeFailed: 'Failed to upgrade device',
+      migrateFailed: 'Failed to migrate device',
+      syncFailed: 'Failed to sync device',
+      testFailed: 'Device test failed',
+      selectNodes: 'Select devices',
+      unselectAll: 'Clear selection',
+      selectedCount: '{count} devices selected',
+      batchStart: 'Start selected',
+      batchStop: 'Stop selected',
+      batchUpdate: 'Update selected',
+      batchOperationFailed: 'Batch operation failed',
+      operationCompleted: 'Operation completed',
+      operationCanceled: 'Operation canceled',
+      operationTimeout: 'Operation timed out',
     },
 
     // Node monitoring
@@ -1208,7 +1294,25 @@ export default {
       friendNodes: 'Friend Nodes',
       friendNodesDescription: 'Browse and connect to friend network nodes',
       pendingConnections: 'Pending Connections',
-      pendingConnectionsDescription: 'Handle incoming and outgoing connection requests'
+      pendingConnectionsDescription: 'Handle incoming and outgoing connection requests',
+      title: 'Connections overview',
+      subtitle: 'Manage and monitor network connections',
+      overview: 'Connections overview',
+      overviewDescription: 'View connection stats and quick actions',
+      statistics: {
+        total: 'Total',
+        active: 'Active',
+        pending: 'Pending',
+        available: 'Available',
+        connected: 'Connected',
+      },
+      quickActions: {
+        createRoute: 'Create connection',
+        refreshData: 'Refresh data',
+        viewAll: 'View all',
+        manage: 'Manage',
+        browse: 'Browse',
+      },
     },
 
     // Active routes
@@ -1235,7 +1339,68 @@ export default {
       sourceNode: 'Source Node',
       targetNode: 'Target Node',
       unknownType: 'Unknown Type',
-      unknownMode: 'Unknown Mode'
+      unknownMode: 'Unknown Mode',
+      viewMode: {
+        card: 'Card view',
+        list: 'List view',
+      },
+      listView: {
+        title: 'Device connections',
+        searchPlaceholder: 'Search device name, IP...',
+        totalConnections: '{count} connections total',
+        noConnections: 'No connection data yet',
+        noSearchResults: 'No matching connections found',
+        columns: {
+          nodeName: 'Device name',
+          ipAddress: 'IP address',
+          status: 'Status',
+          connectionType: 'Connection type',
+          latency: 'Latency',
+          traffic: 'Traffic',
+          lastSeen: 'Last seen',
+          actions: 'Actions',
+        },
+      },
+      connectionDetails: {
+        title: 'Connection details',
+        subtitle: 'View connection status and history between two devices',
+        sourceNode: 'This device',
+        peerNode: 'Peer device',
+        connectionStatus: 'Connection status',
+        connectionType: 'Connection type',
+        latency: 'Latency',
+        lastSeen: 'Last seen',
+        trafficStats: 'Traffic stats',
+        rxBytes: 'Received',
+        txBytes: 'Sent',
+        totalBytes: 'Total',
+        history: 'Connection history',
+        loadingDetails: 'Loading connection details...',
+        nodeInfo: {
+          nodeId: 'Device ID',
+          nodeName: 'Device name',
+          owner: 'Owner',
+          status: 'Device status',
+        },
+        timeRange: {
+          '1h': '1h',
+          '6h': '6h',
+          '24h': '24h',
+          '7d': '7d',
+        },
+      },
+      connectionTypes: {
+        direct_ipv4: 'Direct IPv4',
+        direct_ipv6: 'Direct IPv6',
+        relay: 'Relay',
+        derp: 'DERP relay',
+      },
+      status: {
+        online: 'Online',
+        offline: 'Offline',
+        connected: 'Connected',
+        disconnected: 'Disconnected',
+      },
     },
 
     // Pending connections
@@ -1611,7 +1776,8 @@ export default {
         priorities: {
           low: 'Low',
           normal: 'Normal',
-          high: 'High'
+          high: 'High',
+          urgent: 'Urgent',
         },
         durations: {
           oneWeek: '1 Week',
@@ -1619,13 +1785,21 @@ export default {
           threeMonths: '3 Months',
           sixMonths: '6 Months',
           oneYear: '1 Year',
-          permanent: 'Permanent'
+          permanent: 'Permanent',
+          '1hour': '1 hour',
+          '6hours': '6 hours',
+          '1day': '1 day',
+          '3days': '3 days',
+          '7days': '7 days',
+          '30days': '30 days',
         },
         protocols: {
           auto: 'Auto',
           wireguard: 'WireGuard',
           openvpn: 'OpenVPN',
-          ipsec: 'IPSec'
+          ipsec: 'IPSec',
+          tcp: 'TCP',
+          udp: 'UDP',
         }
       },
 
@@ -1638,7 +1812,12 @@ export default {
     dialogs: {
       routeDetails: {
         title: 'Route Details'
-      }
+      },
+      connectNode: {
+        title: 'Connect to device',
+        message: 'You are connecting to {nodeName}, a device of {friendName}. Please enter a connection note:',
+        messagePlaceholder: 'Enter a connection note (optional)...',
+      },
     },
 
     // Error messages
@@ -1713,7 +1892,9 @@ export default {
       removeFriend: 'Remove Friend',
       viewNodes: 'View Nodes',
       lastActive: 'Last Active',
-      mutualFriends: 'Mutual Friends'
+      mutualFriends: 'Mutual Friends',
+      empty: 'No friends yet — invite some friends to join!',
+      removed: 'Friend removed',
     },
     // Friend requests
     friendRequests: {
@@ -1732,7 +1913,8 @@ export default {
         rejected: 'Rejected',
         undefined: 'Status Unknown'
       },
-      statusError: 'Failed to get request status'
+      statusError: 'Failed to get request status',
+      empty: 'No friend requests',
     },
     // User search
     search: {
@@ -1830,7 +2012,14 @@ export default {
     fetchFriendNodesError: 'Failed to fetch friend nodes',
     fetchAllFriendNodesError: 'Failed to fetch all friend nodes',
     friendRequestCancelled: 'Friend request cancelled',
-    friendRequestCancelError: 'Failed to cancel friend request'
+    friendRequestCancelError: 'Failed to cancel friend request',
+    requests: {
+      title: 'Friend requests',
+      empty: 'No friend requests',
+      accepted: 'Friend request accepted',
+      rejected: 'Friend request declined',
+    },
+    noFriendNodes: 'This friend has no devices yet',
   },
   ippools: {
     title: 'IP Resources',
@@ -1951,6 +2140,14 @@ export default {
     tableView: 'Table View',
     noPools: 'No IP Pools',
     noPoolsHint: 'Click "Create Pool" button to create your first IP pool',
+    allocatedToNodes: 'Allocated IPs in use',
+    poolId: 'IP pool ID',
+    ipGroupSequence: 'IP group sequence',
+    totalIPPoolsCount: '{count} IP pools total',
+    deleteConfirmMessage: 'Are you sure you want to delete IP pool "{name}"? This action cannot be undone.',
+    continuityError: 'IP pool created, but sequential allocation could not be achieved',
+    continuousRequiresPools: 'Continuous mode requires at least one existing IP pool',
+    autoSelectSinglePool: 'Will be created continuously with existing pool {poolName}',
   },
   websocket: {
     connected: 'Connected',
@@ -2014,7 +2211,44 @@ export default {
       wireGuardBasicDesc: 'Required WireGuard basic parameters',
       listenPort: 'Listen Port',
       gnbVirtualNetwork: 'GNB Virtual Network',
-      defaultVersion: 'Default Version (Latest)'
+      defaultVersion: 'Default Version (Latest)',
+      nodeId: 'Device ID',
+      networkInterface: 'Network interface name',
+      listenPortConfig: 'Listen port',
+      mtu: 'MTU (maximum transmission unit)',
+      multiSocket: 'Multiplexing',
+      directForwarding: 'Direct forwarding',
+      unifiedForwarding: 'Unified forwarding',
+      standardForwarding: 'Standard relay forwarding',
+      addressSecure: 'Address security',
+      ipv4Only: 'IPv4 only',
+      ipv6Only: 'IPv6 only',
+      keepalive: 'Keepalive interval (s)',
+      forward: 'Forwarding',
+      daemon: 'Daemon',
+      compression: 'Compression',
+      compressionLevel: 'Compression level',
+      memory: 'Memory scale',
+      esArgs: 'ES arguments',
+      wireGuard: 'WireGuard',
+      openVPN: 'OpenVPN',
+      interfaceAddress: 'Interface address',
+      multiConnection: 'Multi-connection support',
+      daemonMode: 'Daemon mode',
+      dnsServers: 'DNS servers',
+      persistentKeepalive: 'Persistent keepalive (s)',
+      allowedIPs: 'Allowed IPs',
+      endpoint: 'Endpoint address',
+      fwmark: 'FwMark firewall mark',
+      routeTable: 'Routing table',
+      saveConfigFile: 'Save config',
+      preUpScript: 'Pre-up script',
+      postUpScript: 'Post-up script',
+      preDownScript: 'Pre-down script',
+      postDownScript: 'Post-down script',
+      presharedKey: 'Preshared key',
+      roaming: 'Roaming support',
+      handshakeTimeout: 'Handshake timeout (s)',
     },
     detail: {
       deleteNodeFailed: 'Failed to delete node, please try again'
@@ -2173,7 +2407,19 @@ export default {
         bearer: 'Bearer Token',
         basic: 'Basic Auth',
         password: 'Password Auth'
-      }
+      },
+      shareMode: 'Share mode',
+      protocols: {
+        http: 'HTTP',
+        https: 'HTTPS',
+        tcp: 'TCP',
+        udp: 'UDP',
+      },
+      shareModes: {
+        private: 'Private',
+        friends: 'Friends only',
+        public: 'Public',
+      },
     },
 
     empty: {
