@@ -93,7 +93,7 @@
       <!-- 纯新用户（云端 0 节点） -->
       <MynetConfigCard
         v-else-if="isPureNewUser"
-        title="欢迎使用，为这台设备起个名字吧"
+        :title="separateFrom ? '创建独立设备并分配新的 IP' : '欢迎使用，为这台设备起个名字吧'"
         :subtitle="`已登录 ${email || '云端账号'}`"
       >
         <p class="text-body2 text-grey-8 q-mb-md">
@@ -351,6 +351,8 @@ const newNodeName = ref('')
 const migrateDialogOpen = ref(false)
 const migrateTarget = ref<MachineCandidateNode | null>(null)
 const cloneConflictOpen = ref(false)
+const resolvedMachine = ref('')
+const separateFrom = ref('')
 
 const connectSteps = ref<{ name: string; state: string }[]>([])
 const connectFailed = ref(false)
@@ -452,12 +454,16 @@ async function onLogin() {
 
 async function resolveMachine() {
   resolving.value = true
+  separateFrom.value = resolvedMachine.value = ''
+  unboundNodes.value = []
+  boundNodes.value = []
   forceManualSelect.value = false
   matchedNode.value = null
   cloneConflictOpen.value = false
   try {
     const res = await localHttp.post('/wizard/resolve-machine', {}, { timeout: 60000 })
     const data = (res.data as { data?: Record<string, unknown> })?.data || {}
+    resolvedMachine.value = String(data.machine_id || '')
     if (data.tenant_id) {
       resolvedTenantId.value = String(data.tenant_id)
     }
@@ -525,11 +531,13 @@ async function restoreMatchedNode() {
 }
 
 function switchToManualNewMachine() {
+  separateFrom.value = resolvedMachine.value
   forceManualSelect.value = true
   matchedNode.value = null
 }
 
 function chooseCreateFromConflict() {
+  separateFrom.value = resolvedMachine.value
   cloneConflictOpen.value = false
   forceManualSelect.value = true
   matchedNode.value = null
@@ -584,11 +592,12 @@ async function confirmMigration() {
 
 async function onAutoCreateAndConnect() {
   const name = newNodeName.value.trim()
-  if (!name) return
+  if (!name || busy.value) return
   busy.value = true
   try {
     const res = await localHttp.post('/wizard/auto-create', {
       node_name: name,
+      ...(separateFrom.value ? { separate_from: separateFrom.value } : {}),
       vpn_type: 'gnb'
     }, { timeout: 60000 })
     const data = (res.data as { data?: { tenant_id?: string; node?: { node_id?: string | number; node_ip?: string } } })?.data
@@ -596,6 +605,7 @@ async function onAutoCreateAndConnect() {
     if (!nodeId) {
       throw new Error('云端未返回新建节点 ID')
     }
+    separateFrom.value = ''
     const vipText = data?.node?.node_ip ? `（${data.node.node_ip}）` : ''
     toast(true, `节点「${name}」${vipText}已创建，正在接入本机…`)
     await activateAndConnect(nodeId, data?.tenant_id)

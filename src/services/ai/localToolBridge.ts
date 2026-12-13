@@ -354,7 +354,7 @@ export const LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
         properties: {
           confirm: { type: 'boolean', description: '必须为 true 以确认执行版本替换与重启' },
           channel: { type: 'string', enum: ['stable', 'beta', 'dev'], description: '可选：覆盖本次升级渠道' },
-          component: { type: 'string', enum: ['all', 'mynet', 'gnb', 'utc', 'mynet_tray'], description: '可选：目标组件（默认 all）' },
+          component: { type: 'string', enum: ['all', 'agent', 'mynet', 'gnb', 'utc'], description: '可选：目标组件（默认 all）' },
         },
         required: ['confirm'],
       },
@@ -887,7 +887,7 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
 
     case 'get_upgrade_status': {
       try {
-        const resp = await localHttp.get('/api/v1/upgrade/status')
+        const resp = await localHttp.get('/upgrade/status')
         return { content: truncateRedacted(resp.data?.data ?? resp.data) }
       } catch (e) {
         return { content: truncateRedacted({ error: (e as Error).message }) }
@@ -896,7 +896,7 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
 
     case 'check_upgrade': {
       try {
-        const resp = await localHttp.post('/api/v1/upgrade/check', {})
+        const resp = await localHttp.post('/upgrade/check', {})
         return { content: truncateRedacted(resp.data?.data ?? resp.data) }
       } catch (e) {
         return { content: truncateRedacted({ error: (e as Error).message }) }
@@ -912,7 +912,7 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
         return { content: JSON.stringify({ error: '至少提供一个升级配置字段' }) }
       }
       try {
-        const resp = await localHttp.put('/api/v1/upgrade/config', patch)
+        const resp = await localHttp.put('/upgrade/config', patch)
         return { content: truncateRedacted({ success: true, data: resp.data?.data ?? resp.data }) }
       } catch (e) {
         return { content: truncateRedacted({ error: (e as Error).message }) }
@@ -931,7 +931,7 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
       if (typeof args.channel === 'string' && args.channel.trim()) body.channel = args.channel.trim()
       if (typeof args.component === 'string' && args.component.trim()) body.component = args.component.trim()
       try {
-        const resp = await localHttp.post('/api/v1/upgrade/run', body)
+        const resp = await localHttp.post('/upgrade/run', body, { timeout: 900000 })
         return { content: truncateRedacted({ success: true, data: resp.data?.data ?? resp.data }) }
       } catch (e) {
         return { content: truncateRedacted({ error: (e as Error).message }) }

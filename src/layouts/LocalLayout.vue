@@ -147,6 +147,7 @@
 
         <!-- 4. 底部保留极致版切换、配置向导与帮助文档 -->
         <div class="sidebar-footer">
+          <UpdateEntry />
           <q-list dense>
             <q-item
               clickable
@@ -226,6 +227,8 @@
 </template>
 
 <script setup lang="ts">
+import UpdateEntry from '../components/mynet/UpdateEntry.vue'
+
 const iconUrl = (import.meta.env.BASE_URL || '/') + 'icons/icon.png'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

@@ -148,11 +148,11 @@ describe('localToolBridge', () => {
 
     const denied = await dispatchLocalAiTool('run_upgrade', JSON.stringify({ channel: 'beta' }))
     expect(JSON.parse(denied.content).error).toContain('confirm=true')
-    expect(postSpy).not.toHaveBeenCalledWith('/api/v1/upgrade/run', expect.anything())
+    expect(postSpy).not.toHaveBeenCalledWith('/upgrade/run', expect.anything())
 
     const ok = await dispatchLocalAiTool('run_upgrade', JSON.stringify({ confirm: true, channel: 'beta', component: 'mynet' }))
     expect(JSON.parse(ok.content).success).toBe(true)
-    expect(postSpy).toHaveBeenCalledWith('/api/v1/upgrade/run', { channel: 'beta', component: 'mynet' })
+    expect(postSpy).toHaveBeenCalledWith('/upgrade/run', { channel: 'beta', component: 'mynet' }, { timeout: 900000 })
   })
 
   it('propose_local_remote_monitor_policy returns a danger HITL card and never auto-executes', async () => {

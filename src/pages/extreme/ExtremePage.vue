@@ -75,6 +75,7 @@
 
       <!-- 底部工具入口 -->
       <div class="ex-sidebar-foot">
+          <UpdateEntry v-if="isLocalMode()" />
         <button type="button" class="ex-foot-btn" @click="openMcpModal">
           <span>🤖 Agent 接入（MCP / CLI）</span>
           <span class="ex-hint">{{ mcpToolsCount !== null ? `${mcpToolsCount} 工具` : '配置' }}</span>
@@ -641,6 +642,9 @@
 </template>
 
 <script setup lang="ts">
+import UpdateEntry from '../../components/mynet/UpdateEntry.vue'
+import { isLocalMode } from '../../config/localMode'
+
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
