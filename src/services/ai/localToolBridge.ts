@@ -52,6 +52,10 @@ export const LOCAL_AI_TOOL_LABELS: Record<string, string> = {
   mynet_list_share_files: '列出共享目录文件',
   mynet_read_share_file: '读取共享目录文件内容',
   mynet_write_share_file: '写入共享目录文件',
+  get_upgrade_status: '查询本机版本与升级状态',
+  check_upgrade: '检查本机可用更新',
+  set_upgrade_config: '修改本机自动升级策略',
+  run_upgrade: '执行本机安全升级（需确认）',
   search_mynet_kb: '检索本地同步的 MyNet 知识库',
   get_cloud_nodes_summary: '查询云端节点精简列表（只读）',
   get_cloud_node_detail: '查询云端单节点与对端白名单（只读）',
@@ -309,6 +313,56 @@ export const LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
   {
     type: 'function',
     function: {
+      name: 'get_upgrade_status',
+      description: '读取本机当前版本、更新渠道、可用新版本、上次检查结果与回滚观察状态（只读）。',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'check_upgrade',
+      description: '立即向 ctl.mynet.club 检查本机组件是否有可用更新（只读探测，不替换二进制）。',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'set_upgrade_config',
+      description: '修改本机自动升级策略（enabled / channel / mode / check_interval_hours / maintenance_window / pinned_version）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          enabled: { type: 'boolean', description: '是否启用自动巡检' },
+          channel: { type: 'string', enum: ['stable', 'beta', 'dev'], description: '更新渠道' },
+          mode: { type: 'string', enum: ['silent', 'notify', 'manual'], description: '升级模式' },
+          check_interval_hours: { type: 'integer', description: '巡检周期（小时）' },
+          maintenance_window: { type: 'string', description: '静默升级维护窗口，例如 02:00-05:00' },
+          pinned_version: { type: 'string', description: '锁定版本号（留空表示不锁定）' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'run_upgrade',
+      description: '执行本机安全升级（经 Ed25519 验签与 15s 看门狗回滚保护）。破坏性操作：必须先向用户确认并显式传入 confirm=true。',
+      parameters: {
+        type: 'object',
+        properties: {
+          confirm: { type: 'boolean', description: '必须为 true 以确认执行版本替换与重启' },
+          channel: { type: 'string', enum: ['stable', 'beta', 'dev'], description: '可选：覆盖本次升级渠道' },
+          component: { type: 'string', enum: ['all', 'mynet', 'gnb', 'utc', 'mynet_tray'], description: '可选：目标组件（默认 all）' },
+        },
+        required: ['confirm'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'propose_local_remote_monitor_policy',
       description: '提案修改本机「远程监控与指令接收」安全策略（高危安全边界变更，生成 HITL 确认卡片由用户确认）。',
       parameters: {
@@ -411,6 +465,10 @@ const MCP_DELEGATED_LOCAL_TOOLS = new Set<string>([
   'mynet_list_share_files',
   'mynet_read_share_file',
   'mynet_write_share_file',
+  'get_upgrade_status',
+  'check_upgrade',
+  'set_upgrade_config',
+  'run_upgrade',
   'set_local_acceleration',
   'set_local_utc_relay',
   'run_local_repair',
@@ -822,6 +880,59 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
             output,
           }),
         }
+      } catch (e) {
+        return { content: truncateRedacted({ error: (e as Error).message }) }
+      }
+    }
+
+    case 'get_upgrade_status': {
+      try {
+        const resp = await localHttp.get('/api/v1/upgrade/status')
+        return { content: truncateRedacted(resp.data?.data ?? resp.data) }
+      } catch (e) {
+        return { content: truncateRedacted({ error: (e as Error).message }) }
+      }
+    }
+
+    case 'check_upgrade': {
+      try {
+        const resp = await localHttp.post('/api/v1/upgrade/check', {})
+        return { content: truncateRedacted(resp.data?.data ?? resp.data) }
+      } catch (e) {
+        return { content: truncateRedacted({ error: (e as Error).message }) }
+      }
+    }
+
+    case 'set_upgrade_config': {
+      const patch: Record<string, unknown> = {}
+      for (const k of ['enabled', 'channel', 'mode', 'check_interval_hours', 'maintenance_window', 'pinned_version']) {
+        if (k in args) patch[k] = args[k]
+      }
+      if (Object.keys(patch).length === 0) {
+        return { content: JSON.stringify({ error: '至少提供一个升级配置字段' }) }
+      }
+      try {
+        const resp = await localHttp.put('/api/v1/upgrade/config', patch)
+        return { content: truncateRedacted({ success: true, data: resp.data?.data ?? resp.data }) }
+      } catch (e) {
+        return { content: truncateRedacted({ error: (e as Error).message }) }
+      }
+    }
+
+    case 'run_upgrade': {
+      if (args.confirm !== true) {
+        return {
+          content: JSON.stringify({
+            error: 'run_upgrade 会替换本机二进制并可能重启服务，请向用户确认后显式传入 confirm=true 再执行',
+          }),
+        }
+      }
+      const body: Record<string, unknown> = {}
+      if (typeof args.channel === 'string' && args.channel.trim()) body.channel = args.channel.trim()
+      if (typeof args.component === 'string' && args.component.trim()) body.component = args.component.trim()
+      try {
+        const resp = await localHttp.post('/api/v1/upgrade/run', body)
+        return { content: truncateRedacted({ success: true, data: resp.data?.data ?? resp.data }) }
       } catch (e) {
         return { content: truncateRedacted({ error: (e as Error).message }) }
       }

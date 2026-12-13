@@ -34,6 +34,10 @@ describe('localToolBridge', () => {
     expect(names).toContain('set_local_acceleration')
     expect(names).toContain('set_local_utc_relay')
     expect(names).toContain('run_local_repair')
+    expect(names).toContain('get_upgrade_status')
+    expect(names).toContain('check_upgrade')
+    expect(names).toContain('set_upgrade_config')
+    expect(names).toContain('run_upgrade')
     expect(names).toContain('propose_local_remote_monitor_policy')
 
     // 严禁云端写工具、删除/私钥类工具
@@ -137,6 +141,18 @@ describe('localToolBridge', () => {
     expect(res.content).toContain('"running":true')
     expect(res.content).not.toContain('sensitive-spki-fingerprint')
     expect(res.content).not.toContain('spki_sha256')
+  })
+
+  it('run_upgrade requires confirm=true before calling localapi upgrade runner', async () => {
+    const postSpy = vi.spyOn(localHttp, 'post').mockResolvedValue({ data: { success: true, data: { last_result: 'upgraded' } } } as never)
+
+    const denied = await dispatchLocalAiTool('run_upgrade', JSON.stringify({ channel: 'beta' }))
+    expect(JSON.parse(denied.content).error).toContain('confirm=true')
+    expect(postSpy).not.toHaveBeenCalledWith('/api/v1/upgrade/run', expect.anything())
+
+    const ok = await dispatchLocalAiTool('run_upgrade', JSON.stringify({ confirm: true, channel: 'beta', component: 'mynet' }))
+    expect(JSON.parse(ok.content).success).toBe(true)
+    expect(postSpy).toHaveBeenCalledWith('/api/v1/upgrade/run', { channel: 'beta', component: 'mynet' })
   })
 
   it('propose_local_remote_monitor_policy returns a danger HITL card and never auto-executes', async () => {
