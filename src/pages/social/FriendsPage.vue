@@ -569,6 +569,8 @@
 </template>
 
 <script setup lang="ts">
+import { notifyError } from 'src/composables/useNotify'
+import { feedback } from 'src/utils/feedback'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
@@ -748,7 +750,7 @@ const isNodeOnline = (node: any): boolean =>
 const switchTab = (tab: SocialTab) => {
   activeTab.value = tab
   if (tab === 'add' && currentTenant.value && !myCode.value && !inviteLoading.value) {
-    void fetchMyCode()
+    fetchMyCode()
   }
 }
 
@@ -860,7 +862,7 @@ const copyText = async (text: string, successMsg: string) => {
     await navigator.clipboard.writeText(text)
     $q.notify({ type: 'positive', message: successMsg, timeout: 1800 })
   } catch {
-    $q.notify({ type: 'negative', message: '复制失败，请手动复制', timeout: 2000 })
+    notifyError(feedback('copy'))
   }
 }
 
@@ -883,7 +885,7 @@ watch(
   () => currentTenant.value?.tenant_id,
   () => {
     if (activeTab.value === 'add' && currentTenant.value) {
-      void fetchMyCode()
+      fetchMyCode()
     }
   }
 )
@@ -891,7 +893,7 @@ watch(
 onMounted(async () => {
   await fetchOverview()
   if (activeTab.value === 'add' && currentTenant.value) {
-    void fetchMyCode()
+    fetchMyCode()
   }
 })
 </script>

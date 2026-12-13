@@ -445,6 +445,8 @@
 </template>
 
 <script setup lang="ts">
+import { notifyError } from 'src/composables/useNotify'
+import { errorMessage as displayError, feedback } from 'src/utils/feedback'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useQuasar } from 'quasar'
@@ -693,10 +695,7 @@ const selectFriend = async (friend: Friend, preselectNodeId?: string) => {
   } catch (error: any) {
     if (reqSeq !== friendNodesReqSeq) return
     friendNodes.value = []
-    $q.notify({
-      type: 'negative',
-      message: error?.response?.data?.message || '加载好友设备失败'
-    })
+    notifyError(displayError(error, feedback('friends')))
   } finally {
     if (reqSeq === friendNodesReqSeq) {
       loadingFriendNodes.value = false
@@ -823,10 +822,7 @@ const submitBatch = async () => {
       message: res.message || '连接申请已提交'
     })
   } catch (error: any) {
-    $q.notify({
-      type: 'negative',
-      message: error?.response?.data?.message || error?.message || '批量提交连接申请失败'
-    })
+    notifyError(displayError(error, feedback('batch')))
   } finally {
     submitting.value = false
   }
@@ -861,7 +857,7 @@ watch(
   () => [route.query.friendId, route.query.friend_id, route.query.friendNodeId, route.query.friend_node_id],
   () => {
     if (friends.value.length > 0) {
-      void applyRouteQueryPreselect()
+      applyRouteQueryPreselect()
     }
   }
 )
@@ -881,14 +877,14 @@ onMounted(async () => {
       await applyRouteQueryPreselect()
     } else {
       friends.value = []
-      $q.notify({ type: 'negative', message: '加载好友列表失败，请稍后重试' })
+      notifyError(feedback('friendList'))
     }
 
     if (myNodesRes.status === 'fulfilled') {
       myNodes.value = extractMyNodesArray(myNodesRes.value).map(normalizeMyNode)
     } else {
       myNodes.value = []
-      $q.notify({ type: 'negative', message: '加载我的设备列表失败，请稍后重试' })
+      notifyError(feedback('deviceList'))
     }
   } finally {
     loadingFriends.value = false

@@ -203,7 +203,7 @@ function onToggleRequest(row: Row, next: boolean) {
     confirmOpen.value = true
     return
   }
-  void applyToggle(row, true)
+  applyToggle(row, true)
 }
 
 async function confirmDisable() {

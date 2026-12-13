@@ -78,6 +78,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '../../utils/feedback'
 import { computed, onMounted, ref, watch } from 'vue'
 import { localGatewayApi, LocalApiError } from '../../services/local/localApi'
 import type { PluginProxyStatus, ProxyPolicyView, UiState } from '../../types/local'
@@ -220,7 +221,7 @@ async function load() {
     data.value = await localGatewayApi.getPluginProxy()
     resetDraft()
   } catch (e) {
-    err.value = e instanceof LocalApiError ? e : new LocalApiError({ success: false, message: String(e) })
+    err.value = e instanceof LocalApiError ? e : new LocalApiError({ success: false, message: errorMessage(e) })
   } finally {
     loading.value = false
   }
@@ -236,7 +237,7 @@ async function onPull() {
     msg.value = '已从云端刷新'
   } catch (e) {
     msgOk.value = false
-    msg.value = e instanceof Error ? e.message : String(e)
+    msg.value = errorMessage(e)
   } finally {
     pulling.value = false
   }
@@ -252,7 +253,7 @@ async function save() {
     await load()
   } catch (e) {
     msgOk.value = false
-    msg.value = e instanceof Error ? e.message : String(e)
+    msg.value = errorMessage(e)
   } finally {
     busy.value = false
   }

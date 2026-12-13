@@ -1,3 +1,5 @@
+import { useNotify } from 'src/composables/useNotify'
+import { errorMessage } from '../utils/feedback'
 import { ref, reactive } from 'vue'
 import debug from 'src/utils/debug'
 import { useQuasar } from 'quasar'
@@ -5,6 +7,7 @@ import { useI18n } from 'vue-i18n'
 import { apiService } from '../services/api'
 
 export function usePasswordManagement() {
+  const { error: notifyError } = useNotify()
   const $q = useQuasar()
   const { t } = useI18n()
 
@@ -33,34 +36,22 @@ export function usePasswordManagement() {
   // 验证密码表单
   const validatePasswordForm = () => {
     if (!passwordForm.currentPassword) {
-      $q.notify({
-        type: 'negative',
-        message: t('user.validation.currentPasswordRequired')
-      })
+      notifyError(t('user.validation.currentPasswordRequired'))
       return false
     }
 
     if (!passwordForm.newPassword) {
-      $q.notify({
-        type: 'negative',
-        message: t('user.validation.newPasswordRequired')
-      })
+      notifyError(t('user.validation.newPasswordRequired'))
       return false
     }
 
     if (passwordForm.newPassword.length < 6) {
-      $q.notify({
-        type: 'negative',
-        message: t('user.validation.passwordTooShort')
-      })
+      notifyError(t('user.validation.passwordTooShort'))
       return false
     }
 
     if (passwordForm.newPassword !== passwordForm.confirmPassword) {
-      $q.notify({
-        type: 'negative',
-        message: t('user.validation.passwordMismatch')
-      })
+      notifyError(t('user.validation.passwordMismatch'))
       return false
     }
 
@@ -89,22 +80,13 @@ export function usePasswordManagement() {
         showPasswordDialog.value = false
         resetPasswordForm()
       } else {
-        throw new Error(response.data.message || 'Password change failed')
+        throw new Error(response.data.message || t('user.passwordChangeFailed'))
       }
     } catch (error: any) {
       debug.error('密码修改失败:', error)
       
-      let errorMessage = t('user.passwordChangeFailed')
-      if (error.response?.data?.message) {
-        errorMessage = error.response.data.message
-      } else if (error.message) {
-        errorMessage = error.message
-      }
-
-      $q.notify({
-        type: 'negative',
-        message: errorMessage
-      })
+      const message = errorMessage(error, t('user.passwordChangeFailed'))
+      notifyError(message)
     } finally {
       loading.value.password = false
     }

@@ -66,9 +66,10 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage as displayError } from 'src/utils/feedback'
 import { ref, watch } from 'vue'
 import { useExperienceStore } from '../../stores/experience'
-import { localApi, LocalApiError } from '../../services/local/localApi'
+import { localApi } from '../../services/local/localApi'
 import type { ZoneContext } from '../../types'
 import MynetFieldRow from './MynetFieldRow.vue'
 
@@ -126,7 +127,7 @@ async function onSaveGateway() {
     editingGateway.value = false
     await loadGatewayZone()
   } catch (e) {
-    gatewayError.value = e instanceof LocalApiError ? e.message : e instanceof Error ? e.message : String(e)
+    gatewayError.value = displayError(e)
   } finally {
     savingGateway.value = false
   }
@@ -137,7 +138,7 @@ watch(() => props.modelValue, (open) => {
     error.value = ''
     gatewayError.value = ''
     editingGateway.value = false
-    void loadGatewayZone()
+    loadGatewayZone()
   }
 })
 
@@ -173,7 +174,7 @@ async function onLogin() {
     emit('success')
     emit('update:modelValue', false)
   } catch (e) {
-    error.value = e instanceof LocalApiError ? e.message : e instanceof Error ? e.message : String(e)
+    error.value = displayError(e)
   } finally {
     busy.value = false
   }

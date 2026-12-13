@@ -399,6 +399,8 @@
 </template>
 
 <script setup lang="ts">
+import { notifyError } from 'src/composables/useNotify'
+import { errorMessage } from '../../utils/feedback'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
@@ -542,7 +544,7 @@ async function submitAddRoute(): Promise<void> {
     $q.notify({ type: 'positive', message: `已添加系统路由 ${dest}`, timeout: 2200 })
     await loadAll()
   } catch (e) {
-    addRouteErr.value = e instanceof LocalApiError ? (e.stderr || e.message) : String(e)
+    addRouteErr.value = errorMessage(e)
   } finally {
     addingRoute.value = false
   }
@@ -566,8 +568,8 @@ async function confirmDeleteRoute(): Promise<void> {
     $q.notify({ type: 'positive', message: `已删除系统路由 ${row.destination}`, timeout: 2200 })
     await loadAll()
   } catch (e) {
-    const msg = e instanceof LocalApiError ? (e.stderr || e.message) : String(e)
-    $q.notify({ type: 'negative', message: `删除失败：${msg}`, timeout: 3500 })
+    const msg = errorMessage(e)
+    notifyError(msg)
   } finally {
     deletingRouteId.value = ''
   }
@@ -580,7 +582,7 @@ async function loadAll(): Promise<void> {
     status.value = await localGatewayApi.getNodeStatus()
     await loadNodeNames()
   } catch (e) {
-    err.value = e instanceof LocalApiError ? e : new LocalApiError({ success: false, message: String(e) })
+    err.value = e instanceof LocalApiError ? e : new LocalApiError({ success: false, message: errorMessage(e) })
   } finally {
     loading.value = false
   }
@@ -598,7 +600,7 @@ async function loadNodeNames(): Promise<void> {
 }
 
 onMounted(() => {
-  void loadAll()
+  loadAll()
 })
 </script>
 

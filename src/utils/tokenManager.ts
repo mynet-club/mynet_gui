@@ -182,7 +182,6 @@ export class TokenManager {
   private shouldClearOnRefreshFailure(error: unknown): boolean {
     const anyErr = error as {
       response?: { status?: number; data?: { error_code?: string; code?: number; message?: string } }
-      friendlyMessage?: string
     }
     const status = anyErr?.response?.status
     if (status == null) return false

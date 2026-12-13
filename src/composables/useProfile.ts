@@ -1,3 +1,5 @@
+import { useNotify } from 'src/composables/useNotify'
+import { errorMessage } from '../utils/feedback'
 import { ref, reactive } from 'vue'
 import debug from 'src/utils/debug'
 import { useQuasar } from 'quasar'
@@ -6,6 +8,7 @@ import { apiService } from '../services/api'
 import { useAuthStore } from '../stores/auth'
 
 export function useProfile() {
+  const { error: notifyError } = useNotify()
   const $q = useQuasar()
   const { t } = useI18n()
   const authStore = useAuthStore()
@@ -69,17 +72,8 @@ export function useProfile() {
     } catch (error: any) {
       debug.error('资料更新失败:', error)
       
-      let errorMessage = t('user.profileUpdateFailed')
-      if (error.response?.data?.message) {
-        errorMessage = error.response.data.message
-      } else if (error.message) {
-        errorMessage = error.message
-      }
-
-      $q.notify({
-        type: 'negative',
-        message: errorMessage
-      })
+      const message = errorMessage(error, t('user.profileUpdateFailed'))
+      notifyError(message)
     } finally {
       loading.value.profile = false
     }

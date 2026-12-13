@@ -249,6 +249,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage as displayError } from 'src/utils/feedback'
 import { ref, computed, onMounted, watch, inject } from 'vue'
 import debug from 'src/utils/debug'
 import { useRoute } from 'vue-router'
@@ -750,7 +751,7 @@ const onSubmit = async () => {
     
   } catch (error: any) {
     debug.error(t('nodes.edit.config.saveFailedLog'), error)
-    const errorMsg = error?.response?.data?.message || error?.message || t('nodes.edit.config.saveFailedRetry')
+    const errorMsg = displayError(error, t('nodes.edit.config.saveFailedRetry'))
     notifyError(`${t('nodes.edit.config.saveFailedPrefix')}: ${errorMsg}`)
   } finally {
     saving.value = false

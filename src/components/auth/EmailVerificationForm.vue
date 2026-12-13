@@ -11,7 +11,7 @@
           <q-icon name="email" class="verification-icon text-primary" />
         </div>
         
-        <q-form @submit="verifyEmail" class="verification-form">
+        <q-form @submit="() => verifyEmail()" class="verification-form">
           <q-input 
             v-model="emailVerificationForm.verificationCode"
             outlined

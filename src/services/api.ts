@@ -1,21 +1,8 @@
+import { getStoredLocale } from '../utils/locale'
 import axios from 'axios'
 import debug from 'src/utils/debug'
 import { LocalStorage } from 'quasar'
 import { tokenManager } from '../utils/tokenManager'
-
-// 获取当前语言（与 boot/i18n.ts getStoredLocale 保持同口径，避免循环依赖）
-const getCurrentLanguage = (): 'zh-CN' | 'en-US' => {
-  const stored = LocalStorage.getItem('app-locale')
-  if (stored === 'zh-CN' || stored === 'en-US') {
-    return stored
-  }
-  if (typeof navigator !== 'undefined' && typeof navigator.language === 'string') {
-    if (navigator.language.toLowerCase().startsWith('zh')) {
-      return 'zh-CN'
-    }
-  }
-  return 'en-US'
-}
 
 // 配置 API 基础URL - 使用框架约定的 v1 版本
 // 同源相对路径：浏览器永远不接触后端 API 部署地址（2026-10-12 裁定：不暴露）。
@@ -56,6 +43,7 @@ const processQueue = (error: any, token: string | null = null) => {
 // 请求拦截器
 api.interceptors.request.use(
   (config) => {
+    config.headers.set('Accept-Language', getStoredLocale(), false)
     const token = tokenManager.getAccessToken()
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
@@ -90,22 +78,6 @@ api.interceptors.response.use(
   },
   async (error) => {
     const originalRequest = error.config
-
-    // 处理 410 Gone - 普通用户申请公开服务功能已下线
-    if (error.response?.status === 410) {
-      debug.warn('🔧 [API] 410 Gone - 普通用户不可发布公共服务:', originalRequest.url)
-      // 在错误对象中添加友好提示信息
-      error.friendlyMessage = '普通用户不能发布公共服务。公共服务仅限系统提供，已连接设备会自动共享服务。'
-      return Promise.reject(error)
-    }
-
-    // 429 限流：后端 throttle:api 60/分。页面批量拉数据时容易撞上，
-    // 不能只弹「加载失败」——那会让人以为接口坏了。
-    if (error.response?.status === 429) {
-      debug.warn('🔧 [API] 429 Too Many Attempts:', originalRequest.url)
-      error.friendlyMessage = '请求过于频繁，请稍后再试'
-      return Promise.reject(error)
-    }
 
     // 排除登录、注册等不需要token刷新的请求
     const excludePaths = ['/auth/login', '/auth/register', '/auth/refresh-token']
@@ -297,7 +269,7 @@ export const apiService = {
       device_name: data.device_name || 'Web Browser',
       activation_url: data.activation_url || `${window.location.origin}/auth/activate`
     };
-    const lang = getCurrentLanguage();
+    const lang = getStoredLocale();
     return await api.post(`/auth/register?lang=${lang}`, registerData);
   },
 
@@ -307,7 +279,7 @@ export const apiService = {
       ...data,
       redirect_url: data.redirect_url || `${window.location.origin}/auth/reset-password`
     };
-    const lang = getCurrentLanguage();
+    const lang = getStoredLocale();
     return await api.post(`/auth/forgot-password?lang=${lang}`, requestData);
   },
 

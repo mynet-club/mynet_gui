@@ -50,6 +50,7 @@
 </template>
 
 <script setup lang="ts">
+import { accountLabelFor } from '../utils/feedback'
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { isLocalMode } from '../config/localMode'
@@ -59,14 +60,7 @@ const router = useRouter()
 const authStore = useAuthStore()
 
 const isLoggedIn = computed(() => Boolean(authStore.isAuthenticated && authStore.user))
-const accountLabel = computed(() => {
-  const u = authStore.user
-  if (!u) return '未登录'
-  if (u.email && u.name && u.name !== u.email) {
-    return `${u.name} (${u.email})`
-  }
-  return u.email || u.name || '已登录'
-})
+const accountLabel = computed(() => accountLabelFor(authStore.user, true))
 const accountTooltip = computed(() => {
   const u = authStore.user
   return u?.email ? `当前登录：${u.email}` : '未登录云端账号'
@@ -78,11 +72,11 @@ async function switchAccount() {
   } catch {
     /* ignore */
   }
-  void router.push('/auth/login?redirect=/lite')
+  router.push('/auth/login?redirect=/lite')
 }
 
 function goLogin() {
-  void router.push('/auth/login?redirect=/lite')
+  router.push('/auth/login?redirect=/lite')
 }
 
 function goConsole() {
@@ -91,7 +85,7 @@ function goConsole() {
   } catch {
     /* ignore */
   }
-  void router.push(isLocalMode() ? '/local/home' : '/cloud/dashboard')
+  router.push(isLocalMode() ? '/local/home' : '/cloud/dashboard')
 }
 </script>
 

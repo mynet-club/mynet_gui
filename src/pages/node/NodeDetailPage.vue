@@ -5,7 +5,7 @@
         :title="node?.node_name || $t('nodes.detail.title')"
         :subtitle="node ? `设备 ID：${node.node_id}` : $t('common.loading')"
         :badge="node ? getStatusText(node.node_status ?? node.status) : ''"
-        :badge-tone="node && (node.node_status === NODE_STATUS.ONLINE || node.status === 'online') ? 'ok' : 'muted'"
+        :badge-tone="node && (node.node_status === NODE_STATUS.ONLINE || String(node.status) === 'online') ? 'ok' : 'muted'"
         :badge-dot="Boolean(node)"
       >
         <template #actions>
@@ -685,6 +685,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage as displayError, feedback } from 'src/utils/feedback'
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import debug from 'src/utils/debug'
 import { useRoute, useRouter } from 'vue-router'
@@ -778,7 +779,7 @@ const openClaimTokenDialog = async () => {
     }
   } catch (error: any) {
     debug.error('签发引导 Token 失败:', error)
-    notifyError(error?.response?.data?.message || error?.response?.data?.error || '签发引导 Token 失败')
+    notifyError(displayError(error, feedback('bootstrap')))
   } finally {
     issuingClaimToken.value = false
   }
@@ -1300,7 +1301,7 @@ const runNodeAction = async (action: 'start' | 'stop' | 'restart' | 'reload' | '
     }
   } catch (error: any) {
     debug.error('节点远程操作失败:', error)
-    notifyError(error?.response?.data?.message || '下发远程指令失败')
+    notifyError(displayError(error, feedback('command')))
   } finally {
     runningAction.value = null
   }

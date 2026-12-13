@@ -346,7 +346,8 @@ import { useIPPools } from '../../composables/useIPPools'
 import { utcService } from '../../services/utc/utcService'
 import { socialService } from '../../services/social/socialService'
 import { formatRelativeTime } from '../../utils/dateFormat'
-import { NODE_STATUS, type Node } from '../../types/node'
+import { normalizeNodeStatus, NodeStatusManager } from '../../utils/nodeStatus'
+import { NODE_STATUS } from '../../types/node'
 import AppPageHeader from '../../components/ui/AppPageHeader.vue'
 import AppNoticeBanner from '../../components/ui/AppNoticeBanner.vue'
 
@@ -434,20 +435,19 @@ const attentionItems = computed(() => {
 })
 
 const sortedNodes = computed(() => {
-  const weight = (status: number) => {
-    if (status === NODE_STATUS.ONLINE) return 0
-    if (status === NODE_STATUS.ENABLED) return 1
+  const weight = (status: number | string) => {
+    if (NodeStatusManager.isOnline(status)) return 0
+    if (status === NODE_STATUS.ENABLED || status === 'inactive') return 1
     if (status === NODE_STATUS.UNCONFIGURED) return 2
     return 3
   }
-  return [...nodes.value]
+  return nodes.value.map(node => ({ ...node, node_status: normalizeNodeStatus(node.node_status, node.status) }))
     .sort((a, b) => weight(a.node_status) - weight(b.node_status))
     .slice(0, 6)
 })
 
-function formatNodeIp(node: Node): string {
-  const ip = (node as unknown as { virtual_ip?: string | number; node_ip?: string | number }).virtual_ip
-    ?? (node as unknown as { node_ip?: string | number }).node_ip
+function formatNodeIp(node: { virtual_ip?: string | number; node_ip?: string | number }): string {
+  const ip = node.virtual_ip ?? node.node_ip
   if (typeof ip === 'number' && ip > 0) {
     return [(ip >>> 24) & 255, (ip >>> 16) & 255, (ip >>> 8) & 255, ip & 255].join('.')
   }
@@ -462,22 +462,22 @@ function formatSeen(ts: string): string {
   }
 }
 
-function nodeStatusText(status: number): string {
-  if (status === NODE_STATUS.ONLINE) return '在线'
-  if (status === NODE_STATUS.ENABLED) return '离线'
+function nodeStatusText(status: number | string): string {
+  if (NodeStatusManager.isOnline(status)) return '在线'
+  if (status === NODE_STATUS.ENABLED || status === 'inactive') return '离线'
   if (status === NODE_STATUS.UNCONFIGURED) return '未配置'
-  return '已停用'
+  return NodeStatusManager.getStatusText(status)
 }
 
-function nodeStatusDotClass(status: number): string {
-  if (status === NODE_STATUS.ONLINE) return 'ui-dot--ok'
-  if (status === NODE_STATUS.ENABLED) return 'ui-dot--warn'
+function nodeStatusDotClass(status: number | string): string {
+  if (NodeStatusManager.isOnline(status)) return 'ui-dot--ok'
+  if (status === NODE_STATUS.ENABLED || status === 'inactive') return 'ui-dot--warn'
   return 'ui-dot--muted'
 }
 
-function nodeStatusPillClass(status: number): string {
-  if (status === NODE_STATUS.ONLINE) return 'ui-pill--ok'
-  if (status === NODE_STATUS.ENABLED) return 'ui-pill--warn'
+function nodeStatusPillClass(status: number | string): string {
+  if (NodeStatusManager.isOnline(status)) return 'ui-pill--ok'
+  if (status === NODE_STATUS.ENABLED || status === 'inactive') return 'ui-pill--warn'
   return 'ui-pill--muted'
 }
 
@@ -511,7 +511,7 @@ async function handleRefresh() {
 }
 
 onMounted(() => {
-  void fetchSecondaryAssets()
+  fetchSecondaryAssets()
 })
 </script>
 

@@ -155,7 +155,7 @@
 
 <script setup lang="ts">
 // 图标跟着 publicPath 走 —— 收进 /gui/ 后写死 /icons/ 会 404
-const iconUrl = (import.meta.env.BASE_URL || "/") + "icons/icon.png"
+const iconUrl = (import.meta.env.BASE_URL || '/') + 'icons/icon.png'
 import { ref, onMounted } from 'vue'
 import debug from 'src/utils/debug'
 import { useRouter } from 'vue-router'

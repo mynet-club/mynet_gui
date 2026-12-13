@@ -333,6 +333,8 @@
 </template>
 
 <script setup lang="ts">
+import { notifyError } from 'src/composables/useNotify'
+import { errorMessage as displayError, feedback } from 'src/utils/feedback'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
@@ -492,7 +494,7 @@ const fetchNodeConnections = async (nodeId: string) => {
       monitorSummaries = extractNodeSummaries(dedupedConnections, peersMetadata)
     } else if (monitorRes.status === 'rejected') {
       const err: any = monitorRes.reason
-      routesLoadError.value = err?.response?.data?.message || err?.message || '监控接口请求失败'
+      routesLoadError.value = displayError(err, feedback('monitor'))
     } else if (monitorRes.status === 'fulfilled' && !monitorRes.value.data?.success) {
       routesLoadError.value = monitorRes.value.data?.message || '监控接口返回异常'
     }
@@ -543,7 +545,7 @@ const fetchNodeConnections = async (nodeId: string) => {
     if (reqSeq !== connectionsReqSeq) return
     debug.error('获取节点对端连接失败:', error)
     nodeRoutesList.value = []
-    const errMsg = error?.response?.data?.message || error?.message || '获取对端连接数据失败'
+    const errMsg = displayError(error, feedback('peers'))
     routesLoadError.value = errMsg
     notify.error(errMsg)
   } finally {
@@ -576,7 +578,7 @@ const loadMyNodes = async () => {
   } catch (error: any) {
     debug.error('加载设备列表失败:', error)
     myNodes.value = []
-    nodesLoadError.value = error?.response?.data?.message || error?.message || '请检查网络连接后重试'
+    nodesLoadError.value = displayError(error, feedback('offline'))
     notify.error('加载设备列表失败')
   } finally {
     nodesLoading.value = false
@@ -654,7 +656,7 @@ const copyText = async (text: string, msg: string) => {
     await navigator.clipboard.writeText(text)
     $q.notify({ type: 'positive', message: msg, timeout: 1600 })
   } catch {
-    $q.notify({ type: 'negative', message: '复制失败，请手动复制', timeout: 2000 })
+    notifyError(feedback('copy'))
   }
 }
 

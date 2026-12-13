@@ -709,6 +709,8 @@
 </template>
 
 <script setup lang="ts">
+import { notifyError } from 'src/composables/useNotify'
+import { errorMessage as displayError, feedback } from 'src/utils/feedback'
 import UpdateEntry from '../../components/mynet/UpdateEntry.vue'
 import { isLocalMode } from '../../config/localMode'
 
@@ -894,6 +896,7 @@ const mergedDomains = computed(() => {
 })
 
 function notify(message: string, type: 'positive' | 'negative' | 'info' = 'info') {
+  if (type === 'negative') return notifyError(message)
   $q.notify({ message, type, position: 'top', timeout: 2400 })
 }
 
@@ -907,7 +910,7 @@ async function copyText(text: string, okMsg: string) {
 }
 
 function goCloudLogin() {
-  void router.push('/auth/login?redirect=/lite')
+  router.push('/auth/login?redirect=/lite')
 }
 
 function selectDevice(id: string) {
@@ -1257,12 +1260,6 @@ function clearOutgoingRemoteTimers() {
 const editingSharePath = ref(false)
 const openingShareDir = ref(false)
 
-function extractApiError(err: unknown, fallback: string): string {
-  const data = (err as { response?: { data?: { message?: string; data?: { stderr?: string } } } })
-    ?.response?.data
-  return data?.message || data?.data?.stderr || (err instanceof Error ? err.message : fallback)
-}
-
 function startEditSharePath() {
   sharePathInput.value = shareConfig.value.path || sharePathInput.value || '~/MyNet 共享'
   editingSharePath.value = true
@@ -1278,7 +1275,7 @@ async function openLocalShareDir() {
   try {
     await peerSessionService.openLocalShareDir()
   } catch (err) {
-    notify(extractApiError(err, '打开共享目录失败'), 'negative')
+    notify(displayError(err, feedback('openShare')), 'negative')
   } finally {
     openingShareDir.value = false
   }
@@ -1299,7 +1296,7 @@ async function saveShareConfig() {
     editingSharePath.value = false
     notify('共享目录配置已保存', 'positive')
   } catch (err) {
-    notify(extractApiError(err, '保存共享目录配置失败'), 'negative')
+    notify(displayError(err, feedback('saveShare')), 'negative')
   } finally {
     savingShareConfig.value = false
   }
@@ -1323,7 +1320,7 @@ async function toggleShareServe() {
     if (errData?.data) {
       shareConfig.value = errData.data
     }
-    notify(errData?.message || (err instanceof Error ? err.message : '操作共享服务失败'), 'negative')
+    notify(displayError(err, feedback('share')), 'negative')
   } finally {
     togglingShare.value = false
   }
@@ -1388,7 +1385,7 @@ function startOutgoingRemotePolling(session: RemoteDesktopSession) {
   }, 1000)
 
   outgoingRemotePollTimer = setInterval(() => {
-    void pollOutgoingRemoteSession(session.session_id)
+    pollOutgoingRemoteSession(session.session_id)
   }, 2000)
 }
 
@@ -1439,9 +1436,7 @@ async function openPeerDesktop() {
     startOutgoingRemotePolling(session)
     notify('远程桌面申请已发送，等待对方 60 秒内确认', 'positive')
   } catch (err: unknown) {
-    const msg =
-      (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
-      (err instanceof Error ? err.message : '发起远程桌面申请失败')
+    const msg = displayError(err, feedback('desktop'))
     notify(msg, 'negative')
   } finally {
     requestingRemote.value = false
@@ -1479,7 +1474,7 @@ async function respondIncomingRemote(session: RemoteDesktopSession, action: 'app
     if (action === 'approve') {
       try {
         const localRes = await peerSessionService.startLocalRemoteDesktop({
-          peer_vip: session.source_vip,
+          ...(session.source_vip ? { peer_vip: session.source_vip } : {}),
           session_id: session.session_id,
           port: session.port,
         })
@@ -1648,11 +1643,11 @@ async function probeMcp() {
 }
 
 onMounted(() => {
-  void refreshAll()
-  void probeMcp()
-  void pollIncomingRemote()
+  refreshAll()
+  probeMcp()
+  pollIncomingRemote()
   incomingRemoteTimer = setInterval(() => {
-    void pollIncomingRemote()
+    pollIncomingRemote()
   }, 5000)
 })
 

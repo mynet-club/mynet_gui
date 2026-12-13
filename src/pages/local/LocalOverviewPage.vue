@@ -59,6 +59,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '../../utils/feedback'
 import { computed, onMounted, ref } from 'vue'
 import { localGatewayApi, LocalApiError } from '../../services/local/localApi'
 import type { LocalNodeStatus, LocalPeer, UiState } from '../../types/local'
@@ -134,7 +135,7 @@ async function load() {
   try {
     status.value = await localGatewayApi.getNodeStatus()
   } catch (e) {
-    err.value = e instanceof LocalApiError ? e : new LocalApiError({ success: false, message: String(e) })
+    err.value = e instanceof LocalApiError ? e : new LocalApiError({ success: false, message: errorMessage(e) })
   } finally {
     loading.value = false
   }

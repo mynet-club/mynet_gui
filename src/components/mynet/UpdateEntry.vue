@@ -99,7 +99,7 @@ async function check() {
   checking.value = true
   try { await Promise.all([checkAgent(), checkDesktop()]) } finally { checking.value = false }
 }
-function open() { visible.value = true; void check() }
+function open() { visible.value = true; check() }
 async function installDesktop() {
   try { await invoke?.('install_desktop_update') } catch (e) { desktopMessage.value = errorText(e) }
 }

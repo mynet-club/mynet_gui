@@ -258,6 +258,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage as displayError } from 'src/utils/feedback'
 import { useI18n } from 'vue-i18n'
 import debug from 'src/utils/debug'
 import { computed, watch, ref, onMounted, inject } from 'vue'
@@ -688,7 +689,7 @@ const onSubmit = async () => {
     }
   } catch (error: any) {
     debug.error(t('nodes.edit.network.save.errorLog'), error)
-    const errorMsg = error?.response?.data?.message || error?.message || t('nodes.edit.network.save.defaultError')
+    const errorMsg = displayError(error, t('nodes.edit.network.save.defaultError'))
     notifyError(`${t('nodes.edit.network.save.errorPrefix')}: ${errorMsg}`)
   } finally {
     saving.value = false

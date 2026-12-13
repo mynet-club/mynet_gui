@@ -128,7 +128,7 @@ const changeTheme = (theme: string) => {
   debug.log('🎨 Changing theme to:', theme)
   currentTheme.value = theme
   LocalStorage.set('user_theme', theme)
-  setThemeMode(theme)
+  setThemeMode(theme as 'light' | 'dark' | 'auto')
 }
 
 // 语言切换（统一走 setLocale，并标记登录/注册后回写服务端偏好）

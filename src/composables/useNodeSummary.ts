@@ -24,8 +24,8 @@ export function extractNodeSummary(
   const node_name = metadata?.node_name || (metadata as any)?.name || `Node ${peer_id}`
   const user_name = metadata?.user_name || ''
   const user_email = metadata?.user_email
-  const os = metadata?.os
-  const arch = metadata?.arch
+  const os = (metadata as (NodeMetadata & { os?: string; arch?: string }) | undefined)?.os
+  const arch = (metadata as (NodeMetadata & { os?: string; arch?: string }) | undefined)?.arch
   
   // ==================== 2️⃣ 状态信息提炼 ====================
   // 节点状态 - 从 metadata 读取（不是从 connection！）
@@ -65,23 +65,23 @@ export function extractNodeSummary(
     peer_id,
     node_name,
     user_name,
-    user_email,
-    os,
-    arch,
+    ...(user_email !== undefined ? { user_email } : {}),
+    ...(os !== undefined ? { os } : {}),
+    ...(arch !== undefined ? { arch } : {}),
     
     // 状态（两个独立维度）
     node_status,
     link_status,
-    last_seen_at,
+    ...(last_seen_at !== undefined ? { last_seen_at } : {}),
     
     // 网络
     virtual_ip,
-    wan_ip,
+    ...(wan_ip !== undefined ? { wan_ip } : {}),
     lan_ips,
-    latency,
-    conn_type,
-    rx_bytes,
-    tx_bytes,
+    ...(latency !== undefined ? { latency } : {}),
+    ...(conn_type !== undefined ? { conn_type } : {}),
+    ...(rx_bytes !== undefined ? { rx_bytes } : {}),
+    ...(tx_bytes !== undefined ? { tx_bytes } : {}),
     
     // 原始数据引用
     ip_addresses,

@@ -110,7 +110,7 @@ export async function streamUserAiChat(options: {
     method: 'POST',
     headers,
     credentials: 'include',
-    signal: options.signal,
+    signal: options.signal ?? null,
     body: JSON.stringify({
       scope: 'user',
       conversation_id: options.conversationId ?? null,
@@ -178,7 +178,7 @@ export async function streamUserAiChat(options: {
           if (existing) {
             existing.state = 'running'
           } else {
-            tools.push({ id: event.id, name, state: 'running' })
+            tools.push({ ...(event.id !== undefined ? { id: event.id } : {}), name, state: 'running' })
           }
           break
         }

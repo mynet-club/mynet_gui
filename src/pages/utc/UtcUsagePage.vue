@@ -323,12 +323,12 @@ function reset(): void {
   pairId.value = null
   side.value = null
   direction.value = null
-  void load()
+  load()
 }
 
 onMounted(() => {
-  void load()
-  void loadSummaries()
+  load()
+  loadSummaries()
 })
 </script>
 

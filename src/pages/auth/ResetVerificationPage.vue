@@ -76,6 +76,8 @@
 </template>
 
 <script setup lang="ts">
+import { notifyError } from 'src/composables/useNotify'
+import { errorMessage as displayError } from 'src/utils/feedback'
 import { ref, onMounted, onUnmounted } from 'vue'
 import debug from 'src/utils/debug'
 import { useRoute, useRouter } from 'vue-router'
@@ -144,11 +146,7 @@ const handleVerification = async () => {
     })
   } catch (error: any) {
     debug.error('Verification failed:', error)
-    $q.notify({
-      type: 'negative',
-      message: error.response?.data?.message || error.message || t('auth.verificationFailed'),
-      timeout: 3000
-    })
+    notifyError(displayError(error, t('auth.verificationFailed')))
   } finally {
     isLoading.value = false
   }
@@ -175,11 +173,7 @@ const handleResendCode = async () => {
     }
   } catch (error: any) {
     debug.error('Resend code failed:', error)
-    $q.notify({
-      type: 'negative',
-      message: error.response?.data?.message || error.message || t('auth.resendCodeFailed'),
-      timeout: 3000
-    })
+    notifyError(displayError(error, t('auth.resendCodeFailed')))
   } finally {
     isResending.value = false
   }

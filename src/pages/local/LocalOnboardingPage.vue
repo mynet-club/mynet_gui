@@ -311,6 +311,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '../../utils/feedback'
 import { computed, onMounted, ref } from 'vue'
 import { useExperienceStore } from '../../stores/experience'
 import { localHttp, LocalApiError } from '../../services/local/localApi'
@@ -410,7 +411,7 @@ async function chooseLocal() {
     toast(true, '已切换到自主管理模式')
     step.value = 4
   } catch (e) {
-    toast(false, e instanceof Error ? e.message : String(e))
+    toast(false, errorMessage(e))
   } finally {
     busy.value = false
   }
@@ -446,7 +447,7 @@ async function onLogin() {
     await store.refreshAll()
     await resolveMachine()
   } catch (e) {
-    toast(false, e instanceof LocalApiError ? e.message : String(e))
+    toast(false, errorMessage(e))
   } finally {
     busy.value = false
   }
@@ -524,7 +525,7 @@ async function restoreMatchedNode() {
     toast(true, `已识别本机节点「${matchedNode.value.node_name || matchedNode.value.node_id}」，正在恢复配置…`)
     await activateAndConnect(matchedNode.value.node_id)
   } catch (e) {
-    toast(false, e instanceof Error ? e.message : String(e))
+    toast(false, errorMessage(e))
   } finally {
     busy.value = false
   }
@@ -559,7 +560,7 @@ async function onBindPrecreated(node: MachineCandidateNode) {
     toast(true, `已将节点「${node.node_name || node.node_id}」绑定到本机`)
     await activateAndConnect(node.node_id, data?.tenant_id)
   } catch (e) {
-    toast(false, e instanceof Error ? e.message : String(e))
+    toast(false, errorMessage(e))
   } finally {
     busy.value = false
   }
@@ -584,7 +585,7 @@ async function confirmMigration() {
     toast(true, `已将节点「${target.node_name || target.node_id}」迁移到本机`)
     await activateAndConnect(target.node_id, data?.tenant_id)
   } catch (e) {
-    toast(false, e instanceof Error ? e.message : String(e))
+    toast(false, errorMessage(e))
   } finally {
     busy.value = false
   }
@@ -610,7 +611,7 @@ async function onAutoCreateAndConnect() {
     toast(true, `节点「${name}」${vipText}已创建，正在接入本机…`)
     await activateAndConnect(nodeId, data?.tenant_id)
   } catch (e) {
-    toast(false, e instanceof LocalApiError ? e.message : (e instanceof Error ? e.message : String(e)))
+    toast(false, errorMessage(e))
   } finally {
     busy.value = false
   }
@@ -648,7 +649,7 @@ async function onConnect() {
     connectSteps.value = connectSteps.value.map((s, i) =>
       i === connectSteps.value.length - 1 ? { ...s, state: 'failed' } : { ...s, state: i === 0 ? 'done' : s.state }
     )
-    toast(false, e instanceof LocalApiError ? e.message : String(e))
+    toast(false, errorMessage(e))
   } finally {
     busy.value = false
   }
@@ -661,7 +662,7 @@ async function onLocalStart() {
     toast(true, '本机网络已启动')
     step.value = 5
   } catch (e) {
-    toast(false, e instanceof Error ? e.message : String(e))
+    toast(false, errorMessage(e))
   } finally {
     busy.value = false
   }

@@ -231,7 +231,7 @@ const formatDate = (dateString: string) => new Date(dateString).toLocaleString()
 
 const handleVisibilityChange = () => {
   if (document.visibilityState === 'visible' && !loading.value) {
-    void fetchPendingConnections()
+    fetchPendingConnections()
   }
 }
 

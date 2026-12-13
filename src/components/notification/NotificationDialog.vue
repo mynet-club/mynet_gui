@@ -154,6 +154,8 @@
 </template>
 
 <script setup lang="ts">
+import { useNotify } from 'src/composables/useNotify'
+import { errorMessage as displayError } from 'src/utils/feedback'
 import { ref, watch } from 'vue'
 import { useNotifications } from '../../composables/useNotifications'
 import { useQuasar, date } from 'quasar'
@@ -167,6 +169,7 @@ const emit = defineEmits<{
   'update:modelValue': [value: boolean]
 }>()
 
+const { error: notifyError } = useNotify()
 const $q = useQuasar()
 const { t } = useI18n()
 
@@ -221,11 +224,7 @@ async function handleMarkAsRead(id: string) {
       timeout: 1000
     })
   } catch (error) {
-    $q.notify({
-      type: 'negative',
-      message: t('notifications.markAsReadFailed'),
-      timeout: 2000
-    })
+    notifyError(displayError(error, t('notifications.markAsReadFailed')))
   }
 }
 
@@ -238,11 +237,7 @@ async function handleMarkAllAsRead() {
       timeout: 2000
     })
   } catch (error) {
-    $q.notify({
-      type: 'negative',
-      message: t('notifications.markAllAsReadFailed'),
-      timeout: 2000
-    })
+    notifyError(displayError(error, t('notifications.markAllAsReadFailed')))
   }
 }
 
@@ -255,11 +250,7 @@ async function handleDelete(id: string) {
       timeout: 1000
     })
   } catch (error) {
-    $q.notify({
-      type: 'negative',
-      message: t('notifications.deleteFailed'),
-      timeout: 2000
-    })
+    notifyError(displayError(error, t('notifications.deleteFailed')))
   }
 }
 
@@ -278,11 +269,7 @@ async function handleClearRead() {
         timeout: 2000
       })
     } catch (error) {
-      $q.notify({
-        type: 'negative',
-        message: t('notifications.clearReadFailed'),
-        timeout: 2000
-      })
+      notifyError(displayError(error, t('notifications.clearReadFailed')))
     }
   })
 }

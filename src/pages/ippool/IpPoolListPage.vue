@@ -85,7 +85,7 @@ const handleUpgradeHint = () => {
 }
 
 onMounted(() => {
-  void fetchStatistics()
+  fetchStatistics()
 })
 </script>
 

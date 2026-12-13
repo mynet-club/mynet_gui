@@ -1,5 +1,6 @@
+import { errorMessage } from '../utils/feedback'
 import { ref } from 'vue'
-import { LocalApiError, localGatewayApi } from '../services/local/localApi'
+import { localGatewayApi } from '../services/local/localApi'
 
 /** 执行本机 mynet 命令：busy + 成功/失败消息，与旧 HTML doAction 同语义。 */
 export function useLocalCommand() {
@@ -18,7 +19,7 @@ export function useLocalCommand() {
       return true
     } catch (e) {
       ok.value = false
-      message.value = e instanceof LocalApiError ? e.message : String(e)
+      message.value = errorMessage(e)
       return false
     } finally {
       busy.value = false

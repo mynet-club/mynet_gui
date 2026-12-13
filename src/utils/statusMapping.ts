@@ -146,11 +146,11 @@ export function isStatusPending(status: number | string): boolean {
  */
 export function isStatusUnavailable(status: number | string): boolean {
   const statusNum = typeof status === 'number' ? status : parseInt(status)
-  return [
+  return ([
     NODE_STATUS.DISABLED,
     NODE_STATUS.UNCONFIGURED,
     NODE_STATUS.MAINTENANCE
-  ].includes(statusNum)
+  ] as number[]).includes(statusNum)
 }
 
 /**

@@ -293,6 +293,7 @@
 </template>
 
 <script setup lang="ts">
+import { feedback } from 'src/utils/feedback'
 import { ref, computed, onMounted, watch } from 'vue'
 import debug from 'src/utils/debug'
 import { useRouter, useRoute, onBeforeRouteLeave } from 'vue-router'
@@ -374,7 +375,7 @@ const loadAllNodesDeviceInfo = async (force = false) => {
 }
 
 const allMergedNodes = computed<Node[]>(() => {
-  return [...(nodes.value || [])].map(node => {
+  return [...(nodes.value || [])].map((node): Node => {
     const deviceInfo = nodeDeviceInfo.value[node.node_id]
     return deviceInfo
       ? {
@@ -401,8 +402,8 @@ const allMergedNodes = computed<Node[]>(() => {
             ...node.stats,
             latency: deviceInfo.latency || node.stats?.latency
           }
-        }
-      : { ...node }
+        } as Node
+      : ({ ...node } as Node)
   })
 })
 
@@ -517,7 +518,7 @@ function formatEndpointCompact(raw: string): string {
   if (match) {
     const ip = match[1]
     const port = match[2]
-    if (ip.length > 18) {
+    if (ip && ip.length > 18) {
       const compactIp = `${ip.slice(0, 9)}…${ip.slice(-5)}`
       return port ? `${compactIp}/${port}` : compactIp
     }
@@ -620,7 +621,7 @@ async function copyValue(val: string, msg: string) {
     await navigator.clipboard.writeText(val)
     $q.notify({ type: 'positive', message: msg, timeout: 1600 })
   } catch {
-    $q.notify({ type: 'negative', message: '复制失败', timeout: 1800 })
+    notifyError(feedback('copy'))
   }
 }
 
@@ -734,7 +735,7 @@ watch(
   () => authStore.currentTenant?.tenant_id,
   (newId, oldId) => {
     if (newId && newId !== oldId) {
-      void refreshNodes(true)
+      refreshNodes(true)
     }
   }
 )

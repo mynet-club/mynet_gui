@@ -354,6 +354,8 @@
 </template>
 
 <script setup lang="ts">
+import { notifyError } from 'src/composables/useNotify'
+import { errorMessage as displayError, feedback } from 'src/utils/feedback'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import { useExperienceStore } from '../../stores/experience'
@@ -534,8 +536,8 @@ const switchOptions = computed<PickerOption[]>(() =>
 function openKeysDrawer() {
   drawerNotice.message = ''
   showKeys.value = true
-  void loadAll()
-  void loadBackups()
+  loadAll()
+  loadBackups()
 }
 
 function triggerKeyFilePicker() {
@@ -614,7 +616,7 @@ async function onKeyFileSelected(ev: Event) {
       const msg = `导入校验未通过（${file.name}）：${privErr}`
       drawerNotice.ok = false
       drawerNotice.message = msg
-      $q.notify({ type: 'negative', message: msg, timeout: 3000 })
+      notifyError(msg)
       return
     }
     const pubErr = validatePublicKeyHex(extractedPub)
@@ -622,7 +624,7 @@ async function onKeyFileSelected(ev: Event) {
       const msg = `导入校验未通过（${file.name}）：${pubErr}`
       drawerNotice.ok = false
       drawerNotice.message = msg
-      $q.notify({ type: 'negative', message: msg, timeout: 3000 })
+      notifyError(msg)
       return
     }
 
@@ -632,7 +634,7 @@ async function onKeyFileSelected(ev: Event) {
     drawerNotice.message = `已通过格式校验并从 ${file.name} 读取私钥（${extractedPriv.length} 位 Hex），点击「写入密钥」确认覆盖`
     $q.notify({ type: 'positive', message: `已读取并校验 ${file.name}`, timeout: 1800 })
   } catch (e) {
-    $q.notify({ type: 'negative', message: e instanceof Error ? e.message : '读取文件失败', timeout: 2200 })
+    notifyError(displayError(e, feedback('readFile')))
   } finally {
     input.value = ''
   }
@@ -724,7 +726,7 @@ async function onConfirmSwitchNode(values: string[]) {
     await loadAll()
   } catch (e) {
     cmd.ok.value = false
-    cmd.message.value = e instanceof Error ? e.message : String(e)
+    cmd.message.value = displayError(e)
   } finally {
     cmd.busy.value = false
   }
@@ -749,12 +751,12 @@ async function confirmWriteKey() {
     showWriteConfirm.value = false
     $q.notify({ type: 'positive', message: '密钥已写入并生效', timeout: 2000 })
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e)
+    const msg = displayError(e)
     cmd.ok.value = false
     cmd.message.value = msg
     drawerNotice.ok = false
     drawerNotice.message = msg
-    $q.notify({ type: 'negative', message: msg, timeout: 2600 })
+    notifyError(msg)
   } finally {
     activeKeyOp.value = ''
     cmd.busy.value = false
@@ -776,12 +778,12 @@ async function confirmGenerateKey() {
     showGenerateConfirm.value = false
     $q.notify({ type: 'positive', message: '新密钥对已生成并同步', timeout: 2000 })
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e)
+    const msg = displayError(e)
     cmd.ok.value = false
     cmd.message.value = msg
     drawerNotice.ok = false
     drawerNotice.message = msg
-    $q.notify({ type: 'negative', message: msg, timeout: 2600 })
+    notifyError(msg)
   } finally {
     activeKeyOp.value = ''
     cmd.busy.value = false
@@ -796,7 +798,8 @@ async function onSyncKey() {
     await cmd.run(['config', 'keys', 'sync', '--json'], '同步公钥')
     drawerNotice.ok = cmd.ok.value
     drawerNotice.message = cmd.message.value || '当前公钥已同步'
-    $q.notify({ type: cmd.ok.value ? 'positive' : 'negative', message: drawerNotice.message, timeout: 2200 })
+    if (cmd.ok.value) $q.notify({ type: 'positive', message: drawerNotice.message, timeout: 2200 })
+    else notifyError(drawerNotice.message)
     await loadAll()
   } finally {
     activeKeyOp.value = ''
@@ -810,7 +813,8 @@ async function onExport() {
     await cmd.run(['config', 'export'], '导出备份')
     drawerNotice.ok = cmd.ok.value
     drawerNotice.message = cmd.message.value || '配置备份已导出至本机'
-    $q.notify({ type: cmd.ok.value ? 'positive' : 'negative', message: drawerNotice.message, timeout: 2200 })
+    if (cmd.ok.value) $q.notify({ type: 'positive', message: drawerNotice.message, timeout: 2200 })
+    else notifyError(drawerNotice.message)
     await loadBackups()
   } finally {
     activeKeyOp.value = ''
@@ -823,14 +827,14 @@ async function onParity() {
     const r = await localGatewayApi.runCommand(['config', 'parity', '--json'], 20000)
     parityOut.value = r.stdout || r.stderr || '一致'
   } catch (e) {
-    parityOut.value = e instanceof Error ? e.message : String(e)
+    parityOut.value = displayError(e)
   }
 }
 
 onMounted(() => {
-  void loadAll()
-  void loadCloudNodes()
-  void loadBackups()
+  loadAll()
+  loadCloudNodes()
+  loadBackups()
 })
 </script>
 

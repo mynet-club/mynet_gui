@@ -212,7 +212,7 @@
           />
 
           <q-input
-            v-if="formData.service_auth_required && (formData.service_auth_type === 'basic' || formData.service_auth_type === 'password')"
+            v-if="formData.service_auth_required && (formData.service_auth_type === 'basic' || String(formData.service_auth_type) === 'password')"
             v-model="formData.service_auth_password"
             :label="$t('zoneServices.form.authPassword')"
             :type="showPassword ? 'text' : 'password'"
@@ -309,15 +309,14 @@ const formData = ref<CreateZoneServiceRequest & {
   service_auth_password?: string
 }>({
   service_name: '',
-  service_type: '',
+  service_type: 'netbridge',
   service_description: '',
   service_address: '',
   service_port: 9000,
-  service_protocol: '',
+  service_protocol: 'http',
   service_auth_required: false,
   service_auth_type: 'none',
   service_auth_token: '',
-  node_id: undefined,
   bind_mode: 'direct',
   service_auth_username: '',
   service_auth_password: ''
@@ -484,13 +483,13 @@ watch(() => formData.value.node_id, () => {
 })
 
 onMounted(() => {
-  void loadNodeList()
+  loadNodeList()
 })
 
 watch(() => props.modelValue, (show) => {
   if (show) {
     showNodeSelector.value = false
-    void loadNodeList()
+    loadNodeList()
     if (props.service) {
       const serviceConfig = (props.service as any).service_config || {}
       const authConfig = serviceConfig.auth || {}
@@ -514,15 +513,14 @@ watch(() => props.modelValue, (show) => {
     } else {
       formData.value = {
         service_name: '',
-        service_type: '',
+        service_type: 'netbridge',
         service_description: '',
         service_address: '',
         service_port: 9000,
-        service_protocol: '',
+        service_protocol: 'http',
         service_auth_required: false,
         service_auth_type: 'bearer',
         service_auth_token: '',
-        node_id: undefined,
         bind_mode: 'direct',
         service_auth_username: '',
         service_auth_password: ''

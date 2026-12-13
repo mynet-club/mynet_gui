@@ -1,3 +1,5 @@
+import { notifyError } from 'src/composables/useNotify'
+import { feedback } from 'src/utils/feedback'
 import { ref, onMounted } from 'vue'
 import debug from 'src/utils/debug'
 import { useQuasar, LocalStorage } from 'quasar'
@@ -125,10 +127,7 @@ export function usePreferencesManagement() {
     } catch (error: any) {
       debug.error('保存偏好设置失败:', error)
       
-      $q.notify({
-        type: 'negative',
-        message: '保存偏好设置失败'
-      })
+      notifyError(feedback('preferences'))
       
       return false
     } finally {

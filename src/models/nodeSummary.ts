@@ -8,8 +8,6 @@
 // ==================== 类型定义 ====================
 export type {
   NodeSummary,
-  NodeStatus,
-  LinkStatus,
   IpAddress,
   NodeSummaryDisplayConfig
 } from '../types/nodeSummary'

@@ -1,3 +1,5 @@
+import { useNotify } from 'src/composables/useNotify'
+import { errorMessage } from '../utils/feedback'
 import { ref } from 'vue'
 import debug from '../utils/debug'
 import { useQuasar } from 'quasar'
@@ -6,6 +8,7 @@ import { apiService } from '../services/api'
 import { useAuthStore } from '../stores/auth'
 
 export function useAvatarManagement() {
+  const { error: notifyError } = useNotify()
   const $q = useQuasar()
   const { t } = useI18n()
   const authStore = useAuthStore()
@@ -22,18 +25,12 @@ export function useAvatarManagement() {
   // 验证文件
   const validateFile = (file: File): boolean => {
     if (file.size > MAX_FILE_SIZE) {
-      $q.notify({
-        type: 'negative',
-        message: t('user.validation.fileTooLarge')
-      })
+      notifyError(t('user.validation.fileTooLarge'))
       return false
     }
 
     if (!ALLOWED_TYPES.includes(file.type)) {
-      $q.notify({
-        type: 'negative',
-        message: t('user.validation.invalidFileType')
-      })
+      notifyError(t('user.validation.invalidFileType'))
       return false
     }
 
@@ -78,28 +75,13 @@ export function useAvatarManagement() {
 
         return true
       } else {
-        throw new Error(response.data.message || 'Upload failed')
+        throw new Error(response.data.message || t('user.avatarUpdateFailed'))
       }
     } catch (error: any) {
       debug.error('头像上传失败:', error)
 
-      let errorMessage = t('user.avatarUpdateFailed')
-
-      if (error.response?.data?.message) {
-        errorMessage = error.response.data.message
-      } else if (error.response?.data?.errors) {
-        const errors = error.response.data.errors
-        if (typeof errors === 'object') {
-          errorMessage = Object.values(errors).flat().join(', ')
-        }
-      } else if (error.message) {
-        errorMessage = error.message
-      }
-
-      $q.notify({
-        type: 'negative',
-        message: errorMessage
-      })
+      const message = errorMessage(error, t('user.avatarUpdateFailed'))
+      notifyError(message)
 
       return false
     } finally {

@@ -1,3 +1,5 @@
+import { feedback } from '../../utils/feedback'
+import { getStoredLocale } from '../../utils/locale'
 import axios, { AxiosError, type AxiosInstance, type AxiosRequestConfig } from 'axios'
 import type {
   AccelerationConfig,
@@ -53,6 +55,11 @@ export const localHttp: AxiosInstance = axios.create({
   headers: { 'Content-Type': 'application/json' }
 })
 
+localHttp.interceptors.request.use(config => {
+  config.headers.set('Accept-Language', getStoredLocale(), false)
+  return config
+})
+
 /**
  * 从本机 identity 里挑出**后端雪花租户 ID**（X-Tenant-ID 只认数字）。
  *
@@ -102,16 +109,17 @@ export class LocalApiError extends Error {
   readonly stderr: string | undefined
 
   constructor(fail: LocalFailLoose, status?: number | undefined) {
-    super(fail.message || '本机 API 调用失败')
+    super(fail.message || feedback('failed'))
     this.name = 'LocalApiError'
     this.reasonCode = fail.reason_code
     this.stdout = fail.stdout
     this.stderr = fail.stderr
     const msg = fail.message || ''
     this.needLogin =
-      !!fail.need_login ||
+      status === 401 || fail.reason_code === 'NEED_LOGIN' || !!fail.need_login ||
       /need_login|unauthenticated|refresh[_ ]?token|自动续期失败|登录已失效|未登录/i.test(msg)
-    this.retryable = fail.retryable ?? !this.needLogin
+    if (this.needLogin) this.message = feedback('loginRequired')
+    this.retryable = !this.needLogin && (fail.retryable ?? true)
     this.status = status
   }
 }
@@ -122,7 +130,9 @@ function toFail(err: unknown): LocalFailLoose {
     if (body && typeof body === 'object' && 'success' in body) {
       return {
         success: false,
-        message: body.message || err.message,
+        message: body.message || feedback('failed'),
+        stdout: body.stdout,
+        stderr: body.stderr,
         reason_code: body.reason_code,
         retryable: body.retryable,
         need_login: body.need_login,
@@ -130,12 +140,12 @@ function toFail(err: unknown): LocalFailLoose {
       }
     }
     if (err.code === 'ECONNABORTED') {
-      return { success: false, message: '本机服务响应超时', reason_code: 'TIMEOUT', retryable: true }
+      return { success: false, message: feedback('timeout'), reason_code: 'TIMEOUT', retryable: true }
     }
     if (!err.response) {
       return {
         success: false,
-        message: '无法连接本机服务（mynetd 未运行？）',
+        message: feedback('localOffline'),
         reason_code: 'LOCAL_UNREACHABLE',
         retryable: true
       }
@@ -146,7 +156,7 @@ function toFail(err: unknown): LocalFailLoose {
       /need_login|unauthenticated|refresh[_ ]?token|自动续期失败|登录已失效|未登录/i.test(msg)
     return {
       success: false,
-      message: msg,
+      message: feedback('failed'),
       reason_code: authExpired ? 'NEED_LOGIN' : `HTTP_${err.response.status}`,
       retryable: err.response.status >= 500 && !authExpired,
       need_login: authExpired

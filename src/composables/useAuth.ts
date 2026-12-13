@@ -1,3 +1,5 @@
+import { useNotify } from 'src/composables/useNotify'
+import { errorMessage as displayError, feedback } from '../utils/feedback'
 import { ref, reactive, computed } from 'vue'
 import debug from 'src/utils/debug'
 import { resolveCallbackRedirect, resolveInternalRedirect } from 'src/utils/callbackGuard'
@@ -13,6 +15,7 @@ import type { ZoneContext } from '../types'
 export function useAuth() {
   const router = useRouter()
   const route = useRoute()
+  const { error: notifyError } = useNotify()
   const $q = useQuasar()
   const { t } = useI18n()
   const authStore = useAuthStore()
@@ -104,7 +107,7 @@ export function useAuth() {
         showManualZoneInput.value = false
         return true
       }
-      zoneResolveError.value = err?.response?.data?.message || err?.message || '网络区识别失败，请稍后重试'
+      zoneResolveError.value = displayError(err, feedback('zone'))
       return false
     } finally {
       zoneContextLoading.value = false
@@ -133,7 +136,7 @@ export function useAuth() {
       zoneContextLoading.value = false
     }
   }
-  void loadZoneContext(queryGateway || undefined)
+  loadZoneContext(queryGateway || undefined)
 
   // 注册表单
   const registerForm = reactive({
@@ -236,14 +239,10 @@ export function useAuth() {
         // 跳转到激活页面
         router.push(`/auth/activate?email=${encodeURIComponent(email)}&resent=1`)
       } else {
-        throw new Error(response.data.message || 'Failed to send')
+        throw new Error(response.data.message || t('auth.resendActivationFailed'))
       }
     } catch (error: any) {
-      $q.notify({
-        type: 'negative',
-        message: error.message || t('auth.resendActivationFailed'),
-        timeout: 3000
-      })
+      notifyError(displayError(error, t('auth.resendActivationFailed')))
     }
   }
 
@@ -325,65 +324,30 @@ export function useAuth() {
     } catch (error: any) {
       debug.error('Login failed:', error)
 
-      // 根据不同的错误类型显示不同的错误信息
-      let errorMessage = 'Login failed. Please try again.'
-
-      if (error.response) {
-        // 服务器响应了错误状态码
-        const { status, data } = error.response
-
-        switch (status) {
-          case 401:
-            errorMessage = data?.message || 'Invalid email or password. Please check your credentials.'
-            break
-          case 403: {
-            // 检查是否是账户激活相关的错误 (403 + error_code)
-            // error_code 可能是字符串或数字，都要兼容
-            const errorCode = data?.error_code
-            if (errorCode === 4031 || errorCode === '4031' || errorCode === 4032 || errorCode === '4032') {
-              // 统一转换为数字
-              const numericCode = typeof errorCode === 'string' ? parseInt(errorCode) : errorCode
-              handleActivationError(numericCode, loginForm.email, data.message)
-              return // 不继续执行后面的错误处理
-            }
-            // 兼容处理：如果没有 error_code 但消息提示未激活，也进入激活流程
-            else if (data?.message?.includes('not activated') || data?.message?.includes('activation')) {
-              handleActivationError(4031, loginForm.email, data.message)
-              return
-            }
-            errorMessage = data?.message || 'Account is disabled or access forbidden.'
-            break
-          }
-          case 422:
-            errorMessage = data?.message || 'Invalid input data. Please check your email and password format.'
-            break
-          case 429:
-            errorMessage = 'Too many login attempts. Please try again later.'
-            break
-          case 500:
-            errorMessage = 'Server error. Please try again later.'
-            break
-          default:
-            errorMessage = data?.message || `Login failed (${status}). Please try again.`
+      const { status, data } = error.response || {}
+      if (status === 403) {
+        // 检查是否是账户激活相关的错误 (403 + error_code)
+        // error_code 可能是字符串或数字，都要兼容
+        const errorCode = data?.error_code
+        if (errorCode === 4031 || errorCode === '4031' || errorCode === 4032 || errorCode === '4032') {
+          // 统一转换为数字
+          const numericCode = typeof errorCode === 'string' ? parseInt(errorCode) : errorCode
+          handleActivationError(numericCode, loginForm.email, data.message)
+          return // 不继续执行后面的错误处理
         }
-      } else if (error.request) {
-        // 网络错误
-        errorMessage = 'Network error. Please check your internet connection and try again.'
-      } else {
-        // 其他错误
-        errorMessage = error.message || 'An unexpected error occurred. Please try again.'
+        // 兼容处理：如果没有 error_code 但消息提示未激活，也进入激活流程
+        else if (data?.message?.includes('not activated') || data?.message?.includes('activation')) {
+          handleActivationError(4031, loginForm.email, data.message)
+          return
+        }
       }
+      const errorMessage = displayError(error, feedback(status === 401 ? 'credentials' : 'login'))
 
       // 设置错误状态供组件显示
       loginError.value = errorMessage
 
       // 也保留通知，但缩短显示时间
-      $q.notify({
-        type: 'negative',
-        message: errorMessage,
-        timeout: 3000, // 缩短通知时间
-        position: 'top'
-      })
+      notifyError(errorMessage)
 
       // 不刷新页面，让用户有机会重新尝试或查看错误信息
     } finally {
@@ -414,12 +378,8 @@ export function useAuth() {
       // 不再自动跳转，而是由调用组件处理后续逻辑
     } catch (error: any) {
       debug.error('Registration failed:', error);
-      const errorMessage = error.response?.data?.message || error.message || 'Registration failed. Please try again.';
-      $q.notify({
-        type: 'negative',
-        message: errorMessage,
-        timeout: 3000
-      });
+      const errorMessage = displayError(error, feedback('register'));
+      notifyError(errorMessage);
       throw error; // 重新抛出错误供调用组件处理
     } finally {
       isLoading.value = false;
@@ -439,7 +399,7 @@ export function useAuth() {
       if (response.data.success) {
         return response.data
       } else {
-        throw new Error(response.data.message || '发送重置邮件失败')
+        throw new Error(response.data.message || feedback('resetMail'))
       }
     } catch (error: any) {
       debug.error('Forgot password failed:', error)
@@ -455,7 +415,7 @@ export function useAuth() {
     try {
       const emailToVerify = email || emailVerificationForm.email || forgotPasswordForm.email || registerForm.email
       if (!emailToVerify) {
-        throw new Error('邮箱地址不能为空')
+        throw new Error(feedback('email'))
       }
 
       const response = await apiService.activateAccount({
@@ -472,15 +432,11 @@ export function useAuth() {
 
         return true
       } else {
-        throw new Error(response.data.message || '邮箱验证失败')
+        throw new Error(response.data.message || feedback('verify'))
       }
     } catch (error: any) {
       debug.error('Email verification failed:', error)
-      $q.notify({
-        type: 'negative',
-        message: error.message || '邮箱验证失败，请检查验证码',
-        timeout: 3000
-      })
+      notifyError(displayError(error, feedback('verify')))
       return false
     } finally {
       isLoading.value = false
@@ -492,7 +448,7 @@ export function useAuth() {
     try {
       const emailToSend = email || emailVerificationForm.email || forgotPasswordForm.email || registerForm.email
       if (!emailToSend) {
-        throw new Error('邮箱地址不能为空')
+        throw new Error(feedback('email'))
       }
 
       const response = await apiService.resendActivationEmail({
@@ -510,15 +466,11 @@ export function useAuth() {
         // 返回冷却时间（秒）
         return response.data.cooldown_seconds || 60
       } else {
-        throw new Error(response.data.message || '重新发送验证码失败')
+        throw new Error(response.data.message || feedback('resend'))
       }
     } catch (error: any) {
       debug.error('Resend verification code failed:', error)
-      $q.notify({
-        type: 'negative',
-        message: error.message || '重新发送验证码失败，请稍后再试',
-        timeout: 3000
-      })
+      notifyError(displayError(error, feedback('resend')))
       return 0
     }
   }
@@ -543,15 +495,11 @@ export function useAuth() {
 
         router.push('/auth/login')
       } else {
-        throw new Error(response.data.message || '密码重置失败')
+        throw new Error(response.data.message || feedback('reset'))
       }
     } catch (error: any) {
       debug.error('Reset password failed:', error)
-      $q.notify({
-        type: 'negative',
-        message: error.message || '密码重置失败，请稍后再试',
-        timeout: 3000
-      })
+      notifyError(displayError(error, feedback('reset')))
     } finally {
       isLoading.value = false
     }

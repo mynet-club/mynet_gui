@@ -45,7 +45,7 @@
                   :y2="conn.y"
                   :stroke="getConnectionColor(conn)"
                   :stroke-width="getConnectionWidth(conn)"
-                  :stroke-dasharray="conn.online ? '0' : '5,5'"
+                  :stroke-dasharray="conn.node_status === NodeStatus.ONLINE ? '0' : '5,5'"
                   :class="['connection-line', { 'highlighted': isConnectionHighlighted(conn), 'dimmed': hoveredNodeId && !isConnectionHighlighted(conn) }]"
                   @mouseenter="showConnectionTooltip(conn, $event)"
                   @mouseleave="hideTooltip"
@@ -58,7 +58,7 @@
                   :d="getRelayPath(conn)"
                   :stroke="getConnectionColor(conn)"
                   :stroke-width="getConnectionWidth(conn)"
-                  :stroke-dasharray="conn.online ? '0' : '5,5'"
+                  :stroke-dasharray="conn.node_status === NodeStatus.ONLINE ? '0' : '5,5'"
                   fill="none"
                   :class="['connection-line', 'relay-line', { 'highlighted': isConnectionHighlighted(conn), 'dimmed': hoveredNodeId && !isConnectionHighlighted(conn) }]"
                   @mouseenter="showConnectionTooltip(conn, $event)"
@@ -71,7 +71,7 @@
                 <g
                   v-for="(conn, index) in visualConnections"
                   :key="`peer-${index}`"
-                  :class="['peer-node', { 'node-offline': !conn.online, 'node-highlighted': isNodeHighlighted(conn), 'node-dimmed': hoveredNodeId && !isNodeHighlighted(conn) }]"
+                  :class="['peer-node', { 'node-offline': conn.node_status !== NodeStatus.ONLINE, 'node-highlighted': isNodeHighlighted(conn), 'node-dimmed': hoveredNodeId && !isNodeHighlighted(conn) }]"
                   @click="handleNodeClick(conn)"
                   @mouseenter="showNodeTooltip(conn, $event)"
                   @mouseleave="hideTooltip"
@@ -167,7 +167,7 @@
           >
             <!-- 节点信息 -->
             <div v-if="tooltip.type === 'node'" class="tooltip-content">
-              <template v-if="(topologyDisplay = getNodeTopologyDisplay(tooltip.data))">
+              <template v-if="topologyDisplay">
                 <!-- NodeSummary: 身份 -->
                 <div class="tooltip-title">{{ topologyDisplay.title }}</div>
                 
@@ -466,7 +466,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { formatBytes, formatRelativeTime } from '../../utils/dateFormat'
 import type { NodeSummary } from '../../models/nodeSummary'
-import { getNodeTopologyDisplay } from '../../models/nodeSummary'
+import { NodeStatus, getNodeTopologyDisplay } from '../../models/nodeSummary'
 import { 
   getConnectionTypeText, 
   getNodeStatusText, 
@@ -525,7 +525,9 @@ const tooltip = ref({
 })
 
 // Topology Display 变量（用于模板中的赋值）
-let topologyDisplay: ReturnType<typeof getNodeTopologyDisplay> | null = null
+const topologyDisplay = computed(() =>
+  tooltip.value.type === 'node' ? getNodeTopologyDisplay(tooltip.value.data) : null
+)
 
 // 高亮状态
 const hoveredNodeId = ref<string | null>(null)

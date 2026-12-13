@@ -1,3 +1,4 @@
+import { getStoredLocale } from '../utils/locale'
 import { defineStore } from 'pinia'
 import debug from 'src/utils/debug'
 import { ref, computed } from 'vue'
@@ -121,7 +122,7 @@ export const useAuthStore = defineStore('auth', () => {
           // 应用语言设置：若用户在登录/注册页显式切过语言，优先保留并回写服务端；
           // 否则按服务端偏好同步本地。
           try {
-            const { setLocale, getStoredLocale, markLocalePendingSync, LOCALE_PENDING_SYNC_KEY } = await import('../boot/i18n')
+            const { setLocale, markLocalePendingSync, LOCALE_PENDING_SYNC_KEY } = await import('../boot/i18n')
             const hasPendingLocalLocale = typeof localStorage !== 'undefined' && localStorage.getItem(LOCALE_PENDING_SYNC_KEY) === '1'
             const serverLang = user.value.preferences.language
             if (hasPendingLocalLocale) {
@@ -379,7 +380,7 @@ export const useAuthStore = defineStore('auth', () => {
           
           // 检查语言设置
           if (user.value.preferences.language) {
-            const currentLocalLanguage = LocalStorage.getItem('app-locale')
+            const currentLocalLanguage = getStoredLocale()
             if (currentLocalLanguage !== user.value.preferences.language) {
               debug.log('🔧 [AUTH] User language from server differs from local:', {
                 server: user.value.preferences.language,

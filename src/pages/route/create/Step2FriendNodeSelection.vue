@@ -266,6 +266,7 @@ import type { Friend } from '../../../types'
 
 const { t } = useI18n()
 const router = useRouter()
+const isDevelopment = import.meta.env.DEV
 const draft = createRouteDraft(sessionStorage)
 const { getFriendNodes } = useSocial()
 const notify = useNotify()

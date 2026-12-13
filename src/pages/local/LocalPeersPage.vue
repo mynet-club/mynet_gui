@@ -25,6 +25,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '../../utils/feedback'
 import { useExperienceStore } from '../../stores/experience'
 import { computed, onMounted, ref } from 'vue'
 import { buildNodeNameMap, mergePersistedNames, loadPersistedNames, peerDisplayName, type NodeNameSource } from '../../utils/nodeDisplay'
@@ -71,7 +72,7 @@ async function load() {
   try {
     status.value = await localGatewayApi.getNodeStatus()
   } catch (e) {
-    err.value = e instanceof LocalApiError ? e : new LocalApiError({ success: false, message: String(e) })
+    err.value = e instanceof LocalApiError ? e : new LocalApiError({ success: false, message: errorMessage(e) })
   } finally {
     loading.value = false
   }

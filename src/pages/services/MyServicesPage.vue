@@ -108,6 +108,7 @@
 </template>
 
 <script setup lang="ts">
+import { notifyError } from 'src/composables/useNotify'
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
@@ -171,11 +172,7 @@ const confirmDelete = async () => {
       await handleRefresh()
     }
   } catch {
-    $q.notify({
-      type: 'negative',
-      message: t('zoneServices.errors.deleteFailed'),
-      position: 'top'
-    })
+    notifyError(t('zoneServices.errors.deleteFailed'))
   } finally {
     deleting.value = false
   }
@@ -200,11 +197,7 @@ const confirmShare = async () => {
       showShareDialog.value = false
     }
   } catch {
-    $q.notify({
-      type: 'negative',
-      message: t('zoneServices.errors.shareFailed'),
-      position: 'top'
-    })
+    notifyError(t('zoneServices.errors.shareFailed'))
   }
 }
 

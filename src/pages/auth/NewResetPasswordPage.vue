@@ -94,6 +94,8 @@
 </template>
 
 <script setup lang="ts">
+import { notifyError } from 'src/composables/useNotify'
+import { errorMessage as displayError } from 'src/utils/feedback'
 import { ref, computed, onMounted } from 'vue'
 import debug from 'src/utils/debug'
 import { useRoute, useRouter } from 'vue-router'
@@ -207,11 +209,7 @@ const handleResetPassword = async () => {
     }
   } catch (error: any) {
     debug.error('Password reset failed:', error)
-    $q.notify({
-      type: 'negative',
-      message: error.response?.data?.message || error.message || t('auth.passwordResetFailed'),
-      timeout: 3000
-    })
+    notifyError(displayError(error, t('auth.passwordResetFailed')))
   } finally {
     isLoading.value = false
   }

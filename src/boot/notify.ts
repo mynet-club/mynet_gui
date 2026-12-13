@@ -1,3 +1,4 @@
+import { notifyError } from '../composables/useNotify'
 import { boot } from 'quasar/wrappers'
 import debug from 'src/utils/debug'
 import { Notify } from 'quasar'
@@ -18,17 +19,8 @@ export default boot(({ app }) => {
     Notify.create({
       type: 'positive',
       message,
-      caption,
+      ...(caption !== undefined ? { caption } : {}),
       icon: 'check_circle'
-    })
-  }
-  
-  const showError = (message: string, caption?: string) => {
-    Notify.create({
-      type: 'negative',
-      message,
-      caption,
-      icon: 'error'
     })
   }
   
@@ -36,7 +28,7 @@ export default boot(({ app }) => {
     Notify.create({
       type: 'warning',
       message,
-      caption,
+      ...(caption !== undefined ? { caption } : {}),
       icon: 'warning'
     })
   }
@@ -45,14 +37,14 @@ export default boot(({ app }) => {
     Notify.create({
       type: 'info',
       message,
-      caption,
+      ...(caption !== undefined ? { caption } : {}),
       icon: 'info'
     })
   }
   
   // 挂载到全局属性
   app.config.globalProperties.$showSuccess = showSuccess
-  app.config.globalProperties.$showError = showError
+  app.config.globalProperties.$showError = notifyError
   app.config.globalProperties.$showWarning = showWarning
   app.config.globalProperties.$showInfo = showInfo
   

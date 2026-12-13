@@ -111,6 +111,8 @@
 </template>
 
 <script setup lang="ts">
+import { notifyError } from 'src/composables/useNotify'
+import { errorMessage as displayError } from 'src/utils/feedback'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import debug from 'src/utils/debug'
 import { useRoute, useRouter } from 'vue-router'
@@ -265,11 +267,7 @@ const autoActivate = async () => {
   } catch (error: any) {
     debug.error('Auto activation failed:', error)
     activationFailed.value = true
-    $q.notify({
-      type: 'negative',
-      message: error.response?.data?.message || error.message || t('auth.activationFailed'),
-      timeout: 3000
-    })
+    notifyError(displayError(error, t('auth.activationFailed')))
   } finally {
     isAutoActivating.value = false
   }
@@ -300,11 +298,7 @@ const handleActivation = async () => {
     }
   } catch (error: any) {
     debug.error('Activation failed:', error)
-    $q.notify({
-      type: 'negative',
-      message: error.response?.data?.message || error.message || t('auth.activationFailed'),
-      timeout: 3000
-    })
+    notifyError(displayError(error, t('auth.activationFailed')))
   } finally {
     isLoading.value = false
   }
@@ -332,11 +326,7 @@ const handleResendCode = async () => {
     }
   } catch (error: any) {
     debug.error('Resend code failed:', error)
-    $q.notify({
-      type: 'negative',
-      message: error.response?.data?.message || error.message || t('auth.resendCodeFailed'),
-      timeout: 3000
-    })
+    notifyError(displayError(error, t('auth.resendCodeFailed')))
   } finally {
     isResending.value = false
   }

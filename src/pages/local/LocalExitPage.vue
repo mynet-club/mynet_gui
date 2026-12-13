@@ -67,6 +67,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '../../utils/feedback'
 import { useExperienceStore } from '../../stores/experience'
 import { computed, onMounted, ref, watch } from 'vue'
 import { mergePersistedNames, loadPersistedNames, peerDisplayName, type NodeNameSource } from '../../utils/nodeDisplay'
@@ -144,7 +145,7 @@ async function load() {
     data.value = await localGatewayApi.getPluginProxy()
     resetDraft()
   } catch (e) {
-    err.value = e instanceof LocalApiError ? e : new LocalApiError({ success: false, message: String(e) })
+    err.value = e instanceof LocalApiError ? e : new LocalApiError({ success: false, message: errorMessage(e) })
   } finally {
     loading.value = false
   }
@@ -164,7 +165,7 @@ async function save() {
     await localGatewayApi.postPluginProxy(body)
     await load()
   } catch (e) {
-    err.value = e instanceof LocalApiError ? e : new LocalApiError({ success: false, message: String(e) })
+    err.value = e instanceof LocalApiError ? e : new LocalApiError({ success: false, message: errorMessage(e) })
   } finally {
     busy.value = false
   }

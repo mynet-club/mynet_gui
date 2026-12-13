@@ -223,9 +223,13 @@ const initCharts = async () => {
   
   // 检查数据是否为实时快照（所有时间相同）
   if (props.connectionHistory.length > 1) {
-    const firstTime = new Date(props.connectionHistory[0].snapshot_at).getTime()
-    const lastTime = new Date(props.connectionHistory[props.connectionHistory.length - 1].snapshot_at).getTime()
-    const timeDiff = Math.abs(lastTime - firstTime) / 1000 / 60 // 分钟
+    const first = props.connectionHistory[0]
+    const last = props.connectionHistory[props.connectionHistory.length - 1]
+    if (first && last) {
+      const firstTime = new Date(first.snapshot_at).getTime()
+      const lastTime = new Date(last.snapshot_at).getTime()
+      void (Math.abs(lastTime - firstTime) / 1000 / 60)
+    }
   }
   
   // 应用智能填充

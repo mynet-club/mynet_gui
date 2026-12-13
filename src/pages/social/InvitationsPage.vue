@@ -232,6 +232,7 @@
 </template>
 
 <script setup lang="ts">
+import { notifyError } from 'src/composables/useNotify'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
@@ -320,7 +321,7 @@ const copyText = (text: string, successKey: string) => {
   navigator.clipboard.writeText(text).then(() => {
     $q.notify({ type: 'positive', message: t(successKey), position: 'top' })
   }).catch(() => {
-    $q.notify({ type: 'negative', message: t('social.invitations.copyFailed'), position: 'top' })
+    notifyError(t('social.invitations.copyFailed'))
   })
 }
 

@@ -460,7 +460,7 @@ export function renderQrSvg(text: string, options: QrSvgOptions = {}): string {
     `width="${px}" height="${px}" shape-rendering="crispEdges">` +
     `<rect width="100%" height="100%" fill="${light}"/>` +
     `<path d="${parts.join('')}" fill="${dark}"/>` +
-    `</svg>`
+    '</svg>'
   )
 }
 

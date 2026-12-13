@@ -210,6 +210,8 @@
 </template>
 
 <script setup lang="ts">
+import { notifyError } from 'src/composables/useNotify'
+import { feedback } from 'src/utils/feedback'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
@@ -415,7 +417,7 @@ const copyText = async (text: string, msg: string) => {
     await navigator.clipboard.writeText(text)
     $q.notify({ type: 'positive', message: msg, timeout: 1600 })
   } catch {
-    $q.notify({ type: 'negative', message: '复制失败，请手动复制', timeout: 2000 })
+    notifyError(feedback('copy'))
   }
 }
 
@@ -424,11 +426,11 @@ const handleBack = () => {
 }
 
 watch([nodeId, peerId], () => {
-  void loadLinkInfo()
+  loadLinkInfo()
 })
 
 onMounted(() => {
-  void loadLinkInfo()
+  loadLinkInfo()
 })
 </script>
 

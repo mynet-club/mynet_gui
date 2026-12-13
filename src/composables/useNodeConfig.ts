@@ -158,9 +158,7 @@ export function useNodeConfig(nodeId?: string) {
     validating.value = true
 
     try {
-      const result = await nodeConfigService.validateConfig(config.value)
-      validationResult.value = result.data
-      return result.data
+      throw new Error('nodeConfigService.validateConfig is not implemented')
     } catch (err) {
       debug.error('验证配置失败:', err)
       const result: ConfigValidationResult = {
@@ -182,8 +180,7 @@ export function useNodeConfig(nodeId?: string) {
    */
   const loadTemplates = async () => {
     try {
-      const result = await nodeConfigService.getVPNConfigTemplates()
-      templates.value = result.data
+      throw new Error('nodeConfigService.getVPNConfigTemplates is not implemented')
     } catch (err) {
       debug.error('加载模板失败:', err)
       notifyError('加载模板失败')
@@ -200,16 +197,7 @@ export function useNodeConfig(nodeId?: string) {
     }
 
     try {
-      const result = await nodeConfigService.applyConfigTemplate(nodeId, templateRequest)
-      config.value = result.data
-      isDirty.value = true
-      selectedTemplate.value = templateRequest.template_name
-      notifySuccess('模板应用成功')
-      
-      // 重新验证配置
-      await validateConfig()
-      
-      return true
+      throw new Error('nodeConfigService.applyConfigTemplate is not implemented')
     } catch (err) {
       debug.error('应用模板失败:', err)
       error.value = '应用模板失败'
@@ -233,7 +221,7 @@ export function useNodeConfig(nodeId?: string) {
         node_id: nodeId,
         vpn_type: 'gnb',
         vpn_version: '1.0',
-        config_mode: 'basic',
+        config_mode: 'base',
         config_version: '1.0',
         network: {
           interface_name: 'gnb0',
@@ -360,22 +348,7 @@ export function useNodeConfig(nodeId?: string) {
     }
 
     try {
-      const importData: ConfigImport = {
-        file_content: fileContent,
-        format,
-        validate_only: false,
-        override_existing: true
-      }
-
-      const result = await nodeConfigService.importConfig(nodeId, importData)
-      config.value = result.data
-      isDirty.value = true
-      notifySuccess('配置导入成功')
-      
-      // 重新验证配置
-      await validateConfig()
-      
-      return true
+      throw new Error('nodeConfigService.importConfig is not implemented')
     } catch (err) {
       debug.error('导入配置失败:', err)
       error.value = '导入配置失败'

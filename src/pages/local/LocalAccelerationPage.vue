@@ -547,6 +547,8 @@
 </template>
 
 <script setup lang="ts">
+import { notifyError } from 'src/composables/useNotify'
+import { errorMessage as displayError } from 'src/utils/feedback'
 import { computed, onMounted, ref, watch } from 'vue'
 import { LocalStorage, useQuasar } from 'quasar'
 import { mergePersistedNames, loadPersistedNames, peerDisplayName, type NodeNameSource } from '../../utils/nodeDisplay'
@@ -800,6 +802,7 @@ watch(customDomainsText, (text) => {
 })
 
 function notify(message: string, type: 'positive' | 'warning' | 'negative' = 'positive') {
+  if (type === 'negative') return notifyError(message)
   $q.notify({ type, message, timeout: 2200, position: 'bottom' })
 }
 
@@ -851,7 +854,7 @@ async function loadPluginProxyData() {
       .sort((a, b) => (a.order || 0) - (b.order || 0))
     if (exits.length) {
       exitMulti.value = exits.map((e) => String(e.node_id))
-      draft.value.exit_peer = exitMulti.value[0]
+      draft.value.exit_peer = String(exits[0]!.node_id)
     }
   } catch {
     /* 保留当前状态 */
@@ -938,7 +941,7 @@ async function onToggleEnabled(v: boolean | number | null) {
     try { await savePluginProxyPatch({ exits: exitMulti.value }) } catch { /* 不挡总开关 */ }
     notify(draft.value.enabled ? '域名加速已开启' : '域名加速已关闭')
   } catch (e) {
-    errorMsg.value = e instanceof Error ? e.message : String(e)
+    errorMsg.value = displayError(e)
     resetDraftFromStore()
   }
 }
@@ -951,7 +954,7 @@ async function onToggleDns(v: boolean | number | null) {
     await store.applyAcceleration(draft.value)
     notify(draft.value.dns_enabled ? 'DNS 接管已开启' : 'DNS 接管已关闭')
   } catch (e) {
-    errorMsg.value = e instanceof Error ? e.message : String(e)
+    errorMsg.value = displayError(e)
     resetDraftFromStore()
   }
 }
@@ -967,7 +970,7 @@ async function onConfirmExits(nextIds: string[]) {
     exitPickerOpen.value = false
     notify('出口节点优先级已应用生效')
   } catch (e) {
-    errorMsg.value = `更新出口节点失败：${e instanceof Error ? e.message : String(e)}`
+    errorMsg.value = `更新出口节点失败：${displayError(e)}`
   } finally {
     savingExits.value = false
   }
@@ -989,7 +992,7 @@ async function onSaveDnsDrawer() {
     dnsDrawerOpen.value = false
     notify('DNS 优先级配置已保存生效')
   } catch (e) {
-    errorMsg.value = `保存 DNS 配置失败：${e instanceof Error ? e.message : String(e)}`
+    errorMsg.value = `保存 DNS 配置失败：${displayError(e)}`
   } finally {
     savingDns.value = false
   }
@@ -1009,7 +1012,7 @@ async function onRefreshDomains() {
     cloudDomains.value = res.cloud_domains ?? []
     notify('云端加速清单已刷新')
   } catch (e) {
-    errorMsg.value = e instanceof Error ? e.message : String(e)
+    errorMsg.value = displayError(e)
   } finally {
     refreshingDomains.value = false
   }
@@ -1038,7 +1041,7 @@ async function onSaveDomainsModal() {
     }
     domainsModalOpen.value = false
   } catch (e) {
-    errorMsg.value = `保存域名清单失败：${e instanceof Error ? e.message : String(e)}`
+    errorMsg.value = `保存域名清单失败：${displayError(e)}`
   } finally {
     savingDomains.value = false
   }

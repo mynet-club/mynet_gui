@@ -1,3 +1,4 @@
+import { errorMessage, feedback } from '../utils/feedback'
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import debug from 'src/utils/debug'
@@ -100,7 +101,7 @@ export function useKeyGeneration() {
       return keyPair
     } catch (err) {
       debug.error('生成密钥对失败:', err)
-      error.value = err instanceof Error ? err.message : '生成密钥对失败'
+      error.value = errorMessage(err, feedback('generate'))
       notifyError(error.value)
       return null
     } finally {
@@ -213,7 +214,7 @@ export function useKeyGeneration() {
       }
     } catch (err) {
       debug.error('上传公钥失败:', err)
-      error.value = err instanceof Error ? err.message : '上传公钥失败'
+      error.value = errorMessage(err, feedback('upload'))
       notifyError(error.value)
       return false
     } finally {

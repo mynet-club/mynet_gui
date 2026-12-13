@@ -1,3 +1,4 @@
+import { errorMessage, feedback } from '../utils/feedback'
 import { ref, computed } from 'vue'
 import debug from '../utils/debug'
 import { apiService } from '../services/api'
@@ -53,7 +54,7 @@ export function useAvatar() {
       } else {
         // 只有非404错误才记录日志
         debug.error('🔧 [Avatar] Failed to load avatar for:', cacheKey, err)
-        error.value = err.message || 'Failed to load avatar'
+        error.value = errorMessage(err, feedback('avatar'))
       }
       return defaultAvatar
     } finally {

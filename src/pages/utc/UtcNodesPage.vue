@@ -572,7 +572,7 @@ async function handleManualRefresh(): Promise<void> {
 }
 
 onMounted(() => {
-  void load(false)
+  load(false)
 })
 </script>
 

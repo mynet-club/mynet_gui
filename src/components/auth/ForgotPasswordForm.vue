@@ -45,14 +45,13 @@
 </template>
 
 <script setup lang="ts">
+import { notifyError } from 'src/composables/useNotify'
 import { ref } from 'vue'
 import debug from 'src/utils/debug'
-import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useAuth } from '../../composables/useAuth'
 
-const $q = useQuasar()
 const { t } = useI18n()
 const router = useRouter()
 const { forgotPasswordForm, isLoading, validateEmail, forgotPassword } = useAuth()
@@ -71,11 +70,7 @@ const handleForgotPassword = async () => {
     })
   } catch (error) {
     debug.error('Forgot password failed:', error)
-    $q.notify({
-      type: 'negative',
-      message: t('auth.sendResetCodeFailed'),
-      timeout: 3000
-    })
+    notifyError(t('auth.sendResetCodeFailed'))
   }
 }
 </script>

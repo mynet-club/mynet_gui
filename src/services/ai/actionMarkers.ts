@@ -14,7 +14,7 @@ export function extractActionIds(text: string, knownIds: readonly string[]): str
   const ids: string[] = []
   for (const match of text.matchAll(ACTION_MARKER)) {
     const id = match[1]
-    if (knownIds.includes(id) && !ids.includes(id)) ids.push(id)
+    if (id && knownIds.includes(id) && !ids.includes(id)) ids.push(id)
   }
   return ids
 }

@@ -16,7 +16,7 @@ export function formatExitNodeLine(p?: ExitProbeStatus | null): string {
     const rtt = typeof p.rtt_ms === 'number' && p.rtt_ms > 0 ? ` ${Math.round(p.rtt_ms)}ms` : ''
     return who ? `节点可达${rtt}` : `可达${rtt}`
   }
-  return who ? `节点不可达` : '不可达'
+  return who ? '节点不可达' : '不可达'
 }
 
 export function exitNodeTone(p?: ExitProbeStatus | null): 'ok' | 'warn' | 'error' | 'default' {

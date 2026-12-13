@@ -296,6 +296,8 @@
 </template>
 
 <script setup lang="ts">
+import { notifyError } from 'src/composables/useNotify'
+import { errorMessage as displayError } from 'src/utils/feedback'
 import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import { localApi, localGatewayApi } from '../../services/local/localApi'
@@ -430,6 +432,7 @@ function canDisconnect(pair: LocalUtcPairView | null): boolean {
 }
 
 function notify(message: string, type: 'positive' | 'warning' | 'negative' = 'positive') {
+  if (type === 'negative') return notifyError(message)
   $q.notify({ type, message, timeout: 2200, position: 'bottom' })
 }
 
@@ -447,7 +450,7 @@ async function refresh() {
     nodeStatus.value = nextNodeStatus
     nodeNames.value = loadPersistedNames()
   } catch (e) {
-    errorMsg.value = e instanceof Error ? e.message : String(e)
+    errorMsg.value = displayError(e)
   } finally {
     loading.value = false
   }
@@ -542,7 +545,7 @@ async function onToggle(val: boolean | number | null) {
     notify(next ? 'UTC 加密通道已开启' : 'UTC 加密通道已关闭')
   } catch (e) {
     await refresh()
-    errorMsg.value = e instanceof Error ? e.message : String(e)
+    errorMsg.value = displayError(e)
   } finally {
     toggling.value = false
   }

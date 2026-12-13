@@ -665,7 +665,6 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
         const resp = await localHttp.get('/api/v1/utc/relay/status')
         const raw = (resp.data?.data ?? resp.data ?? {}) as Record<string, unknown>
         const { spki_sha256: _ignored, ...safe } = raw
-        void _ignored
         return { content: truncateRedacted(safe) }
       } catch (e) {
         return { content: truncateRedacted({ error: (e as Error).message }) }

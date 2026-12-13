@@ -7,7 +7,7 @@ import { i18n } from '../boot/i18n'
 
 const t = (key: string, params?: Record<string, any>) => {
   if (i18n.global) {
-    return i18n.global.t(key, params)
+    return params ? i18n.global.t(key, params) : i18n.global.t(key)
   }
   // Fallback if i18n is not initialized
   return key

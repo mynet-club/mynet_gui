@@ -133,6 +133,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage as displayError } from 'src/utils/feedback'
 import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, onBeforeRouteLeave } from 'vue-router'
@@ -197,7 +198,7 @@ const onSubmit = async () => {
       createdDevice.value = { id: node.node_id, name: node.node_name, ip: node.node_ip ?? null, vpnType: form.value.vpn_type.toUpperCase(), poolCreated: response.data.ip_pool_created ?? false }
     }
   } catch (error: any) {
-    createError.value = error?.response?.data?.message || error?.message || t('nodes.operations.createFailed')
+    createError.value = displayError(error, t('nodes.operations.createFailed'))
   } finally {
     isCreating.value = false
   }

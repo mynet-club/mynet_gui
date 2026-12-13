@@ -45,8 +45,6 @@ export class NodeKeysService {
    * 仅保留方法签名以避免历史引用编译报错，调用将直接抛错提示改用 uploadPublicKey。
    */
   async generateNodeKeys(_nodeId: string, _request?: KeyGenerationRequest): Promise<ApiResponse<KeyGenerationApiResponse>> {
-    void _nodeId
-    void _request
     throw new Error('云端已取消服务端生成私钥，请在本机生成密钥对后仅上传公钥')
   }
 

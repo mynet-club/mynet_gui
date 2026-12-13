@@ -143,7 +143,7 @@ export function useDashboard() {
       dashboardData.value.lastUpdate = new Date()
       
       // 检测变化并生成活动记录
-      detectNodeChanges(nodes.value)
+      detectNodeChanges([...nodes.value] as Node[])
       detectRouteChanges(overview.value.connected_nodes || 0)
       detectPendingConnectionChanges(pendingConnections.value.length)
       
@@ -190,12 +190,13 @@ export function useDashboard() {
     nodes.value.forEach(node => {
       // 离线节点（状态为1：启用但离线）
       if (node.node_status === NODE_STATUS.ENABLED) {
+        const offlineDuration = calculateOfflineDuration(node.last_seen || null)
         abnormal.offlineNodes.push({
           id: node.id,
           node_name: node.node_name,
           node_status: node.node_status,
           last_seen: node.last_seen || null,
-          offlineDuration: calculateOfflineDuration(node.last_seen || null)
+          ...(offlineDuration !== undefined ? { offlineDuration } : {})
         })
       }
       
@@ -392,8 +393,8 @@ export function useDashboard() {
       type,
       message,
       timestamp: new Date(),
-      link,
-      metadata
+      ...(link !== undefined ? { link } : {}),
+      ...(metadata !== undefined ? { metadata } : {})
     }
     
     // 添加到列表开头

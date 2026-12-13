@@ -1,3 +1,5 @@
+import { useNotify } from 'src/composables/useNotify'
+import { errorMessage } from '../utils/feedback'
 import { ref, computed } from 'vue'
 import debug from 'src/utils/debug'
 import { useQuasar } from 'quasar'
@@ -13,6 +15,7 @@ import type {
 } from '../types/zoneService'
 
 export function useZoneServices() {
+  const { error: notifyError } = useNotify()
   const $q = useQuasar()
   const { t } = useI18n()
 
@@ -104,10 +107,7 @@ export function useZoneServices() {
       myServices.value = myRes.data || []
     } catch (error) {
       debug.error('Failed to load services:', error)
-      $q.notify({
-        type: 'negative',
-        message: (error as { friendlyMessage?: string })?.friendlyMessage || t('zoneServices.errors.loadFailed')
-      })
+      notifyError(errorMessage(error, t('zoneServices.errors.loadFailed')))
     } finally {
       loading.value = false
     }
@@ -131,10 +131,7 @@ export function useZoneServices() {
       return false
     } catch (error) {
       debug.error('Failed to create service:', error)
-      $q.notify({
-        type: 'negative',
-        message: t('zoneServices.errors.createFailed')
-      })
+      notifyError(errorMessage(error, t('zoneServices.errors.createFailed')))
       return false
     } finally {
       loading.value = false
@@ -159,10 +156,7 @@ export function useZoneServices() {
       return false
     } catch (error) {
       debug.error('Failed to update service:', error)
-      $q.notify({
-        type: 'negative',
-        message: t('zoneServices.errors.updateFailed')
-      })
+      notifyError(errorMessage(error, t('zoneServices.errors.updateFailed')))
       return false
     } finally {
       loading.value = false
@@ -186,10 +180,7 @@ export function useZoneServices() {
       return false
     } catch (error) {
       debug.error('Failed to delete service:', error)
-      $q.notify({
-        type: 'negative',
-        message: t('zoneServices.errors.deleteFailed')
-      })
+      notifyError(errorMessage(error, t('zoneServices.errors.deleteFailed')))
       return false
     }
   }
@@ -216,10 +207,7 @@ export function useZoneServices() {
       return false
     } catch (error) {
       debug.error('Failed to share service:', error)
-      $q.notify({
-        type: 'negative',
-        message: t('zoneServices.errors.shareFailed')
-      })
+      notifyError(errorMessage(error, t('zoneServices.errors.shareFailed')))
       return false
     }
   }
@@ -246,10 +234,7 @@ export function useZoneServices() {
       return false
     } catch (error) {
       debug.error('Failed to request approval:', error)
-      $q.notify({
-        type: 'negative',
-        message: t('zoneServices.errors.approvalFailed')
-      })
+      notifyError(errorMessage(error, t('zoneServices.errors.approvalFailed')))
       return false
     }
   }

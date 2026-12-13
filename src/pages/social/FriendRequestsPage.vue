@@ -153,12 +153,12 @@ const formatDate = (dateString: string) => new Date(dateString).toLocaleDateStri
 
 const handleVisibilityChange = () => {
   if (document.visibilityState === 'visible' && !loading.value) {
-    void fetchFriendRequests(requestType.value)
+    fetchFriendRequests(requestType.value)
   }
 }
 
 onMounted(() => {
-  void fetchFriendRequests('received')
+  fetchFriendRequests('received')
   document.addEventListener('visibilitychange', handleVisibilityChange)
 })
 

@@ -191,8 +191,8 @@ const confirmDeletePool = async () => {
 }
 
 const refreshData = () => {
-  void fetchPools()
-  void fetchStatistics()
+  fetchPools()
+  fetchStatistics()
 }
 
 onMounted(async () => {

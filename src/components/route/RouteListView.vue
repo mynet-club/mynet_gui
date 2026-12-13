@@ -177,7 +177,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { formatRelativeTime, formatBytes as utilFormatBytes } from '../../utils/dateFormat'
+import { formatDateTime, formatRelativeTime, formatBytes as utilFormatBytes } from '../../utils/dateFormat'
 import type { NodeSummary } from '../../models/nodeSummary'
 import { getNodeListDisplay } from '../../models/nodeSummary'
 

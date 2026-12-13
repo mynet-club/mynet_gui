@@ -38,7 +38,7 @@
               <div class="col-12">
                 <div class="text-body2">
                   <strong>{{ $t('routes.details.lastActive') }}:</strong>
-                  {{ formatDate(route.last_active) }}
+                  {{ formatDate(route.last_active || route.updated_at || route.created_at) }}
                 </div>
               </div>
             </div>
@@ -105,7 +105,7 @@
                 <div class="text-body2 text-grey-6">{{ $t('routes.details.latency') }}</div>
               </div>
               <div class="col-12 col-md-3">
-                <div class="text-h4" :class="route.packet_loss > 5 ? 'text-negative' : 'text-positive'">
+                <div class="text-h4" :class="(route.packet_loss ?? 0) > 5 ? 'text-negative' : 'text-positive'">
                   {{ route.packet_loss }}%
                 </div>
                 <div class="text-body2 text-grey-6">{{ $t('routes.details.packetLoss') }}</div>
@@ -153,8 +153,21 @@ import { useI18n } from 'vue-i18n'
 import { useRoutes } from '../../composables/useRoutes'
 import type { Route } from '../../types'
 
+interface RouteDetailView extends Route {
+  id?: string | number
+  connection_type?: string
+  last_active?: string
+  source_ip?: string
+  source_mask?: string
+  target_ip?: string
+  friend_name?: string
+  bandwidth_usage?: string
+  latency?: number
+  packet_loss?: number
+}
+
 interface Props {
-  route: Route
+  route: RouteDetailView
 }
 
 interface Emits {
@@ -168,7 +181,7 @@ const { t } = useI18n()
 const { disconnectRoute } = useRoutes()
 
 // 获取状态颜色
-const getStatusColor = (status: string) => {
+const getStatusColor = (status: string | number) => {
   switch (status) {
     case 'active': return 'positive'
     case 'inactive': return 'grey'
@@ -214,7 +227,9 @@ const formatBytes = (bytes: number) => {
 
 // 处理断开连接
 const handleDisconnect = async () => {
-  await disconnectRoute(props.route.id)
+  const targetId = props.route.id ?? props.route.route_id
+  if (targetId === undefined) return
+  await disconnectRoute(String(targetId))
   emit('close')
 }
 

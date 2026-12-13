@@ -7,7 +7,7 @@
           <q-card-section class="text-center">
             <UserAvatar
               ref="userAvatarRef"
-              :user-id="user?.user_id || user?.id"
+              :user-id="accountId ?? ''"
               size="80px"
               editable
               :uploading="loading.avatar"
@@ -47,7 +47,7 @@
                 <q-item>
                   <q-item-section>
                     <q-item-label caption>{{ $t('user.userId') }}</q-item-label>
-                    <q-item-label>{{ user?.user_id || user?.id || 'N/A' }}</q-item-label>
+                    <q-item-label>{{ accountId ?? '—' }}</q-item-label>
                   </q-item-section>
                   <q-item-section side>
                     <q-btn
@@ -64,13 +64,13 @@
                 <q-item>
                   <q-item-section>
                     <q-item-label caption>{{ $t('user.name') }}</q-item-label>
-                    <q-item-label>{{ user?.name || 'N/A' }}</q-item-label>
+                    <q-item-label>{{ user?.name || '—' }}</q-item-label>
                   </q-item-section>
                 </q-item>
                 <q-item>
                   <q-item-section>
                     <q-item-label caption>{{ $t('user.email') }}</q-item-label>
-                    <q-item-label>{{ user?.email || 'N/A' }}</q-item-label>
+                    <q-item-label>{{ user?.email || '—' }}</q-item-label>
                   </q-item-section>
                 </q-item>
                 <q-item v-if="user?.phone">
@@ -278,11 +278,11 @@
 </template>
 
 <script setup lang="ts">
+import { useNotify } from 'src/composables/useNotify'
 import { ref, computed, onMounted, watch } from 'vue'
 import debug from 'src/utils/debug'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { useQuasar } from 'quasar'
 import { useAuthStore } from '../../stores/auth'
 import { useTheme } from '../../composables/useTheme'
 import { useProfile } from '../../composables/useProfile'
@@ -295,7 +295,9 @@ const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const { error: notifyError, success: notifySuccess } = useNotify()
 const user = computed(() => authStore.user)
+const accountId = computed(() => user.value?.user_id ?? user.value?.id)
 
 // 主题管理
 const { themeMode, setThemeMode, getThemeOptions } = useTheme()
@@ -400,24 +402,15 @@ const resetForm = () => {
 
 // 复制用户ID到剪贴板
 const copyUserId = async () => {
-  const userId = user.value?.user_id || user.value?.id
-  if (!userId) return
+  const userId = accountId.value
+  if (userId == null) return
   
   try {
     await navigator.clipboard.writeText(String(userId))
-    // 使用 Quasar 的 notify 插件
-    const $q = useQuasar()
-    $q.notify({
-      type: 'positive',
-      message: t('common.copiedToClipboard')
-    })
+    notifySuccess(t('common.copiedToClipboard'))
   } catch (error) {
     debug.error('复制失败:', error)
-    const $q = useQuasar()
-    $q.notify({
-      type: 'negative',
-      message: t('common.copyFailed')
-    })
+    notifyError(t('common.copyFailed'))
   }
 }
 

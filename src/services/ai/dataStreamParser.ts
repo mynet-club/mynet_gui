@@ -89,8 +89,8 @@ export class DataStreamParser {
       return [{ type: 'unknown', code: '?', payload: text }]
     }
 
-    const code = match[1]
-    const raw = match[2]
+    const code = match[1] ?? '?'
+    const raw = match[2] ?? ''
     const parsed = parsePayload(raw)
 
     switch (code) {
@@ -116,8 +116,8 @@ export class DataStreamParser {
           : {}
         return [{
           type: 'tool-call',
-          id: typeof value.toolCallId === 'string' ? value.toolCallId : undefined,
-          toolName: typeof value.toolName === 'string' ? value.toolName : undefined,
+          ...(typeof value.toolCallId === 'string' ? { id: value.toolCallId } : {}),
+          ...(typeof value.toolName === 'string' ? { toolName: value.toolName } : {}),
           args: value.args,
         }]
       }
@@ -128,7 +128,7 @@ export class DataStreamParser {
           : {}
         return [{
           type: 'tool-result',
-          id: typeof value.toolCallId === 'string' ? value.toolCallId : undefined,
+          ...(typeof value.toolCallId === 'string' ? { id: value.toolCallId } : {}),
           result: value.result,
         }]
       }
@@ -137,7 +137,7 @@ export class DataStreamParser {
         const value = parsed.ok && parsed.value && typeof parsed.value === 'object'
           ? (parsed.value as Record<string, unknown>)
           : {}
-        return [{ type: 'finish', reason: typeof value.finishReason === 'string' ? value.finishReason : undefined }]
+        return [{ type: 'finish', ...(typeof value.finishReason === 'string' ? { reason: value.finishReason } : {}) }]
       }
       default:
         return [{ type: 'unknown', code, payload: parsed.ok ? parsed.value : raw }]

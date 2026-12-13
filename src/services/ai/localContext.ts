@@ -24,7 +24,7 @@ export function sanitizeLine(line: string): string | null {
 
   // 结构化的 `key: value`：键名命中敏感词就整行丢弃（值可能被改写成 "***" 但键名仍泄漏布局）
   const keyMatch = /^["']?([A-Za-z0-9_.-]+)["']?\s*[:=]/.exec(trimmed)
-  if (keyMatch && SENSITIVE_LINE.test(keyMatch[1])) return null
+  if (keyMatch?.[1] && SENSITIVE_LINE.test(keyMatch[1])) return null
 
   // 纯文本行：命中敏感词且像赋值/长值，丢弃；仅出现单词（如「token 过期」）保留
   if (SENSITIVE_LINE.test(trimmed) && /[:=]/.test(trimmed)) return null
@@ -57,7 +57,7 @@ export interface LocalDiagnosticInput {
   scope?: string | null
   state?: string | null
   status?: Record<string, unknown> | null
-  parity?: { ok?: boolean; critical_miss?: string[]; warnings?: string[]; hint?: string; items?: Array<Record<string, unknown>> } | null
+  parity?: { ok?: boolean; critical_miss?: string[] | undefined; warnings?: string[] | undefined; hint?: string | undefined; items?: Array<Record<string, unknown>> } | null
   checkOutput?: string | null
   /** 动作目录（本地模式专用；模型只能用 [[action:<id>]] 引用，不能执行） */
   actionCatalog?: string | null

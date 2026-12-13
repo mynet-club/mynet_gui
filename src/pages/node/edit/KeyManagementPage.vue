@@ -229,6 +229,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage as displayError, feedback } from 'src/utils/feedback'
 import { ref, computed, onMounted, inject, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useNodeKeys, useNotify } from '../../../composables'
@@ -348,7 +349,7 @@ const submitPublicKey = async () => {
     publicKeyInput.value = ''
     isUpdateMode.value = false
   } catch (error: any) {
-    const errorMsg = error?.response?.data?.message || error?.message || '上传公钥失败，请重试'
+    const errorMsg = displayError(error, feedback('upload'))
     notifyError(errorMsg)
   } finally {
     creating.value = false

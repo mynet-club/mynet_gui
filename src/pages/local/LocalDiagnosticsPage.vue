@@ -530,7 +530,7 @@ async function loadStatus() {
 }
 
 onMounted(() => {
-  void loadStatus()
+  loadStatus()
   runCheck().catch(() => undefined)
 })
 </script>

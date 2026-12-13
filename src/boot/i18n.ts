@@ -1,3 +1,5 @@
+import { getStoredLocale, LOCALE_STORAGE_KEY } from '../utils/locale'
+export { getStoredLocale, LOCALE_STORAGE_KEY, LOCALE_PENDING_SYNC_KEY, markLocalePendingSync } from '../utils/locale'
 import { boot } from 'quasar/wrappers'
 import { createI18n } from 'vue-i18n'
 import { nextTick } from 'vue'
@@ -22,34 +24,6 @@ const messages = {
 
 debug.log('Prepared messages object:', messages)
 debug.log('Messages zh-CN keys:', Object.keys(messages['zh-CN']))
-
-export const LOCALE_STORAGE_KEY = 'app-locale'
-export const LOCALE_PENDING_SYNC_KEY = 'app-locale-pending-sync'
-
-// 获取初始语言设置（唯一权威来源：localStorage > 浏览器语言 > en-US）
-export const getStoredLocale = (): 'zh-CN' | 'en-US' => {
-  if (typeof localStorage !== 'undefined') {
-    const stored = localStorage.getItem(LOCALE_STORAGE_KEY)
-    if (stored === 'zh-CN' || stored === 'en-US') {
-      return stored
-    }
-  }
-  if (typeof navigator !== 'undefined' && typeof navigator.language === 'string') {
-    if (navigator.language.toLowerCase().startsWith('zh')) {
-      return 'zh-CN'
-    }
-  }
-  return 'en-US'
-}
-
-export const markLocalePendingSync = (pending: boolean) => {
-  if (typeof localStorage === 'undefined') return
-  if (pending) {
-    localStorage.setItem(LOCALE_PENDING_SYNC_KEY, '1')
-  } else {
-    localStorage.removeItem(LOCALE_PENDING_SYNC_KEY)
-  }
-}
 
 const initialLocale = getStoredLocale()
 debug.log('Initial locale:', initialLocale)

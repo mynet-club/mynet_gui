@@ -342,9 +342,9 @@ import type { EndpointTreeNode } from '../../utils/networkRoutes'
 const props = defineProps<{
   endpoints: EndpointTreeNode[]
   indexNodes?: LocalIndexNode[]
-  selfName?: string
-  selfIp?: string
-  tunIface?: string
+  selfName?: string | undefined
+  selfIp?: string | undefined
+  tunIface?: string | undefined
 }>()
 
 type DeviceType = 'router' | 'mac' | 'desktop' | 'server' | 'mobile' | 'device'
@@ -632,7 +632,7 @@ function onSelfEnter(): void {
     badge: '本机',
     badgeColor: 'positive',
     vip: props.selfIp || '—',
-    extra: props.tunIface ? `虚拟网卡：${props.tunIface}` : undefined,
+    ...(props.tunIface ? { extra: `虚拟网卡：${props.tunIface}` } : {}),
   }
 }
 

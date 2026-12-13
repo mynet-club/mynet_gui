@@ -198,7 +198,7 @@ export function findApprovedPair(
     if (item.state !== 'approved') continue
     const list = byPair.get(item.pair_id) || []
     list.push({
-      id: item.id,
+      ...(item.id !== undefined ? { id: item.id } : {}),
       transport_id: String(item.transport_id),
       state: item.state,
       revision: item.revision

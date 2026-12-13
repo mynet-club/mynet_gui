@@ -1,3 +1,4 @@
+import { errorMessage } from '../utils/feedback'
 import { reactive, ref, computed } from 'vue'
 import debug from 'src/utils/debug'
 import { api } from '../services/api'
@@ -128,7 +129,7 @@ export function useIPPools() {
     } catch (error) {
       debug.error('fetchPools error:', error)
       pools.value = []
-      notifyError(t('ippools.fetchError'))
+      notifyError(errorMessage(error, t('ippools.fetchError')))
       throw error
     } finally {
       loading.value = false
@@ -142,11 +143,10 @@ export function useIPPools() {
       if (response.data.success) {
         return response.data.data.ippool
       } else {
-        notifyError(response.data.message || t('ippools.fetchPoolError'))
         throw new Error(response.data.message)
       }
     } catch (error) {
-      notifyError(t('ippools.fetchPoolError'))
+      notifyError(errorMessage(error, t('ippools.fetchPoolError')))
       throw error
     }
   }
@@ -169,11 +169,10 @@ export function useIPPools() {
         notifySuccess(t('ippools.deleteSuccess'))
         await fetchPools()
       } else {
-        notifyError(response.data.message || t('ippools.deleteError'))
         throw new Error(response.data.message)
       }
     } catch (error) {
-      notifyError(t('ippools.deleteError'))
+      notifyError(errorMessage(error, t('ippools.deleteError')))
       throw error
     }
   }
@@ -305,7 +304,7 @@ export function useIPPools() {
             id: String(group.sequence ?? ''),
             sequence_number: group.sequence,
             ip_group_sequence_number: group.sequence,
-            zone_id: String(createResponse.data.zone_id ?? createResponse.data.tenant_id ?? ''),
+            zone_id: String(createResponse.data.zone_id ?? (createResponse.data as { tenant_id?: string | number }).tenant_id ?? ''),
             user_id: String(createResponse.data.user_id ?? ''),
             name: `IP池 ${group.sequence}`,
             ip_range: {
@@ -408,12 +407,11 @@ export function useIPPools() {
         
         return createdPools
       } else {
-        notifyError(response.data.message || t('ippools.createError'))
         throw new Error(response.data.message)
       }
     } catch (error) {
       debug.error('IP池创建失败:', error)
-      notifyError(t('ippools.createError'))
+      notifyError(errorMessage(error, t('ippools.createError')))
       throw error
     } finally {
       createLoading.value = false

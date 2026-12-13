@@ -146,6 +146,8 @@
 </template>
 
 <script setup lang="ts">
+import { notifyError } from 'src/composables/useNotify'
+import { feedback } from 'src/utils/feedback'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import { localGatewayApi } from '../../services/local/localApi'
@@ -234,7 +236,7 @@ async function confirmClear() {
     $q.notify({ type: 'positive', message: '服务事件日志已清空', timeout: 2000 })
     await loadLogs()
   } catch {
-    $q.notify({ type: 'negative', message: '清空日志失败', timeout: 2500 })
+    notifyError(feedback('logs'))
   } finally {
     clearing.value = false
   }
@@ -249,7 +251,7 @@ watch(lines, () => {
 })
 
 onMounted(() => {
-  void loadLogs()
+  loadLogs()
 })
 </script>
 

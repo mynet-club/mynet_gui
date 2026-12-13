@@ -262,9 +262,10 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '../../utils/feedback'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
-import { localApi, localGatewayApi, LocalApiError } from '../../services/local/localApi'
+import { localApi, localGatewayApi } from '../../services/local/localApi'
 import { useLocalCommand } from '../../composables/useLocalCommand'
 import type { ZoneContext } from '../../types'
 import AppPageHeader from '../../components/ui/AppPageHeader.vue'
@@ -377,7 +378,7 @@ async function onSaveGateway() {
     await loadGatewayZoneContext()
   } catch (e) {
     gwOk.value = false
-    gwMsg.value = e instanceof LocalApiError ? e.message : e instanceof Error ? e.message : String(e)
+    gwMsg.value = errorMessage(e)
   } finally {
     gwSaving.value = false
   }
@@ -428,10 +429,10 @@ async function confirmFormSwitch() {
 }
 
 onMounted(() => {
-  void loadGatewayConfig()
-  void loadForm()
-  void loadRuntime()
-  void loadIdentity()
+  loadGatewayConfig()
+  loadForm()
+  loadRuntime()
+  loadIdentity()
 })
 
 onUnmounted(() => {

@@ -136,12 +136,12 @@
             :userId="user.user_id"
             size="24px"
           />
-          <span v-if="$q.screen.gt.sm" class="user-name ellipsis">{{ user?.name || user?.email }}</span>
+          <span v-if="$q.screen.gt.sm" class="user-name ellipsis">{{ accountLabelFor(user) }}</span>
         </div>
       </template>
       <q-list dense style="min-width: 170px">
         <q-item-label header class="text-weight-bold">
-          {{ user?.name || user?.email }}
+          {{ accountLabelFor(user) }}
         </q-item-label>
         <q-separator />
         <q-item clickable v-close-popup @click="router.push('/cloud/profile')">
@@ -286,6 +286,9 @@
 </template>
 
 <script setup lang="ts">
+import { useNotify } from 'src/composables/useNotify'
+import { errorMessage as displayError } from 'src/utils/feedback'
+import { accountLabelFor } from '../../utils/feedback'
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useQuasar, date, LocalStorage } from 'quasar'
@@ -311,6 +314,7 @@ const emit = defineEmits<{
   'open-login': []
 }>()
 
+const { error: notifyError } = useNotify()
 const $q = useQuasar()
 const router = useRouter()
 const authStore = useAuthStore()
@@ -442,7 +446,7 @@ async function changeLanguage(newLocale: string) {
     })
   } catch (error) {
     debug.error('Failed to change language:', error)
-    $q.notify({ type: 'negative', message: t('settings.languageChangeFailed') })
+    notifyError(displayError(error, t('settings.languageChangeFailed')))
   }
 }
 

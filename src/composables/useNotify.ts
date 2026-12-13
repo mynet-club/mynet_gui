@@ -1,5 +1,15 @@
 import { Notify } from 'quasar'
 
+export function notifyError(message: string, caption?: string) {
+  Notify.create({
+    type: 'negative',
+    message,
+    ...(caption ? { caption } : {}),
+    position: 'top',
+    timeout: 5000
+  })
+}
+
 export function useNotify() {
   const success = (message: string) => {
     Notify.create({
@@ -7,15 +17,6 @@ export function useNotify() {
       message,
       position: 'top',
       timeout: 3000
-    })
-  }
-
-  const error = (message: string) => {
-    Notify.create({
-      type: 'negative',
-      message,
-      position: 'top',
-      timeout: 5000
     })
   }
 
@@ -39,7 +40,7 @@ export function useNotify() {
 
   return {
     success,
-    error,
+    error: notifyError,
     warning,
     info
   }

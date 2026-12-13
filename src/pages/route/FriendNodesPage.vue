@@ -380,6 +380,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage as displayError, feedback } from 'src/utils/feedback'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppPageHeader from '../../components/ui/AppPageHeader.vue'
@@ -597,7 +598,7 @@ async function loadFriendNodes(): Promise<void> {
   } catch (error: any) {
     if (reqSeq !== loadReqSeq) return
     allNodes.value = []
-    loadError.value = error?.response?.data?.message || error?.message || '加载好友设备失败，请稍后重试'
+    loadError.value = displayError(error, feedback('friends'))
   } finally {
     if (reqSeq === loadReqSeq) {
       loading.value = false
@@ -606,7 +607,7 @@ async function loadFriendNodes(): Promise<void> {
 }
 
 onMounted(() => {
-  void loadFriendNodes()
+  loadFriendNodes()
 })
 </script>
 

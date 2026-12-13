@@ -1,3 +1,4 @@
+import { errorMessage } from '../utils/feedback'
 import { ref, computed } from 'vue'
 import debug from 'src/utils/debug'
 import { routesService } from '../services/route/routesService'
@@ -92,7 +93,7 @@ export function useRoutes() {
       return true
     } catch (error) {
       debug.error('获取路由概览失败:', error)
-      notify.error((error as { friendlyMessage?: string })?.friendlyMessage || t('routes.fetchOverviewError'))
+      notify.error(errorMessage(error, t('routes.fetchOverviewError')))
       return false
     } finally {
       if (reqSeq === overviewReqSeq) {
@@ -191,7 +192,7 @@ export function useRoutes() {
       }
     } catch (error: any) {
       debug.error('批准连接失败:', error)
-      notify.error(error?.response?.data?.message || t('routes.connectionApproveError'))
+      notify.error(errorMessage(error, t('routes.connectionApproveError')))
       return false
     } finally {
       inFlightConnectionIds.delete(idStr)
@@ -218,7 +219,7 @@ export function useRoutes() {
       }
     } catch (error: any) {
       debug.error('拒绝连接失败:', error)
-      notify.error(error?.response?.data?.message || t('routes.connectionRejectError'))
+      notify.error(errorMessage(error, t('routes.connectionRejectError')))
       return false
     } finally {
       inFlightConnectionIds.delete(idStr)

@@ -134,13 +134,13 @@ const goBack = () => {
   if (hasChanges.value) {
     showLeaveConfirm.value = true
   } else {
-    void router.push(`/cloud/nodes/${nodeId.value}`)
+    router.push(`/cloud/nodes/${nodeId.value}`)
   }
 }
 
 const confirmLeave = () => {
   showLeaveConfirm.value = false
-  void router.push(`/cloud/nodes/${nodeId.value}`)
+  router.push(`/cloud/nodes/${nodeId.value}`)
 }
 
 watch(
@@ -165,7 +165,7 @@ watch(activeTab, (newTab) => {
   }
   const targetRoute = tabRoutes[newTab]
   if (targetRoute && route.name !== targetRoute) {
-    void router.push({ name: targetRoute, params: { id: nodeId.value } })
+    router.push({ name: targetRoute, params: { id: nodeId.value } })
   }
 })
 

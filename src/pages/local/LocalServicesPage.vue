@@ -10,6 +10,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '../../utils/feedback'
 import { computed, onMounted, ref } from 'vue'
 import { localGatewayApi, LocalApiError } from '../../services/local/localApi'
 import type { UiState } from '../../types/local'
@@ -40,7 +41,7 @@ async function load() {
   try {
     plugins.value = await localGatewayApi.getPlugins()
   } catch (e) {
-    err.value = e instanceof LocalApiError ? e : new LocalApiError({ success: false, message: String(e) })
+    err.value = e instanceof LocalApiError ? e : new LocalApiError({ success: false, message: errorMessage(e) })
   } finally {
     loading.value = false
   }

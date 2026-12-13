@@ -570,7 +570,7 @@ function onFixRoutes() {
 
 onMounted(() => {
   store.refreshAll().catch(() => undefined)
-  void load()
+  load()
   refreshByokState()
   window.addEventListener(BYOK_UPDATED_EVENT, refreshByokState)
 })

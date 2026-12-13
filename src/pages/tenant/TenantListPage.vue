@@ -188,6 +188,8 @@
 </template>
 
 <script setup lang="ts">
+import { notifyError } from 'src/composables/useNotify'
+import { errorMessage as displayError, feedback } from 'src/utils/feedback'
 import { ref, onMounted } from 'vue'
 import { useQuasar } from 'quasar'
 import { useTenants } from '../../composables/useTenants'
@@ -264,12 +266,8 @@ const handleToggleService = async (key: 'proxy' | 'utc_acceleration', enabled: b
       timeout: 2000
     })
   } catch (error: any) {
-    const msg = error?.response?.data?.message || error?.message || '更新服务开关失败'
-    $q.notify({
-      type: 'negative',
-      message: msg,
-      timeout: 3000
-    })
+    const msg = displayError(error, feedback('toggle'))
+    notifyError(msg)
   } finally {
     updatingKey.value = ''
   }

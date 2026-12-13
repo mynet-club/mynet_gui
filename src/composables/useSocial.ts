@@ -1,3 +1,4 @@
+import { errorMessage } from '../utils/feedback'
 import { ref, computed } from 'vue'
 import debug from 'src/utils/debug'
 import { socialService } from '../services/social/socialService'
@@ -120,7 +121,7 @@ export function useSocial() {
       return true
     } catch (error) {
       debug.error('获取组网概览失败:', error)
-      notify.error((error as { friendlyMessage?: string })?.friendlyMessage || t('social.fetchOverviewError'))
+      notify.error(errorMessage(error, t('social.fetchOverviewError')))
       return false
     } finally {
       if (reqSeq === overviewReqSeq) {
@@ -229,7 +230,7 @@ export function useSocial() {
       }
     } catch (error: any) {
       debug.error('发送好友请求失败:', error)
-      notify.error(error?.response?.data?.message || error?.friendlyMessage || t('social.friendRequestError'))
+      notify.error(errorMessage(error, t('social.friendRequestError')))
       return false
     } finally {
       loading.value = false
@@ -255,7 +256,7 @@ export function useSocial() {
       }
     } catch (error: any) {
       debug.error('接受好友请求失败:', error)
-      notify.error(error?.response?.data?.message || error?.friendlyMessage || t('social.friendRequestAcceptError'))
+      notify.error(errorMessage(error, t('social.friendRequestAcceptError')))
       return false
     } finally {
       loading.value = false
@@ -281,7 +282,7 @@ export function useSocial() {
       }
     } catch (error: any) {
       debug.error('拒绝好友请求失败:', error)
-      notify.error(error?.response?.data?.message || error?.friendlyMessage || t('social.friendRequestRejectError'))
+      notify.error(errorMessage(error, t('social.friendRequestRejectError')))
       return false
     } finally {
       loading.value = false
@@ -308,7 +309,7 @@ export function useSocial() {
       }
     } catch (error: any) {
       debug.error('删除好友失败:', error)
-      notify.error(error?.response?.data?.message || error?.friendlyMessage || t('social.friendRemoveError'))
+      notify.error(errorMessage(error, t('social.friendRemoveError')))
       return false
     } finally {
       loading.value = false
@@ -394,7 +395,7 @@ export function useSocial() {
       }
     } catch (error: any) {
       debug.error('取消好友请求失败:', error)
-      notify.error(error?.response?.data?.message || error?.friendlyMessage || t('social.friendRequestCancelError'))
+      notify.error(errorMessage(error, t('social.friendRequestCancelError')))
       return false
     } finally {
       loading.value = false

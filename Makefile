@@ -35,6 +35,7 @@ lint:
 	@npm run lint
 	@echo "▸ lint（i18n 键一致性）"
 	@npm run check:i18n
+	@npm run check:consistency
 	@echo "▸ lint（env 口径车道）"
 	@npm run check:env
 	@echo "▸ lint（类型检查 · 棘轮）"

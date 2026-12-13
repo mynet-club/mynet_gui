@@ -21,6 +21,7 @@
     "lint": "eslint --ext .js,.ts,.vue ./src",
     "lint:fix": "eslint --ext .js,.ts,.vue ./src --fix",
     "check:i18n": "node dev-tools/check-i18n.js",
+    "check:consistency": "node dev-tools/check-consistency.js",
     "check:env": "node dev-tools/check-env-lanes.js",
     "postinstall": "quasar prepare",
     "check:types": "node dev-tools/check-types.js",
