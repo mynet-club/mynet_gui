@@ -430,6 +430,112 @@
   border-color: #245ac7;
 }
 
+.ex-exit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(186px, 1fr));
+  gap: 8px;
+}
+
+.ex-exit-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  text-align: left;
+  border: 1px solid #d5dce6;
+  background: #ffffff;
+  color: #1f2530;
+  border-radius: 10px;
+  padding: 9px 11px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ex-exit-card:hover {
+  border-color: #93b4f5;
+  background: #f8fbff;
+}
+
+.ex-exit-card.selected {
+  background: #e7effe;
+  border-color: #245ac7;
+  box-shadow: 0 0 0 1px rgba(36, 90, 199, 0.12);
+}
+
+.ex-exit-card.offline {
+  opacity: 0.72;
+}
+
+.ex-exit-card-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.ex-exit-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  flex: none;
+  background: #94a3b8;
+}
+
+.ex-exit-dot.online {
+  background: #16a34a;
+}
+
+.ex-exit-dot.direct {
+  background: #64748b;
+}
+
+.ex-exit-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1f2530;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.ex-exit-card.selected .ex-exit-name {
+  color: #1d4bb0;
+}
+
+.ex-exit-check {
+  font-size: 12px;
+  font-weight: 700;
+  color: #245ac7;
+  flex: none;
+}
+
+.ex-exit-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: #64748b;
+}
+
+.ex-exit-tag {
+  border-radius: 99px;
+  padding: 1px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  flex: none;
+}
+
+.ex-exit-tag.own {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.ex-exit-tag.friend {
+  background: #fef3c7;
+  color: #92400e;
+}
+
 .ex-pack-grid {
   display: flex;
   flex-wrap: wrap;

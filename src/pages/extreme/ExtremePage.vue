@@ -280,13 +280,46 @@
 
           <div>
             <div class="ex-field-label">当前出口节点</div>
-            <select v-model="selectedExitPeer" class="ex-select">
-              <option value="">本机直连（不走出口）</option>
-              <option v-for="node in exitCandidates" :key="node.id" :value="node.id">
-                {{ node.name }}{{ node.vip ? ` (${node.vip})` : '' }} ·
-                {{ node.isFriend ? '好友' : '自有' }}{{ node.online ? '' : '（离线）' }}
-              </option>
-            </select>
+            <div class="ex-exit-grid" role="radiogroup" aria-label="当前出口节点">
+              <button
+                type="button"
+                class="ex-exit-card"
+                :class="{ selected: !selectedExitPeer }"
+                :aria-checked="!selectedExitPeer"
+                role="radio"
+                @click="selectedExitPeer = ''"
+              >
+                <div class="ex-exit-card-top">
+                  <span class="ex-exit-dot direct" />
+                  <span class="ex-exit-name">本机直连</span>
+                  <span v-if="!selectedExitPeer" class="ex-exit-check">✓</span>
+                </div>
+                <div class="ex-exit-meta">不走出口节点</div>
+              </button>
+
+              <button
+                v-for="node in exitCandidates"
+                :key="node.id"
+                type="button"
+                class="ex-exit-card"
+                :class="{ selected: selectedExitPeer === node.id, offline: !node.online }"
+                :aria-checked="selectedExitPeer === node.id"
+                role="radio"
+                @click="selectedExitPeer = node.id"
+              >
+                <div class="ex-exit-card-top">
+                  <span class="ex-exit-dot" :class="node.online ? 'online' : 'offline'" />
+                  <span class="ex-exit-name" :title="node.name">{{ node.name }}</span>
+                  <span v-if="selectedExitPeer === node.id" class="ex-exit-check">✓</span>
+                </div>
+                <div class="ex-exit-meta">
+                  <span class="ex-mono">{{ node.vip || '未分配 VIP' }}</span>
+                  <span class="ex-exit-tag" :class="node.isFriend ? 'friend' : 'own'">
+                    {{ node.isFriend ? '好友' : '自有' }}
+                  </span>
+                </div>
+              </button>
+            </div>
           </div>
 
           <div>
