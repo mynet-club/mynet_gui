@@ -10,7 +10,7 @@
     <q-stepper v-model="step" animated flat class="q-mb-md">
       <q-step :name="1" title="接入方式" icon="settings" :done="step > 1" />
       <q-step :name="2" title="登录" icon="person" :done="step > 2" :caption="logged ? '已登录' : ''" />
-      <q-step :name="3" title="选择设备" icon="lan" :done="step > 3" />
+      <q-step :name="3" title="设备配置" icon="lan" :done="step > 3" />
       <q-step :name="4" title="接入本机" icon="link" :done="step > 4" />
       <q-step :name="5" title="完成" icon="check" />
     </q-stepper>
@@ -26,7 +26,7 @@
           <q-btn class="full-width choice-btn" size="lg" color="primary" outline @click="chooseOnline">
             <div class="text-left q-pa-sm">
               <div class="text-weight-bold">MyNet 云端</div>
-              <div class="text-caption">加入组织，选择网络设备</div>
+              <div class="text-caption">加入组织，自动匹配或创建本机设备</div>
             </div>
           </q-btn>
         </div>
@@ -55,45 +55,179 @@
       <div class="row q-gutter-sm">
         <q-btn color="primary" label="登录" :loading="busy" :disable="!email || !password" @click="onLogin" />
         <q-btn flat label="稍后再说" to="/local/home" />
-        <q-btn v-if="logged" flat label="已登录，下一步" @click="step = 3" />
+        <q-btn v-if="logged" flat label="已登录，下一步" @click="enterDeviceStep" />
       </div>
       <p class="text-caption text-grey-7 q-mt-sm">登录经本机服务 → gateway → 云端，无需填写 API 地址。</p>
     </MynetConfigCard>
 
-    <!-- 3. 选节点 -->
-    <MynetConfigCard v-else-if="step === 3" title="选择本机对应的节点" :subtitle="`已登录 ${email || '云端账号'}`">
-      <div class="row q-gutter-sm q-mb-md">
-        <q-btn outline color="primary" label="刷新节点列表" :loading="loadingNodes" @click="loadNodes" />
-        <q-btn v-if="!nodes.length" color="primary" label="创建设备" @click="consoleOpen = true" />
-      </div>
-      <div v-if="!nodes.length" class="text-grey-7 q-pa-md">
-        {{ TERM.zone }}里还没有设备 —— 点击「创建设备」，只需名称和 VPN 类型。
-      </div>
-      <div v-for="n in nodes" :key="n.node_id" class="node-row q-mb-sm">
-        <div class="col">
-          <b>{{ n.node_name || n.node_id }}</b>
-          <div class="text-caption mono">{{ n.vip || n.node_id }}</div>
+    <!-- 3. 智能识别本机 / 新设备引导 -->
+    <div v-else-if="step === 3">
+      <!-- 探测中 -->
+      <MynetConfigCard v-if="resolving" title="正在识别本机配置…" :subtitle="`已登录 ${email || '云端账号'}`">
+        <div class="row items-center q-gutter-sm q-pa-md">
+          <q-spinner color="primary" size="24px" />
+          <span class="text-body2">正在与云端核对这台设备的历史配置，请稍候…</span>
         </div>
-        <q-badge :color="n.online ? 'positive' : 'grey'">{{ n.online ? '在线' : '离线' }}</q-badge>
-        <q-btn dense :color="n.node_id === focusNode ? 'primary' : 'grey-7'" :label="n.node_id === focusNode ? '已选' : '切换到这台'" class="q-ml-sm" :loading="busy" @click="onUseNode(n.node_id)" />
-      </div>
+      </MynetConfigCard>
 
-      <q-dialog v-model="consoleOpen" maximized>
-        <q-card>
-          <q-bar>
-            <div>创建设备（网络区控制台）</div>
-            <q-space />
-            <q-btn dense flat icon="close" v-close-popup />
-          </q-bar>
-          <iframe class="console-frame" src="/gui/cloud/nodes/create" title="创建设备"></iframe>
-        </q-card>
-      </q-dialog>
+      <!-- 同机命中：自动恢复状态条 -->
+      <MynetConfigCard
+        v-else-if="matchedNode && !forceManualSelect"
+        title="已识别到本机原有配置"
+        :subtitle="`已登录 ${email || '云端账号'}`"
+      >
+        <q-banner rounded class="bg-blue-1 text-dark q-mb-md">
+          <div class="row items-center justify-between q-gutter-sm">
+            <div class="text-body2">
+              已识别到本机原有节点「<b>{{ matchedNode.node_name || matchedNode.node_id }}</b>」（<span class="mono">{{ matchedNode.node_ip || matchedNode.node_id }}</span>），正在自动恢复配置并重新接入…
+            </div>
+            <q-btn flat dense color="primary" label="不是这台设备？重新选择" @click="switchToManualNewMachine" />
+          </div>
+        </q-banner>
+        <div class="row q-gutter-sm">
+          <q-btn color="primary" label="立即恢复并接入" :loading="busy" @click="restoreMatchedNode" />
+          <q-btn flat label="上一步" :disable="busy" @click="step = 2" />
+        </div>
+      </MynetConfigCard>
 
-      <div class="row q-gutter-sm q-mt-md">
-        <q-btn color="primary" label="下一步：接入本机" :disable="!focusNode" @click="step = 4" />
-        <q-btn flat label="上一步" @click="step = 2" />
+      <!-- 纯新用户（云端 0 节点） -->
+      <MynetConfigCard
+        v-else-if="isPureNewUser"
+        title="欢迎使用，为这台设备起个名字吧"
+        :subtitle="`已登录 ${email || '云端账号'}`"
+      >
+        <p class="text-body2 text-grey-8 q-mb-md">
+          系统将自动为你准备网络资源与默认配置，完成后即可接入。
+        </p>
+        <MynetFieldRow label="设备名称">
+          <q-input
+            v-model="newNodeName"
+            dense
+            outlined
+            placeholder="起个方便识别的名字，如 办公室电脑"
+            @keyup.enter="onAutoCreateAndConnect"
+          />
+        </MynetFieldRow>
+        <div class="row q-gutter-sm q-mt-md">
+          <q-btn
+            color="primary"
+            label="一键创建并接入"
+            :loading="busy"
+            :disable="!newNodeName.trim()"
+            @click="onAutoCreateAndConnect"
+          />
+          <q-btn outline color="primary" label="重新检测" :loading="resolving" @click="resolveMachine" />
+          <q-btn flat label="上一步" :disable="busy" @click="step = 2" />
+        </div>
+      </MynetConfigCard>
+
+      <!-- 新机器主引导页（云端未找到本机记录，且账号下已有节点） -->
+      <div v-else class="q-gutter-md">
+        <MynetConfigCard
+          title="检测到这可能是一台新设备"
+          :subtitle="`已登录 ${email || '云端账号'}`"
+        >
+          <p class="text-body2 text-grey-8 q-mb-md">
+            云端没有找到这台设备的历史配置。你可以为它创建一个全新的节点，也可以选择已有节点，将原配置迁移并恢复到本机。
+          </p>
+
+          <!-- 选项 A：创建新节点（推荐） -->
+          <div class="option-panel option-panel--primary q-mb-md">
+            <div class="row items-center justify-between q-mb-xs">
+              <div class="text-subtitle1 text-weight-bold">创建新节点并自动接入</div>
+              <q-badge color="primary" label="推荐" />
+            </div>
+            <div class="text-caption text-grey-7 q-mb-md">
+              自动分配连续虚拟 IP 与默认网络配置，无需手动设置。
+            </div>
+            <div class="row items-center q-col-gutter-sm">
+              <div class="col-12 col-sm-8">
+                <q-input
+                  v-model="newNodeName"
+                  dense
+                  outlined
+                  label="设备名称"
+                  placeholder="起个方便识别的名字，如 办公室电脑"
+                  @keyup.enter="onAutoCreateAndConnect"
+                />
+              </div>
+              <div class="col-12 col-sm-4">
+                <q-btn
+                  class="full-width"
+                  color="primary"
+                  label="创建并接入"
+                  :loading="busy"
+                  :disable="!newNodeName.trim()"
+                  @click="onAutoCreateAndConnect"
+                />
+              </div>
+            </div>
+          </div>
+
+          <!-- 选项 B：从云端已有节点恢复 / 迁移 -->
+          <div class="option-panel">
+            <div class="row items-center justify-between q-mb-xs">
+              <div>
+                <div class="text-subtitle1 text-weight-bold">从云端已有节点恢复配置</div>
+                <div class="text-caption text-grey-7">
+                  适合换新电脑、重装系统或认领提前建好的节点，原有 IP 与路由规则会自动保留。
+                </div>
+              </div>
+              <q-btn flat dense color="primary" icon="refresh" label="刷新列表" :loading="resolving" @click="resolveMachine" />
+            </div>
+
+            <!-- 置顶分组：待认领的预创建节点 -->
+            <div v-if="unboundNodes.length" class="q-mt-md">
+              <div class="group-title q-mb-xs">待认领的预创建节点</div>
+              <div v-for="n in unboundNodes" :key="n.node_id" class="node-row q-mb-sm">
+                <div class="col">
+                  <b>{{ n.node_name || n.node_id }}</b>
+                  <div class="text-caption mono text-grey-7">{{ n.node_ip || n.node_id }}</div>
+                </div>
+                <q-badge color="amber-8" text-color="white" label="待绑定" />
+                <q-btn
+                  dense
+                  color="primary"
+                  outline
+                  label="部署到本机"
+                  class="q-ml-sm"
+                  :loading="busy"
+                  @click="onBindPrecreated(n)"
+                />
+              </div>
+            </div>
+
+            <!-- 次级分组：已有设备（换机迁移） -->
+            <div v-if="boundNodes.length" class="q-mt-md">
+              <div class="group-title q-mb-xs">已有设备（换机迁移）</div>
+              <div v-for="n in boundNodes" :key="n.node_id" class="node-row q-mb-sm">
+                <div class="col">
+                  <b>{{ n.node_name || n.node_id }}</b>
+                  <div class="text-caption mono text-grey-7">
+                    {{ n.node_ip || n.node_id }}
+                    <span v-if="n.os_name"> · {{ n.os_name }}</span>
+                  </div>
+                </div>
+                <q-badge :color="n.online ? 'positive' : 'grey-6'">{{ n.online ? '在线' : '离线' }}</q-badge>
+                <q-btn
+                  dense
+                  color="grey-8"
+                  outline
+                  label="迁移到本机"
+                  class="q-ml-sm"
+                  :loading="busy"
+                  @click="openMigrationConfirm(n)"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div class="row q-gutter-sm q-mt-md">
+            <q-btn flat label="上一步" :disable="busy" @click="step = 2" />
+          </div>
+        </MynetConfigCard>
       </div>
-    </MynetConfigCard>
+    </div>
 
     <!-- 4. 接入本机 -->
     <MynetConfigCard v-else-if="step === 4" title="接入本机">
@@ -125,22 +259,80 @@
         <q-btn flat label="查看概览" to="/local/home" />
       </div>
     </MynetConfigCard>
+
+    <!-- 迁移确认弹窗（离线 / 在线） -->
+    <q-dialog v-model="migrateDialogOpen" persistent>
+      <q-card style="min-width: 380px; max-width: 480px">
+        <q-card-section>
+          <div class="text-h6">
+            {{
+              migrateTarget?.online
+                ? `「${migrateTarget?.node_name || migrateTarget?.node_id}」当前正在其他设备上在线`
+                : `确认将「${migrateTarget?.node_name || migrateTarget?.node_id}」迁移到本机？`
+            }}
+          </div>
+        </q-card-section>
+        <q-card-section class="q-pt-none text-body2">
+          <template v-if="migrateTarget?.online">
+            如果继续迁移，原设备上的连接将被断开并下线，本机将重新生成密钥并接管该节点的虚拟 IP（{{ migrateTarget?.node_ip || migrateTarget?.node_id }}）。
+          </template>
+          <template v-else>
+            迁移后，本机将接管该节点的虚拟 IP（{{ migrateTarget?.node_ip || migrateTarget?.node_id }}）和原有路由配置，原设备将不再使用此配置。
+          </template>
+        </q-card-section>
+        <q-card-actions align="right">
+          <q-btn flat label="取消" :disable="busy" v-close-popup />
+          <q-btn
+            :color="migrateTarget?.online ? 'negative' : 'primary'"
+            :label="migrateTarget?.online ? '确认接管并下线旧设备' : '确认迁移并接入'"
+            :loading="busy"
+            @click="confirmMigration"
+          />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
+
+    <!-- 同机在线冲突弹窗（疑似克隆机） -->
+    <q-dialog v-model="cloneConflictOpen" persistent>
+      <q-card style="min-width: 380px; max-width: 480px">
+        <q-card-section>
+          <div class="text-h6">检测到同配置设备正在在线运行</div>
+        </q-card-section>
+        <q-card-section class="q-pt-none text-body2">
+          云端记录「{{ matchedNode?.node_name || matchedNode?.node_id }}」（{{ matchedNode?.node_ip || matchedNode?.node_id }}）当前处于在线状态，这可能是虚拟机克隆或硬件信息重复导致的。建议为本机创建新节点，以免踢掉在线设备。
+        </q-card-section>
+        <q-card-actions align="right">
+          <q-btn flat label="仍要接管原节点" :loading="busy" @click="takeoverConflictNode" />
+          <q-btn color="primary" label="创建新节点（推荐）" :disable="busy" @click="chooseCreateFromConflict" />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useExperienceStore } from '../../stores/experience'
-import { localHttp, localGatewayApi, LocalApiError } from '../../services/local/localApi'
+import { localHttp, LocalApiError } from '../../services/local/localApi'
 import { useLocalCommand } from '../../composables/useLocalCommand'
 import MynetConfigCard from '../../components/mynet/MynetConfigCard.vue'
 import MynetFieldRow from '../../components/mynet/MynetFieldRow.vue'
 
-const TERM = { zone: '网络区' }
+interface MachineCandidateNode {
+  node_id: string
+  node_name: string
+  node_ip: string | null
+  vpn_type: string[]
+  online: boolean
+  has_key: boolean
+  machine_bound: boolean
+  os_name: string | null
+}
 
 const store = useExperienceStore()
 const step = ref(1)
 const busy = ref(false)
+const resolving = ref(false)
 const msg = ref('')
 const msgOk = ref(true)
 const email = ref('')
@@ -148,13 +340,25 @@ const password = ref('')
 const logged = ref(false)
 const localMode = ref(false)
 const gateway = ref('wss://gw.mynet.club/v1/node/connect')
-const loadingNodes = ref(false)
-const nodes = ref<{ node_id: string; node_name?: string; vip?: string; online?: boolean }[]>([])
-const focusNode = ref('')
-const consoleOpen = ref(false)
+
+const resolvedTenantId = ref('')
+const matchedNode = ref<MachineCandidateNode | null>(null)
+const forceManualSelect = ref(false)
+const unboundNodes = ref<MachineCandidateNode[]>([])
+const boundNodes = ref<MachineCandidateNode[]>([])
+const newNodeName = ref('')
+
+const migrateDialogOpen = ref(false)
+const migrateTarget = ref<MachineCandidateNode | null>(null)
+const cloneConflictOpen = ref(false)
+
 const connectSteps = ref<{ name: string; state: string }[]>([])
 const connectFailed = ref(false)
 const cmd = useLocalCommand()
+
+const isPureNewUser = computed(
+  () => !matchedNode.value && unboundNodes.value.length === 0 && boundNodes.value.length === 0
+)
 
 const doneText = computed(() =>
   connectFailed.value
@@ -167,12 +371,27 @@ function toast(ok: boolean, text: string) {
   msg.value = text
 }
 
+function normalizeCandidate(raw: Record<string, unknown>): MachineCandidateNode {
+  return {
+    node_id: String(raw.node_id ?? ''),
+    node_name: raw.node_name ? String(raw.node_name) : '',
+    node_ip: raw.node_ip ? String(raw.node_ip) : null,
+    vpn_type: Array.isArray(raw.vpn_type) ? raw.vpn_type.map(String) : [],
+    online: raw.online === true,
+    has_key: raw.has_key === true,
+    machine_bound: raw.machine_bound === true,
+    os_name: raw.os_name ? String(raw.os_name) : null
+  }
+}
+
 async function refreshSession() {
   try {
     const r = await localHttp.get('/wizard/state')
-    const d = (r.data as { data?: { logged_in?: boolean } })?.data
+    const d = (r.data as { data?: { logged_in?: boolean; user_email?: string } })?.data
     logged.value = !!d?.logged_in
-    if (logged.value && step.value === 2) step.value = 3
+    if (d?.user_email && !email.value) {
+      email.value = d.user_email
+    }
   } catch { /* optional */ }
 }
 
@@ -193,6 +412,11 @@ async function chooseLocal() {
   } finally {
     busy.value = false
   }
+}
+
+async function enterDeviceStep() {
+  step.value = 3
+  await resolveMachine()
 }
 
 async function onLogin() {
@@ -218,7 +442,7 @@ async function onLogin() {
     logged.value = true
     step.value = 3
     await store.refreshAll()
-    await loadNodes()
+    await resolveMachine()
   } catch (e) {
     toast(false, e instanceof LocalApiError ? e.message : String(e))
   } finally {
@@ -226,57 +450,157 @@ async function onLogin() {
   }
 }
 
-async function loadNodes() {
-  loadingNodes.value = true
+async function resolveMachine() {
+  resolving.value = true
+  forceManualSelect.value = false
+  matchedNode.value = null
+  cloneConflictOpen.value = false
   try {
-    await localGatewayApi.runCommand(['config', 'pull', '--json'], 60000)
-    const res = await localHttp.get('/config/cloud')
-    const payload = (res.data as { data?: { nodes?: unknown[] }; nodes?: unknown[] })
-    const raw = payload?.data?.nodes || payload?.nodes || []
-    nodes.value = (raw as { node_id?: string; id?: string; node_name?: string; name?: string; virtual_ip?: unknown; online?: boolean; status?: string }[])
-      .map((n) => {
-        const id = String(n.node_id ?? n.id ?? '')
-        let vip = ''
-        const rawVip = n.virtual_ip ?? (n as { node_ip?: unknown }).node_ip
-        if (typeof rawVip === 'number' && rawVip > 0) {
-          vip = [(rawVip >>> 24) & 255, (rawVip >>> 16) & 255, (rawVip >>> 8) & 255, rawVip & 255].join('.')
-        } else if (rawVip) {
-          vip = String(rawVip)
-        }
-        return {
-          node_id: id,
-          ...(n.node_name || n.name ? { node_name: n.node_name || n.name } : {}),
-          vip,
-          online: n.online === true || n.status === 'online' || n.status === 'active'
-        }
-      })
-      .filter((n) => n.node_id)
+    const res = await localHttp.post('/wizard/resolve-machine', {}, { timeout: 60000 })
+    const data = (res.data as { data?: Record<string, unknown> })?.data || {}
+    if (data.tenant_id) {
+      resolvedTenantId.value = String(data.tenant_id)
+    }
+    const suggested = String(data.suggested_node_name || data.hostname || '').trim()
+    if (suggested && !newNodeName.value) {
+      newNodeName.value = suggested
+    }
+
+    if (data.matched === true && data.node && typeof data.node === 'object') {
+      matchedNode.value = normalizeCandidate(data.node as Record<string, unknown>)
+      if (data.online_conflict === true) {
+        cloneConflictOpen.value = true
+      } else {
+        // 同机恢复：默认自动激活并接入
+        await restoreMatchedNode()
+      }
+      return
+    }
+
+    const candidates = (data.candidates as {
+      unbound_precreated?: Record<string, unknown>[]
+      bound_devices?: Record<string, unknown>[]
+    }) || {}
+    unboundNodes.value = (candidates.unbound_precreated || []).map(normalizeCandidate).filter((n) => n.node_id)
+    boundNodes.value = (candidates.bound_devices || []).map(normalizeCandidate).filter((n) => n.node_id)
   } catch (e) {
-    toast(false, e instanceof Error ? e.message : '节点列表拉取失败')
-    nodes.value = []
+    if (e instanceof LocalApiError && e.needLogin) {
+      step.value = 2
+      toast(false, '登录已失效，请重新登录')
+    } else {
+      toast(false, e instanceof Error ? e.message : '设备识别失败')
+    }
   } finally {
-    loadingNodes.value = false
+    resolving.value = false
   }
 }
 
-async function onUseNode(id: string) {
-  focusNode.value = id
+async function activateAndConnect(nodeId: string, tenantOverride?: string) {
+  const { readLocalTenantId } = await import('../../services/local/localApi')
+  const tenant = tenantOverride || resolvedTenantId.value || (await readLocalTenantId()) || ''
+  if (!tenant) {
+    throw new Error('未能获取当前网络区（tenant），请重新登录')
+  }
+  await localHttp.post('/config/active', {
+    tenant,
+    node: nodeId,
+    setup_only: true
+  }, { timeout: 60000 })
+  await refreshSession()
+  step.value = 4
+  await onConnect()
+}
+
+async function restoreMatchedNode() {
+  if (!matchedNode.value) return
   busy.value = true
   try {
-    const { readLocalTenantId } = await import('../../services/local/localApi')
-    const tenant = (await readLocalTenantId()) || ''
-    if (!tenant) {
-      throw new Error('未能获取当前网络区（tenant），请先登录账号')
-    }
-    await localHttp.post('/config/active', {
-      tenant,
-      node: id,
-      setup_only: true
-    }, { timeout: 60000 })
-    toast(true, `已选择节点 ${id}`)
-    await refreshSession()
+    toast(true, `已识别本机节点「${matchedNode.value.node_name || matchedNode.value.node_id}」，正在恢复配置…`)
+    await activateAndConnect(matchedNode.value.node_id)
   } catch (e) {
     toast(false, e instanceof Error ? e.message : String(e))
+  } finally {
+    busy.value = false
+  }
+}
+
+function switchToManualNewMachine() {
+  forceManualSelect.value = true
+  matchedNode.value = null
+}
+
+function chooseCreateFromConflict() {
+  cloneConflictOpen.value = false
+  forceManualSelect.value = true
+  matchedNode.value = null
+}
+
+async function takeoverConflictNode() {
+  cloneConflictOpen.value = false
+  await restoreMatchedNode()
+}
+
+async function onBindPrecreated(node: MachineCandidateNode) {
+  busy.value = true
+  try {
+    const res = await localHttp.post('/wizard/bind-machine', {
+      node_id: node.node_id,
+      force: false
+    }, { timeout: 60000 })
+    const data = (res.data as { data?: { tenant_id?: string } })?.data
+    toast(true, `已将节点「${node.node_name || node.node_id}」绑定到本机`)
+    await activateAndConnect(node.node_id, data?.tenant_id)
+  } catch (e) {
+    toast(false, e instanceof Error ? e.message : String(e))
+  } finally {
+    busy.value = false
+  }
+}
+
+function openMigrationConfirm(node: MachineCandidateNode) {
+  migrateTarget.value = node
+  migrateDialogOpen.value = true
+}
+
+async function confirmMigration() {
+  if (!migrateTarget.value) return
+  const target = migrateTarget.value
+  busy.value = true
+  try {
+    const res = await localHttp.post('/wizard/bind-machine', {
+      node_id: target.node_id,
+      force: true
+    }, { timeout: 60000 })
+    const data = (res.data as { data?: { tenant_id?: string } })?.data
+    migrateDialogOpen.value = false
+    toast(true, `已将节点「${target.node_name || target.node_id}」迁移到本机`)
+    await activateAndConnect(target.node_id, data?.tenant_id)
+  } catch (e) {
+    toast(false, e instanceof Error ? e.message : String(e))
+  } finally {
+    busy.value = false
+  }
+}
+
+async function onAutoCreateAndConnect() {
+  const name = newNodeName.value.trim()
+  if (!name) return
+  busy.value = true
+  try {
+    const res = await localHttp.post('/wizard/auto-create', {
+      node_name: name,
+      vpn_type: 'gnb'
+    }, { timeout: 60000 })
+    const data = (res.data as { data?: { tenant_id?: string; node?: { node_id?: string | number; node_ip?: string } } })?.data
+    const nodeId = String(data?.node?.node_id ?? '')
+    if (!nodeId) {
+      throw new Error('云端未返回新建节点 ID')
+    }
+    const vipText = data?.node?.node_ip ? `（${data.node.node_ip}）` : ''
+    toast(true, `节点「${name}」${vipText}已创建，正在接入本机…`)
+    await activateAndConnect(nodeId, data?.tenant_id)
+  } catch (e) {
+    toast(false, e instanceof LocalApiError ? e.message : (e instanceof Error ? e.message : String(e)))
   } finally {
     busy.value = false
   }
@@ -345,19 +669,11 @@ function onStart() {
 }
 
 onMounted(async () => {
-  refreshSession()
+  await refreshSession()
   await store.refreshAll().catch(() => undefined)
-  // 探一次云端：会话失效（401/need_login）就直接落登录步
-  try {
-    const { listCloudNodes } = await import('../../services/local/localApi')
-    await listCloudNodes()
-    await loadNodes()
-  } catch (e) {
-    const { LocalApiError } = await import('../../services/local/localApi')
-    if (e instanceof LocalApiError && e.needLogin) {
-      store.error = e
-      step.value = 2
-    }
+  if (logged.value) {
+    step.value = 3
+    await resolveMachine()
   }
 })
 </script>
@@ -366,6 +682,20 @@ onMounted(async () => {
 .choice-btn {
   min-height: 88px;
   justify-content: flex-start;
+}
+.option-panel {
+  padding: 16px;
+  border: 1px solid var(--line, var(--color-border, #e5e7eb));
+  border-radius: 10px;
+}
+.option-panel--primary {
+  border-color: var(--q-primary, #1976d2);
+  background: rgba(25, 118, 210, 0.03);
+}
+.group-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-secondary, #6b7280);
 }
 .node-row {
   display: flex;
