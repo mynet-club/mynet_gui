@@ -118,19 +118,26 @@ export const useAuthStore = defineStore('auth', () => {
             }
           }
           
-          // 应用语言设置
-          if (user.value.preferences.language) {
-            LocalStorage.set('app-locale', user.value.preferences.language)
-            debug.log('🔧 [AUTH] Applied user language from server:', user.value.preferences.language)
-            
-            // 立即应用语言
-            try {
-              const { setLocale } = await import('../boot/i18n')
-              await setLocale(user.value.preferences.language as 'zh-CN' | 'en-US')
-              debug.log('🌐 [AUTH] Language applied immediately:', user.value.preferences.language)
-            } catch (error) {
-              debug.error('🌐 [AUTH] Failed to apply language:', error)
+          // 应用语言设置：若用户在登录/注册页显式切过语言，优先保留并回写服务端；
+          // 否则按服务端偏好同步本地。
+          try {
+            const { setLocale, getStoredLocale, markLocalePendingSync, LOCALE_PENDING_SYNC_KEY } = await import('../boot/i18n')
+            const hasPendingLocalLocale = typeof localStorage !== 'undefined' && localStorage.getItem(LOCALE_PENDING_SYNC_KEY) === '1'
+            const serverLang = user.value.preferences.language
+            if (hasPendingLocalLocale) {
+              const localLang = getStoredLocale()
+              setLocale(localLang)
+              if (localLang !== serverLang) {
+                await apiService.updateUserProfile({ language: localLang })
+              }
+              markLocalePendingSync(false)
+              debug.log('🌐 [AUTH] Synced pending login-page language to server:', localLang)
+            } else if (serverLang === 'zh-CN' || serverLang === 'en-US') {
+              setLocale(serverLang)
+              debug.log('🌐 [AUTH] Language applied from server:', serverLang)
             }
+          } catch (error) {
+            debug.error('🌐 [AUTH] Failed to apply/sync language:', error)
           }
           
           // 应用时区设置

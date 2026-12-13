@@ -3,9 +3,18 @@ import debug from 'src/utils/debug'
 import { LocalStorage } from 'quasar'
 import { tokenManager } from '../utils/tokenManager'
 
-// 获取当前语言
-const getCurrentLanguage = () => {
-  return LocalStorage.getItem('app-locale') || 'en-US'
+// 获取当前语言（与 boot/i18n.ts getStoredLocale 保持同口径，避免循环依赖）
+const getCurrentLanguage = (): 'zh-CN' | 'en-US' => {
+  const stored = LocalStorage.getItem('app-locale')
+  if (stored === 'zh-CN' || stored === 'en-US') {
+    return stored
+  }
+  if (typeof navigator !== 'undefined' && typeof navigator.language === 'string') {
+    if (navigator.language.toLowerCase().startsWith('zh')) {
+      return 'zh-CN'
+    }
+  }
+  return 'en-US'
 }
 
 // 配置 API 基础URL - 使用框架约定的 v1 版本

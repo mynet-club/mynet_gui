@@ -428,6 +428,8 @@ async function changeLanguage(newLocale: string) {
       try {
         const { apiService } = await import('../../services/api')
         await apiService.updateUserProfile({ language: newLocale })
+        const { markLocalePendingSync } = await import('../../boot/i18n')
+        markLocalePendingSync(false)
       } catch (apiError) {
         debug.warn('🌐 [HeaderUtilityBar] Failed to sync language to server:', apiError)
       }
@@ -490,11 +492,12 @@ let daemonTimer: number | undefined
 
 onMounted(async () => {
   initializeTheme()
-  const savedLocale = (LocalStorage.getItem('app-locale') as string) || 'zh-CN'
+  const { getStoredLocale, setLocale } = await import('../../boot/i18n')
+  const savedLocale = getStoredLocale()
   if (locale.value !== savedLocale) {
-    locale.value = savedLocale
+    setLocale(savedLocale)
   }
-  currentLanguage.value = locale.value
+  currentLanguage.value = savedLocale
 
   await refreshLocalDaemon()
   daemonTimer = window.setInterval(() => {

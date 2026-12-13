@@ -131,12 +131,14 @@ const changeTheme = (theme: string) => {
   setThemeMode(theme)
 }
 
-// 语言切换
-const changeLanguage = (newLocale: string) => {
-  debug.log('🌍 Changing language to:', newLocale)
-  currentLanguage.value = newLocale
-  locale.value = newLocale
-  LocalStorage.set('app-locale', newLocale)
+// 语言切换（统一走 setLocale，并标记登录/注册后回写服务端偏好）
+const changeLanguage = async (newLocale: string) => {
+  const target = (newLocale === 'zh-CN' ? 'zh-CN' : 'en-US') as 'zh-CN' | 'en-US'
+  debug.log('🌍 Changing language to:', target)
+  currentLanguage.value = target
+  const { setLocale, markLocalePendingSync } = await import('../boot/i18n')
+  setLocale(target)
+  markLocalePendingSync(true)
 }
 
 // 监听语言变化
