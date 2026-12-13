@@ -63,6 +63,19 @@ export interface LocalRemoteDesktopResult {
   launched?: boolean
 }
 
+function unwrapShareData<T>(raw: unknown): T | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const rec = raw as Record<string, unknown>
+  if (typeof rec.stdout === 'string') {
+    try {
+      return JSON.parse(rec.stdout) as T
+    } catch {
+      return undefined
+    }
+  }
+  return raw as T
+}
+
 export const peerSessionService = {
   // ===== Cloud Signaling (M3 / M4) =====
 
@@ -121,7 +134,7 @@ export const peerSessionService = {
 
   async getLocalShareConfig(): Promise<LocalShareConfig> {
     const res = await localHttp.get('/share/config')
-    return (res.data as { data?: LocalShareConfig }).data || {
+    return unwrapShareData<LocalShareConfig>((res.data as { data?: unknown }).data) || {
       enabled: false,
       allow_friends: true,
       path: '~/MyNet 共享',
@@ -138,7 +151,7 @@ export const peerSessionService = {
     allow_friends?: boolean
   }): Promise<LocalShareConfig> {
     const res = await localHttp.put('/share/config', payload)
-    return (res.data as { data?: LocalShareConfig }).data as LocalShareConfig
+    return unwrapShareData<LocalShareConfig>((res.data as { data?: unknown }).data) as LocalShareConfig
   },
 
   async toggleLocalShareServe(action: 'start' | 'stop', vip?: string): Promise<LocalShareConfig> {
@@ -146,7 +159,12 @@ export const peerSessionService = {
       action,
       ...(vip ? { vip } : {}),
     })
-    return (res.data as { data?: LocalShareConfig }).data as LocalShareConfig
+    return unwrapShareData<LocalShareConfig>((res.data as { data?: unknown }).data) as LocalShareConfig
+  },
+
+  async openLocalShareDir(): Promise<{ opened?: boolean; path?: string }> {
+    const res = await localHttp.post('/share/open')
+    return unwrapShareData<{ opened?: boolean; path?: string }>((res.data as { data?: unknown }).data) || {}
   },
 
   async mountPeerShare(payload: {

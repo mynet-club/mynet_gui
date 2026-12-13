@@ -186,20 +186,54 @@
             <span>{{ shareConfig.guidance }}</span>
           </div>
 
-          <div class="ex-row" style="gap: 8px">
+          <div v-if="!editingSharePath" class="ex-row" style="gap: 8px">
+            <div
+              class="ex-input ex-mono"
+              style="flex: 1; display: flex; align-items: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #334155; background: #f8fafc"
+              :title="shareConfig.path || sharePathInput || '~/MyNet 共享'"
+            >
+              {{ shareConfig.path || sharePathInput || '~/MyNet 共享' }}
+            </div>
+            <button
+              type="button"
+              class="ex-btn"
+              :disabled="openingShareDir"
+              @click="openLocalShareDir"
+            >
+              {{ openingShareDir ? '打开中...' : '打开目录' }}
+            </button>
+            <button
+              type="button"
+              class="ex-btn"
+              @click="startEditSharePath"
+            >
+              更换共享目录
+            </button>
+          </div>
+
+          <div v-else class="ex-row" style="gap: 8px">
             <input
               v-model="sharePathInput"
               class="ex-input"
               style="flex: 1"
               placeholder="~/MyNet 共享"
+              @keyup.enter="saveShareConfig"
             />
+            <button
+              type="button"
+              class="ex-btn primary"
+              :disabled="savingShareConfig"
+              @click="saveShareConfig"
+            >
+              {{ savingShareConfig ? '保存中...' : '确定' }}
+            </button>
             <button
               type="button"
               class="ex-btn"
               :disabled="savingShareConfig"
-              @click="saveShareConfig"
+              @click="cancelEditSharePath"
             >
-              {{ savingShareConfig ? '保存中...' : '保存目录' }}
+              取消
             </button>
           </div>
 
@@ -1187,6 +1221,36 @@ function clearOutgoingRemoteTimers() {
   }
 }
 
+const editingSharePath = ref(false)
+const openingShareDir = ref(false)
+
+function extractApiError(err: unknown, fallback: string): string {
+  const data = (err as { response?: { data?: { message?: string; data?: { stderr?: string } } } })
+    ?.response?.data
+  return data?.message || data?.data?.stderr || (err instanceof Error ? err.message : fallback)
+}
+
+function startEditSharePath() {
+  sharePathInput.value = shareConfig.value.path || sharePathInput.value || '~/MyNet 共享'
+  editingSharePath.value = true
+}
+
+function cancelEditSharePath() {
+  sharePathInput.value = shareConfig.value.path || sharePathInput.value
+  editingSharePath.value = false
+}
+
+async function openLocalShareDir() {
+  openingShareDir.value = true
+  try {
+    await peerSessionService.openLocalShareDir()
+  } catch (err) {
+    notify(extractApiError(err, '打开共享目录失败'), 'negative')
+  } finally {
+    openingShareDir.value = false
+  }
+}
+
 async function saveShareConfig() {
   savingShareConfig.value = true
   try {
@@ -1199,9 +1263,10 @@ async function saveShareConfig() {
       sharePathInput.value = res.path || sharePathInput.value
       shareAllowFriends.value = res.allow_friends !== false
     }
+    editingSharePath.value = false
     notify('共享目录配置已保存', 'positive')
   } catch (err) {
-    notify(err instanceof Error ? err.message : '保存共享目录配置失败', 'negative')
+    notify(extractApiError(err, '保存共享目录配置失败'), 'negative')
   } finally {
     savingShareConfig.value = false
   }
