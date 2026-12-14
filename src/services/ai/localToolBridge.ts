@@ -56,6 +56,10 @@ export const LOCAL_AI_TOOL_LABELS: Record<string, string> = {
   check_upgrade: '检查本机可用更新',
   set_upgrade_config: '修改本机自动升级策略',
   run_upgrade: '执行本机安全升级（需确认）',
+  get_remote_install_plan: '查询远端 Linux/OpenWrt 安装方案与真实包地址',
+  remote_deploy_node: '通过 MCP 远程安装、免登录认领并可选开启旁路网关',
+  get_gateway_proxy: '查询本机旁路网关代理分流策略',
+  set_gateway_proxy: '配置并应用本机旁路网关代理分流策略',
   search_mynet_kb: '检索本地同步的 MyNet 知识库',
   get_cloud_nodes_summary: '查询云端节点精简列表（只读）',
   get_cloud_node_detail: '查询云端单节点与对端白名单（只读）',
@@ -68,6 +72,74 @@ export const LOCAL_AI_TOOL_LABELS: Record<string, string> = {
 }
 
 export const LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
+  {
+    type: 'function',
+    function: {
+      name: 'get_remote_install_plan',
+      description: '为远端 Linux 或 OpenWrt 节点生成安装、升级或维护方案（只读，实时查询 ctl.mynet.club 返回真实包地址与 SHA256）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          target_os: { type: 'string', enum: ['linux', 'openwrt'] },
+          arch: { type: 'string', description: '如 amd64 / arm64 / mipsel / x86_64 / aarch64' },
+          action: { type: 'string', enum: ['install', 'upgrade', 'maintain'] },
+          channel: { type: 'string', enum: ['stable', 'beta', 'dev'] },
+        },
+        required: ['target_os', 'arch'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'remote_deploy_node',
+      description: '通过本机 MCP 在远端 Linux 主机（SSH）或 OrbStack Ubuntu 虚拟机上自动探测架构、下载并校验安装包、安装 CLI、创建节点并免登录认领、启动隧道并可选开启旁路网关。未传 confirm=true 仅预览，传 confirm=true 才执行。',
+      parameters: {
+        type: 'object',
+        properties: {
+          transport: { type: 'string', enum: ['ssh', 'orb'] },
+          target: { type: 'string', description: 'ssh 时为 user@host，orb 时为虚拟机名' },
+          port: { type: 'integer' },
+          channel: { type: 'string', enum: ['stable', 'beta', 'dev'] },
+          node_id: { type: 'string' },
+          node_name: { type: 'string' },
+          enable_gateway: { type: 'boolean' },
+          exit_node_id: { type: 'string' },
+          region: { type: 'string', enum: ['domestic', 'international'] },
+          policy: { type: 'string', enum: ['blacklist', 'whitelist'] },
+          confirm: { type: 'boolean' },
+        },
+        required: ['transport', 'target'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_gateway_proxy',
+      description: '读取本机旁路网关代理分流策略（role / region / policy / exits / dirty 状态，只读）。',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'set_gateway_proxy',
+      description: '配置并应用本机旁路网关代理分流策略（需要 confirm=true 才会写入并生效）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          enabled: { type: 'boolean' },
+          role: { type: 'string', enum: ['client', 'server', 'both'] },
+          region: { type: 'string', enum: ['domestic', 'international'] },
+          policy: { type: 'string', enum: ['blacklist', 'whitelist'] },
+          exit_node_ids: { type: 'array', items: { type: 'string' } },
+          confirm: { type: 'boolean' },
+        },
+        required: ['enabled'],
+      },
+    },
+  },
   {
     type: 'function',
     function: {
@@ -409,8 +481,20 @@ export function resetCloudToolCacheForTest(): void {
   cloudCallTimestamps = []
 }
 
+async function hasCloudSession(): Promise<boolean> {
+  if (tokenManager.getAccessToken()) return true
+  const res = await tryCallLocalMcpTool('auth_status', {})
+  if (!res) return false
+  try {
+    const parsed = JSON.parse(res.content) as { logged_in?: boolean }
+    return parsed?.logged_in === true
+  } catch {
+    return false
+  }
+}
+
 async function fetchCloudCached(cacheKey: string, fetcher: () => Promise<unknown>): Promise<string> {
-  if (!tokenManager.getAccessToken()) {
+  if (!(await hasCloudSession())) {
     return JSON.stringify({ error: '当前未登录云端账号，请先登录后再查询云端状态' })
   }
 
@@ -472,6 +556,10 @@ const MCP_DELEGATED_LOCAL_TOOLS = new Set<string>([
   'set_local_acceleration',
   'set_local_utc_relay',
   'run_local_repair',
+  'get_remote_install_plan',
+  'remote_deploy_node',
+  'get_gateway_proxy',
+  'set_gateway_proxy',
 ])
 
 let mcpRequestSeq = 1
@@ -544,6 +632,16 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
   }
 
   switch (name) {
+    case 'auth_status': {
+      const loggedIn = await hasCloudSession()
+      return {
+        content: truncateRedacted({
+          logged_in: loggedIn,
+          source: tokenManager.getAccessToken() ? 'browser_token' : 'mynetd_session',
+        }),
+      }
+    }
+
     case 'get_onboarding_status': {
       const [statusObj, nodeStatus] = await Promise.all([
         localGatewayApi.getStatus().catch(() => ({} as Record<string, unknown>)),
@@ -551,7 +649,7 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
       ])
       const localNodeId = String((nodeStatus as Record<string, unknown>).node_id ?? (statusObj as Record<string, unknown>).node_id ?? '').trim()
       const localRunning = Boolean((nodeStatus as Record<string, unknown>).process_up)
-      const loggedIn = Boolean(tokenManager.getAccessToken())
+      const loggedIn = await hasCloudSession()
 
       if (!loggedIn) {
         return {
