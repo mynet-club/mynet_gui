@@ -2,7 +2,8 @@ import { getStoredLocale } from '../utils/locale'
 import axios from 'axios'
 import debug from 'src/utils/debug'
 import { LocalStorage } from 'quasar'
-import { tokenManager } from '../utils/tokenManager'
+import { tokenManager, AUTH_EXPIRED_EVENT } from '../utils/tokenManager'
+import { isLocalMode } from '../config/localMode'
 
 // 配置 API 基础URL - 使用框架约定的 v1 版本
 // 同源相对路径：浏览器永远不接触后端 API 部署地址（2026-10-12 裁定：不暴露）。
@@ -44,9 +45,12 @@ const processQueue = (error: any, token: string | null = null) => {
 api.interceptors.request.use(
   (config) => {
     config.headers.set('Accept-Language', getStoredLocale(), false)
-    const token = tokenManager.getAccessToken()
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`
+    // 本机模式由 mynetd relay 统一注入 credential.json 会话与单飞刷新，浏览器绝不附带可能残留的旧 JWT
+    if (!isLocalMode()) {
+      const token = tokenManager.getAccessToken()
+      if (token) {
+        config.headers.Authorization = `Bearer ${token}`
+      }
     }
 
     // 添加X-Tenant-ID头部（显式带的不覆盖 —— 登录请求要点名目标区，
@@ -84,6 +88,15 @@ api.interceptors.response.use(
     const shouldExclude = excludePaths.some(path => originalRequest.url?.includes(path))
 
     if (error.response?.status === 401 && !originalRequest._retry && !shouldExclude) {
+      // 本机模式由 mynetd relay 负责注入和单飞刷新 token；若仍然 401 说明会话已彻底失效，
+      // 严禁触发浏览器侧 tokenManager.refreshToken() 造成并发刷新竞争或误报。
+      if (isLocalMode()) {
+        tokenManager.clearTokens()
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT))
+        }
+        return Promise.reject(error)
+      }
       debug.log('🔧 [API] 401 error received, checking token refresh status:', {
         isRefreshing,
         hasRefreshToken: !!tokenManager.getRefreshToken(),

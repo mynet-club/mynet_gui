@@ -266,6 +266,7 @@ import ByokConfigDialog from './ByokConfigDialog.vue'
 import { useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
+import { useAuthStore } from '../../stores/auth'
 import { askUserAi, resolveTenantSlug, streamUserAiChat, shouldFallback, type ChatMessage, type ChatToolTrace } from '../../services/ai/userAiChat'
 import { tokenManager } from '../../utils/tokenManager'
 import { extractActionIds, stripActionMarkers } from '../../services/ai/actionMarkers'
@@ -356,7 +357,8 @@ const open = computed({
 const title = computed(() => props.titleOverride || t('ai.title'))
 const subtitle = computed(() => props.subtitleOverride || t('ai.subtitle'))
 
-const loggedIn = computed(() => Boolean(tokenManager.getAccessToken()))
+const authStore = useAuthStore()
+const loggedIn = computed(() => authStore.isAuthenticated || Boolean(tokenManager.getAccessToken()))
 const byokConfigOpen = ref(false)
 
 const messages = ref<UiMessage[]>([])

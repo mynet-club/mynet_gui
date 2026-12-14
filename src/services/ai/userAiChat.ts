@@ -20,6 +20,7 @@
  * 定位租户），按 tenant_id 从 `/tenants` 反查并做短缓存。
  */
 import { LocalStorage } from 'quasar'
+import { isLocalMode } from '../../config/localMode'
 import { api } from '../api'
 import { tokenManager } from '../../utils/tokenManager'
 import { DataStreamParser, type AiStreamEvent } from './dataStreamParser'
@@ -59,7 +60,15 @@ export function streamBaseUrl(): string {
   return `${apiRoot.replace(/\/+$/, '')}${DEFAULT_STREAM_PATH}`
 }
 
+function inLocalBrowserMode(): boolean {
+  return typeof window !== 'undefined' && isLocalMode()
+}
+
 export function chatEndpoint(): string {
+  if (inLocalBrowserMode()) {
+    const localBase = (import.meta.env.VITE_LOCAL_API_BASE as string | undefined)?.trim().replace(/\/+$/, '') ?? ''
+    return `${localBase}/api/v1/relay?path=${encodeURIComponent('/ai-stream/chat')}`
+  }
   return `${streamBaseUrl()}/chat`
 }
 
@@ -96,7 +105,7 @@ export async function streamUserAiChat(options: {
   signal?: AbortSignal
   onEvent?: (event: AiStreamEvent) => void
 }): Promise<StreamChatResult> {
-  const token = tokenManager.getAccessToken()
+  const token = inLocalBrowserMode() ? null : tokenManager.getAccessToken()
   const tenantId = currentTenantId()
 
   const headers: Record<string, string> = {
