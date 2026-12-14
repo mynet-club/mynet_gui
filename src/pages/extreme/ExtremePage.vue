@@ -68,7 +68,7 @@
             <span class="ex-dot" :class="deviceDotClass(dev)" />
           </button>
           <div v-if="!loading && sortedDevices.length === 0" class="ex-hint" style="padding: 6px 4px">
-            未检测到节点，请先完成节点初始化或点击“+ 添加设备”
+            未检测到节点，请先在右侧完成节点初始化或点击“+ 添加设备”
           </div>
         </div>
       </div>
@@ -89,8 +89,17 @@
 
     <!-- 右侧主详情区（无顶部 Tab，随左侧选中设备切换本机 / 对端视图） -->
     <main class="ex-main">
+      <!-- 未初始化本机节点时，直接在 Lite / 极致版内嵌初始化向导，不跳转到专业版布局 -->
+      <div v-if="needsOnboarding" style="padding: 8px 0">
+        <div class="ex-banner-warn" style="margin-bottom: 12px">
+          <span>尚未检测到本机节点，请在此完成初始化（自动识别旧设备 / 选择已有节点 / 一键创建新节点）。</span>
+          <button type="button" class="ex-btn primary" @click="refreshAll">完成后刷新</button>
+        </div>
+        <LocalOnboardingPage />
+      </div>
+
       <!-- 未登录云端时的温和提示（不阻塞本机节点与本机分流操作） -->
-      <div v-if="cloudAuthMissing" class="ex-banner-warn">
+      <div v-else-if="cloudAuthMissing" class="ex-banner-warn">
         <span>当前仅展示本机节点与已组网对端；登录云端账号后可同步全部自有设备并使用好友配对码。</span>
         <button type="button" class="ex-btn" @click="goCloudLogin">去登录</button>
       </div>
@@ -716,6 +725,7 @@ import { isLocalMode } from '../../config/localMode'
 
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import LocalOnboardingPage from '../local/LocalOnboardingPage.vue'
 import { useQuasar } from 'quasar'
 import { nodeService } from '../../services/node/nodeService'
 import { routesService } from '../../services/route/routesService'
@@ -849,6 +859,9 @@ const sortedDevices = computed(() => {
 })
 const localDevice = computed(
   () => sortedDevices.value.find((d) => d.isLocal) || sortedDevices.value[0] || null
+)
+const needsOnboarding = computed(
+  () => !loading.value && isLocalMode() && !localNodeId.value && !localDevice.value
 )
 const selectedDevice = computed(
   () => devices.value.find((d) => d.id === selectedId.value) || localDevice.value

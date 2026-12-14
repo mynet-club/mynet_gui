@@ -28,11 +28,11 @@ debug.log('Messages zh-CN keys:', Object.keys(messages['zh-CN']))
 const initialLocale = getStoredLocale()
 debug.log('Initial locale:', initialLocale)
 
-// 创建稳定的翻译函数
+// 创建稳定的翻译函数（读取响应式 i18n.global.locale.value，切换语言时触发视图重渲染）
 const createStableTranslator = () => {
   return (key: string, params?: Record<string, any>): string => {
     const keys = key.split('.')
-    const currentLocale = getStoredLocale()
+    const currentLocale = (i18n.global.locale.value || getStoredLocale()) as 'zh-CN' | 'en-US'
     let value: any = messages[currentLocale] || messages['zh-CN']
     
     for (const k of keys) {
