@@ -440,7 +440,7 @@ export function useNodes() {
 
   return {
     // 状态
-    nodes: readonly(nodes),
+    nodes: computed(() => nodes.value),
     loading: readonly(loading),
     creating: readonly(creating),
     deleting: readonly(deleting),

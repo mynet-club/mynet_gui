@@ -221,17 +221,6 @@ const initCharts = async () => {
     return
   }
   
-  // 检查数据是否为实时快照（所有时间相同）
-  if (props.connectionHistory.length > 1) {
-    const first = props.connectionHistory[0]
-    const last = props.connectionHistory[props.connectionHistory.length - 1]
-    if (first && last) {
-      const firstTime = new Date(first.snapshot_at).getTime()
-      const lastTime = new Date(last.snapshot_at).getTime()
-      void (Math.abs(lastTime - firstTime) / 1000 / 60)
-    }
-  }
-  
   // 应用智能填充
   const filledHistory = fillMissingDataPoints([...props.connectionHistory].reverse())
   

@@ -1,9 +1,10 @@
 import { fileURLToPath, URL } from 'node:url'
-import { defineConfig } from 'vitest/config'
+import vue from '@vitejs/plugin-vue'
 
 // 本仓首个 vitest 套件（M0「单元测试可运行」）的落地配置。
 // 只收 src 下的 *.test.ts / *.spec.ts：避免把 dist/、.quasar/ 里的构建产物当用例。
-export default defineConfig({
+export default {
+  plugins: [vue()],
   resolve: {
     alias: {
       // 源码里有 `import ... from 'src/utils/debug'` 这种 root 相对写法
@@ -17,4 +18,4 @@ export default defineConfig({
     include: ['src/**/*.{test,spec}.ts'],
     exclude: ['node_modules/**', 'dist/**', '.quasar/**']
   }
-})
+}

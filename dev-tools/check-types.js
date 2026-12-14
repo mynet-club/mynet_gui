@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
-const BASELINE_FILE = path.join(HERE, 'typecheck-baseline.json')
+const BASELINE_FILE = process.env.TYPECHECK_BASELINE_FILE || path.join(HERE, 'typecheck-baseline.json')
 // 与 IDE / quasar 用的是同一份配置：根 tsconfig.json 只做 `extends: ./.quasar/tsconfig.json`
 const TSCONFIG = 'tsconfig.json'
 
@@ -58,7 +58,7 @@ function runVueTsc () {
   const stderr = result.stderr ?? ''
   const lines = stdout.split('\n').filter((l) => ERROR_LINE.test(l))
 
-  if (result.status !== 0 && lines.length === 0 && ! /error TS\d+/.test(stdout + stderr)) {
+  if (result.status !== 0 && lines.length === 0) {
     const tail = (stdout + stderr).trim().split('\n').slice(-8).join('\n')
     fail(
       `vue-tsc 退出码 ${result.status}，但一行 \`error TS\` 都没解析到 —— ` +
@@ -83,15 +83,46 @@ function toCounts (parsed) {
   return counts
 }
 
+function validateBaselineShape (json) {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) {
+    fail('基线文件格式无效：根节点必须是 JSON 对象')
+  }
+  if (!Number.isInteger(json.total) || json.total < 0) {
+    fail('基线文件格式无效：total 必须为非负整数')
+  }
+  if (!json.files || typeof json.files !== 'object' || Array.isArray(json.files)) {
+    fail('基线文件格式无效：files 必须为对象映射')
+  }
+  let sum = 0
+  for (const [file, count] of Object.entries(json.files)) {
+    if (!file || typeof file !== 'string') {
+      fail('基线文件格式无效：files 键必须为非空路径字符串')
+    }
+    if (!Number.isInteger(count) || count <= 0) {
+      fail(`基线文件格式无效：${file} 的错误计数必须为正整数`)
+    }
+    sum += count
+  }
+  if (sum !== json.total) {
+    fail(`基线文件格式无效：total (${json.total}) 与逐文件计数之和 (${sum}) 不一致`)
+  }
+  if (json.total === 0 && Object.keys(json.files).length !== 0) {
+    fail('基线文件格式无效：total 为 0 时 files 必须为空对象')
+  }
+  return json
+}
+
 function readBaseline () {
   if (!existsSync(BASELINE_FILE)) {
     fail(`缺基线文件 ${path.relative(ROOT, BASELINE_FILE)} —— 先跑 node dev-tools/check-types.js --update 生成并连同改动一起提交`)
   }
-  const json = JSON.parse(readFileSync(BASELINE_FILE, 'utf8'))
-  if (!json.files || Object.keys(json.files).length === 0) {
-    fail('基线是空的 —— 空基线等于「没东西可查」，本闸不允许这种形状')
+  let json
+  try {
+    json = JSON.parse(readFileSync(BASELINE_FILE, 'utf8'))
+  } catch (err) {
+    fail(`基线文件 JSON 解析失败：${err.message}`)
   }
-  return json
+  return validateBaselineShape(json)
 }
 
 const { parsed, exitStatus, ms } = runVueTsc()
@@ -138,6 +169,10 @@ if (improvements.length > 0) {
 if (gone.length > 0) {
   console.log('  ⚠ 基线里这些文件已不在错误清单中（文件删了或全修完）：')
   gone.forEach((f) => console.log(`      ${f}`))
+}
+
+if (baseline.total === 0 && exitStatus !== 0 && total === 0) {
+  fail(`零基线下 vue-tsc 退出码为 ${exitStatus}，拒绝放行`)
 }
 
 if (regressions.length > 0) {

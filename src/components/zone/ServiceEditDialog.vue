@@ -72,7 +72,7 @@
 
       <!-- 视图 A：服务编辑表单 -->
       <div v-else class="svc-modal__body">
-        <q-form @submit="handleSubmit" class="q-gutter-md">
+        <q-form ref="formRef" @submit="handleSubmit" class="q-gutter-md">
           <q-input
             v-model="formData.service_name"
             :label="$t('zoneServices.form.serviceName')"
@@ -80,7 +80,7 @@
             outlined
             :hint="formData.service_name ? '' : $t('zoneServices.form.serviceNameRequired')"
             lazy-rules
-            :rules="[val => !!val || '']"
+            :rules="[val => !!String(val || '').trim() || $t('zoneServices.form.serviceNameRequired')]"
           />
 
           <div class="row q-col-gutter-sm">
@@ -93,6 +93,8 @@
                 outlined
                 emit-value
                 map-options
+                lazy-rules
+                :rules="[val => !!val || $t('zoneServices.form.serviceType')]"
                 @update:model-value="handleServiceTypeChange"
               />
             </div>
@@ -105,6 +107,8 @@
                 outlined
                 emit-value
                 map-options
+                lazy-rules
+                :rules="[val => !!val || $t('zoneServices.form.serviceProtocol')]"
               />
             </div>
           </div>
@@ -182,7 +186,6 @@
               <template v-if="formData.service_auth_required">
                 <q-radio v-model="formData.service_auth_type" dense val="bearer" :label="$t('zoneServices.form.authTypes.bearer')" />
                 <q-radio v-model="formData.service_auth_type" dense val="basic" :label="$t('zoneServices.form.authTypes.basic')" />
-                <q-radio v-model="formData.service_auth_type" dense val="password" :label="$t('zoneServices.form.authTypes.password')" />
               </template>
             </div>
             <div v-if="formData.bind_mode === 'public'" class="text-caption text-warning q-mt-xs">
@@ -212,7 +215,7 @@
           />
 
           <q-input
-            v-if="formData.service_auth_required && (formData.service_auth_type === 'basic' || String(formData.service_auth_type) === 'password')"
+            v-if="formData.service_auth_required && formData.service_auth_type === 'basic'"
             v-model="formData.service_auth_password"
             :label="$t('zoneServices.form.authPassword')"
             :type="showPassword ? 'text' : 'password'"
@@ -269,7 +272,14 @@ import { useI18n } from 'vue-i18n'
 import debug from 'src/utils/debug'
 import { useZoneServices } from '../../composables/useZoneServices'
 import { useNodes } from '../../composables/useNodes'
-import type { ZoneService, CreateZoneServiceRequest, UpdateZoneServiceRequest, ServiceType, BindMode } from '../../types/zoneService'
+import type { ZoneService, UpdateZoneServiceRequest, BindMode } from '../../types/zoneService'
+import {
+  applyServiceTypeSelection,
+  buildEditServiceFormData,
+  createDefaultServiceFormData,
+  validateAndBuildServicePayload,
+  type ServiceEditFormData,
+} from './serviceEditHelpers'
 
 interface Props {
   modelValue: boolean
@@ -298,29 +308,10 @@ const showToken = ref(false)
 const showPassword = ref(false)
 const loadingNodes = ref(false)
 const showNodeSelector = ref(false)
+const formRef = ref<{ validate: () => Promise<boolean> } | null>(null)
 const ipAddressInput = ref<any>(null)
 
-const formData = ref<CreateZoneServiceRequest & {
-  service_id?: number
-  service_address?: string
-  node_id?: string | number
-  bind_mode?: BindMode
-  service_auth_username?: string
-  service_auth_password?: string
-}>({
-  service_name: '',
-  service_type: 'netbridge',
-  service_description: '',
-  service_address: '',
-  service_port: 9000,
-  service_protocol: 'http',
-  service_auth_required: false,
-  service_auth_type: 'none',
-  service_auth_token: '',
-  bind_mode: 'direct',
-  service_auth_username: '',
-  service_auth_password: ''
-})
+const formData = ref<ServiceEditFormData>(createDefaultServiceFormData())
 
 const selectedNode = computed(() => {
   if (!formData.value.node_id) return null
@@ -427,13 +418,7 @@ const loadNodeList = async () => {
 }
 
 const handleServiceTypeChange = (serviceType: string) => {
-  if (!serviceType) return
-  formData.value.service_type = serviceType as ServiceType
-  const typeConfig = serviceTypes.value.find(t => t.key === serviceType)
-  if (typeConfig) {
-    formData.value.service_port = typeConfig.defaultPort
-    formData.value.service_protocol = typeConfig.defaultProtocol
-  }
+  applyServiceTypeSelection(formData.value, serviceType, serviceTypes.value)
 }
 
 const selectNodeAndClose = (node: any) => {
@@ -490,42 +475,9 @@ watch(() => props.modelValue, (show) => {
   if (show) {
     showNodeSelector.value = false
     loadNodeList()
-    if (props.service) {
-      const serviceConfig = (props.service as any).service_config || {}
-      const authConfig = serviceConfig.auth || {}
-      const bindConfig = serviceConfig.bind || {}
-      formData.value = {
-        service_id: parseInt(props.service.service_id as any) || 0,
-        service_name: props.service.service_name,
-        service_type: props.service.service_type,
-        service_description: props.service.service_description || '',
-        service_address: props.service.service_address,
-        service_port: props.service.service_port,
-        service_protocol: props.service.service_protocol,
-        service_auth_required: authConfig.required || false,
-        service_auth_type: authConfig.type || 'bearer',
-        service_auth_token: authConfig.token || '',
-        node_id: (props.service as any).node_id || undefined,
-        bind_mode: (bindConfig.mode || (props.service as any).bind_mode || 'direct') as BindMode,
-        service_auth_username: authConfig.username || '',
-        service_auth_password: authConfig.password || ''
-      }
-    } else {
-      formData.value = {
-        service_name: '',
-        service_type: 'netbridge',
-        service_description: '',
-        service_address: '',
-        service_port: 9000,
-        service_protocol: 'http',
-        service_auth_required: false,
-        service_auth_type: 'bearer',
-        service_auth_token: '',
-        bind_mode: 'direct',
-        service_auth_username: '',
-        service_auth_password: ''
-      }
-    }
+    formData.value = props.service
+      ? buildEditServiceFormData(props.service)
+      : createDefaultServiceFormData()
     showToken.value = false
     showPassword.value = false
   }
@@ -535,10 +487,12 @@ const handleSubmit = async () => {
   if (formData.value.bind_mode === 'public' && !formData.value.service_auth_required) {
     formData.value.service_auth_required = true
   }
-  const portNumber = parseInt(formData.value.service_port as any)
-  if (isNaN(portNumber) || portNumber < 1 || portNumber > 65535) return
-
-  const submitData = { ...formData.value, service_port: portNumber }
+  if (formRef.value) {
+    const valid = await formRef.value.validate()
+    if (!valid) return
+  }
+  const submitData = validateAndBuildServicePayload(formData.value)
+  if (!submitData) return
   if (isEdit.value && props.service) {
     const updateData: UpdateZoneServiceRequest & {
       node_id?: string | number

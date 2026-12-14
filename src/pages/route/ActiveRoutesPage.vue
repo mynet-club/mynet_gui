@@ -287,14 +287,14 @@
                 class="dialog-pill"
                 :class="peerDetailDialog.peer.link_status === 1 ? 'dialog-pill--ok' : 'dialog-pill--muted'"
               >
-                {{ peerDetailDialog.peer.link_status === 1 ? '在线可互通' : '未连接' }}
+                {{ getTopologyLinkStatusLabel(peerDetailDialog.peer) }}
               </span>
             </div>
             <div class="dialog-kv">
               <span class="dialog-kv__label">互通方式</span>
               <span class="dialog-kv__val">{{ formatDialogConnType(peerDetailDialog.peer.conn_type) }}</span>
             </div>
-            <div v-if="peerDetailDialog.peer.latency" class="dialog-kv">
+            <div v-if="isTopologyLinkOnline(peerDetailDialog.peer) && peerDetailDialog.peer.latency != null" class="dialog-kv">
               <span class="dialog-kv__label">延迟</span>
               <span class="dialog-kv__val mono">{{ peerDetailDialog.peer.latency.toFixed(1) }} ms</span>
             </div>
@@ -333,6 +333,7 @@
 </template>
 
 <script setup lang="ts">
+import { getTopologyLinkStatusLabel, isTopologyLinkOnline } from '../../components/route/topologyHelpers'
 import { notifyError } from 'src/composables/useNotify'
 import { errorMessage as displayError, feedback } from 'src/utils/feedback'
 import { computed, onMounted, ref, watch } from 'vue'
@@ -519,26 +520,21 @@ const fetchNodeConnections = async (nodeId: string) => {
       })
     }
 
-    const sourceNodeObj = myNodes.value.find((n) => n.id === nodeId)
-    const sourceOnline = Boolean(sourceNodeObj?.online)
-
     const fallbackSummaries: NodeSummary[] = configuredPeerNodes
       .filter((n) => !seenPeerIds.has(n.id))
-      .map((n) => {
-        const bothOnline = sourceOnline && n.online
-        return {
-          peer_id: Number(n.id),
-          node_name: n.name,
-          user_name: '我的设备',
-          node_status: n.nodeStatus as any,
-          link_status: (bothOnline ? 1 : 0) as any,
-          conn_type: bothOnline ? (isAutoMesh ? 'auto_mesh' : 'explicit_mesh') : 'offline',
-          virtual_ip: n.ip,
-          lan_ips: [],
-          ip_addresses: [],
-          node_id: Number(nodeId)
-        }
-      })
+      .map((n) => ({
+        peer_id: Number(n.id),
+        node_name: n.name,
+        user_name: '我的设备',
+        node_status: n.nodeStatus as NodeSummary['node_status'],
+        // 无实时监控快照证据时，绝不把双方节点在线当作链路已建立
+        link_status: 0 as NodeSummary['link_status'],
+        conn_type: 'unknown',
+        virtual_ip: n.ip,
+        lan_ips: [],
+        ip_addresses: [],
+        node_id: Number(nodeId)
+      }))
 
     nodeRoutesList.value = [...monitorSummaries, ...fallbackSummaries]
   } catch (error: any) {
@@ -646,9 +642,10 @@ const formatDialogConnType = (connType?: string): string => {
     explicit_mesh: '同账号显式互通',
     friend_route: '跨账号好友直连',
     relay: '中继转发',
+    unknown: '未知（暂无实时监控数据）',
     offline: '当前未连接'
   }
-  return (connType && map[connType]) || connType || '未连接'
+  return (connType && map[connType]) || connType || '未知'
 }
 
 const copyText = async (text: string, msg: string) => {

@@ -122,8 +122,8 @@ export const useAuthStore = defineStore('auth', () => {
           // 应用语言设置：若用户在登录/注册页显式切过语言，优先保留并回写服务端；
           // 否则按服务端偏好同步本地。
           try {
-            const { setLocale, markLocalePendingSync, LOCALE_PENDING_SYNC_KEY } = await import('../boot/i18n')
-            const hasPendingLocalLocale = typeof localStorage !== 'undefined' && localStorage.getItem(LOCALE_PENDING_SYNC_KEY) === '1'
+            const { setLocale, markLocalePendingSync, isLocalePendingSync } = await import('../boot/i18n')
+            const hasPendingLocalLocale = isLocalePendingSync()
             const serverLang = user.value.preferences.language
             if (hasPendingLocalLocale) {
               const localLang = getStoredLocale()

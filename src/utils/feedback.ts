@@ -17,13 +17,15 @@ export function errorMessage(error: unknown, fallback = feedback('failed')): str
   const e = error as {
     needLogin?: boolean
     code?: string
+    status?: number
     request?: unknown
     response?: { status?: number; data?: { message?: unknown; error?: unknown; errors?: unknown } }
   } | null
   if (e?.needLogin) return feedback('loginRequired')
   if (e?.code === 'ECONNABORTED' || e?.code === 'ETIMEDOUT') return feedback('timeout')
   if (e?.request && !e.response) return feedback('offline')
-  const { status, data } = e?.response || {}
+  const status = e?.response?.status ?? (typeof e?.status === 'number' ? e.status : undefined)
+  const data = e?.response?.data
   if (status === 429) return feedback('limited')
   if (status && status >= 500) return feedback('server')
   const validation = data?.errors && typeof data.errors === 'object'

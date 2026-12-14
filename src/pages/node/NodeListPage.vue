@@ -376,34 +376,46 @@ const loadAllNodesDeviceInfo = async (force = false) => {
 
 const allMergedNodes = computed<Node[]>(() => {
   return [...(nodes.value || [])].map((node): Node => {
+    const baseLocalIps = Array.isArray(node.local_ips) ? [...node.local_ips] : node.local_ips
+    const baseNode: Node = {
+      ...node,
+      ...(baseLocalIps !== undefined ? { local_ips: baseLocalIps } : {}),
+      ...(node.stats ? { stats: { ...node.stats } } : {})
+    }
     const deviceInfo = nodeDeviceInfo.value[node.node_id]
-    return deviceInfo
-      ? {
-          ...node,
-          os_name: deviceInfo.os_name || node.os_name,
-          os_version: deviceInfo.os_version || node.os_version,
-          kernel_version: deviceInfo.kernel_version || node.kernel_version,
-          architecture: deviceInfo.architecture || node.architecture,
-          cpu_arch: deviceInfo.cpu_arch || node.cpu_arch,
-          system_arch: deviceInfo.system_arch || node.system_arch,
-          cpu_model: deviceInfo.cpu_model || node.cpu_model,
-          cpu_cores: deviceInfo.cpu_cores || node.cpu_cores,
-          memory_total_mb: deviceInfo.memory_total_mb || node.memory_total_mb,
-          public_ip: deviceInfo.public_ip || node.public_ip,
-          local_ips: deviceInfo.local_ips || node.local_ips,
-          lan_ips: deviceInfo.lan_ips || node.lan_ips,
-          endpoint_ip: deviceInfo.endpoint_ip || node.endpoint_ip,
-          endpoint_port: deviceInfo.endpoint_port || node.endpoint_port,
-          mynetd_version: deviceInfo.mynetd_version || node.mynetd_version,
-          mynetd_commit: deviceInfo.mynetd_commit || node.mynetd_commit,
-          gnb_version: deviceInfo.gnb_version || node.gnb_version,
-          latency: deviceInfo.latency || node.latency,
-          stats: {
-            ...node.stats,
-            latency: deviceInfo.latency || node.stats?.latency
-          }
-        } as Node
-      : ({ ...node } as Node)
+    if (!deviceInfo) {
+      return baseNode
+    }
+    const mergedLocalIps = deviceInfo.local_ips
+      ? (Array.isArray(deviceInfo.local_ips) ? [...deviceInfo.local_ips] : deviceInfo.local_ips)
+      : baseLocalIps
+    const mergedLatency = deviceInfo.latency ?? baseNode.latency
+    const mergedStatsLatency = deviceInfo.latency ?? baseNode.stats?.latency
+    return {
+      ...baseNode,
+      ...(deviceInfo.os_name ? { os_name: deviceInfo.os_name } : {}),
+      ...(deviceInfo.os_version ? { os_version: deviceInfo.os_version } : {}),
+      ...(deviceInfo.kernel_version ? { kernel_version: deviceInfo.kernel_version } : {}),
+      ...(deviceInfo.architecture ? { architecture: deviceInfo.architecture } : {}),
+      ...(deviceInfo.cpu_arch ? { cpu_arch: deviceInfo.cpu_arch } : {}),
+      ...(deviceInfo.system_arch ? { system_arch: deviceInfo.system_arch } : {}),
+      ...(deviceInfo.cpu_model ? { cpu_model: deviceInfo.cpu_model } : {}),
+      ...(deviceInfo.cpu_cores !== undefined ? { cpu_cores: deviceInfo.cpu_cores } : {}),
+      ...(deviceInfo.memory_total_mb !== undefined ? { memory_total_mb: deviceInfo.memory_total_mb } : {}),
+      ...(deviceInfo.public_ip ? { public_ip: deviceInfo.public_ip } : {}),
+      ...(mergedLocalIps !== undefined ? { local_ips: mergedLocalIps } : {}),
+      ...(deviceInfo.lan_ips ? { lan_ips: deviceInfo.lan_ips } : {}),
+      ...(deviceInfo.endpoint_ip ? { endpoint_ip: deviceInfo.endpoint_ip } : {}),
+      ...(deviceInfo.endpoint_port !== undefined ? { endpoint_port: deviceInfo.endpoint_port } : {}),
+      ...(deviceInfo.mynetd_version ? { mynetd_version: deviceInfo.mynetd_version } : {}),
+      ...(deviceInfo.mynetd_commit ? { mynetd_commit: deviceInfo.mynetd_commit } : {}),
+      ...(deviceInfo.gnb_version ? { gnb_version: deviceInfo.gnb_version } : {}),
+      ...(mergedLatency !== undefined ? { latency: mergedLatency } : {}),
+      stats: {
+        ...baseNode.stats,
+        ...(mergedStatsLatency !== undefined ? { latency: mergedStatsLatency } : {})
+      }
+    }
   })
 })
 
@@ -538,7 +550,7 @@ function getTransportBadge(node: Node): { label: string; cls: string } | null {
 
 function getLatencyText(node: Node): string {
   const val = node.stats?.latency ?? node.latency
-  if (val !== undefined && val !== null && Number(val) > 0) {
+  if (val !== undefined && val !== null && Number.isFinite(Number(val)) && Number(val) >= 0) {
     return `${val} ms`
   }
   return ''

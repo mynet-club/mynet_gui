@@ -26,8 +26,8 @@ export function useRoutes() {
   const inFlightConnectionIds = new Set<string>()
   const overview = ref<RouteOverview>({
     active_routes: 0,
+    total_routes: 0,
     pending_connections: 0,
-    connected_nodes: 0,
     total_bandwidth: '0 MB/s'
   })
   
@@ -62,16 +62,18 @@ export function useRoutes() {
       
       debug.log('路由概览原始数据:', response)
       
-      // 根据新的数据结构设置概览统计
+      const totalRoutes = response.statistics?.total_routes ?? 0
+      const activeRouteCount = response.statistics?.active_routes ?? 0
+      // 根据新的数据结构设置概览统计（total_routes 为路由总数，不再误映射为连接节点数）
       overview.value = {
-        active_routes: response.statistics?.active_routes || 0,
+        active_routes: activeRouteCount,
+        total_routes: totalRoutes,
         pending_connections: (response.requests?.pending?.length || 0) + (response.requests?.sent?.length || 0),
-        connected_nodes: response.statistics?.total_routes || 0,
         total_bandwidth: '0 MB/s' // 新API暂时没有带宽数据
       }
       
-      // 设置活跃路由数据（已建立的连接）
-      activeRoutes.value = response.routes || []
+      // /route/data 仅在后端返回 routes 数组时更新，不将缺失字段误当成权威列表
+      activeRoutes.value = Array.isArray(response.routes) ? response.routes : []
       
       // 设置待处理连接数据（incoming）
       pendingConnections.value = response.requests?.pending || []
@@ -227,8 +229,8 @@ export function useRoutes() {
     }
   }
 
-  // 断开路由
-  const disconnectRoute = async (routeId: string) => {
+  // 断开路由（返回布尔值，失败时保持原状态与弹窗）
+  const disconnectRoute = async (routeId: string): Promise<boolean> => {
     try {
       loading.value = true
       const response = await routesService.disconnectRoute(routeId)
@@ -238,12 +240,15 @@ export function useRoutes() {
         activeRoutes.value = activeRoutes.value.filter(r => r.route_id !== routeId)
         // 刷新概览
         await fetchOverview()
+        return true
       } else {
         notify.error(response.message || t('routes.routeDisconnectError'))
+        return false
       }
     } catch (error) {
       debug.error('断开路由失败:', error)
-      notify.error(t('routes.routeDisconnectError'))
+      notify.error(errorMessage(error, t('routes.routeDisconnectError')))
+      return false
     } finally {
       loading.value = false
     }

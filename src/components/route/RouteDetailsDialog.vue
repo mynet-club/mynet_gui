@@ -9,7 +9,7 @@
             <div class="row q-gutter-md">
               <div class="col-12">
                 <div class="text-body2">
-                  <strong>{{ $t('routes.details.routeId') }}:</strong> {{ route.id }}
+                  <strong>{{ $t('routes.details.routeId') }}:</strong> {{ route.route_id }}
                 </div>
               </div>
               <div class="col-12">
@@ -151,6 +151,7 @@ import { ref, onMounted } from 'vue'
 import debug from 'src/utils/debug'
 import { useI18n } from 'vue-i18n'
 import { useRoutes } from '../../composables/useRoutes'
+import { useNotify } from '../../composables/useNotify'
 import type { Route } from '../../types'
 
 interface RouteDetailView extends Route {
@@ -179,6 +180,7 @@ const emit = defineEmits<Emits>()
 
 const { t } = useI18n()
 const { disconnectRoute } = useRoutes()
+const notify = useNotify()
 
 // 获取状态颜色
 const getStatusColor = (status: string | number) => {
@@ -227,10 +229,17 @@ const formatBytes = (bytes: number) => {
 
 // 处理断开连接
 const handleDisconnect = async () => {
-  const targetId = props.route.id ?? props.route.route_id
-  if (targetId === undefined) return
-  await disconnectRoute(String(targetId))
-  emit('close')
+  const { route_id: raw, id } = props.route
+  const routeId = String(raw ?? '').trim()
+  if (!routeId || (typeof raw === 'number' && !Number.isSafeInteger(raw)) ||
+      (id != null && String(id).trim() && String(id).trim() !== routeId)) {
+    notify.error(t('routes.routeDisconnectError'))
+    return
+  }
+  const ok = await disconnectRoute(routeId)
+  if (ok) {
+    emit('close')
+  }
 }
 
 

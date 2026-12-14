@@ -1,5 +1,5 @@
-import { getStoredLocale, LOCALE_STORAGE_KEY } from '../utils/locale'
-export { getStoredLocale, LOCALE_STORAGE_KEY, LOCALE_PENDING_SYNC_KEY, markLocalePendingSync } from '../utils/locale'
+import { getStoredLocale, setStoredLocale } from '../utils/locale'
+export { getStoredLocale, setStoredLocale, LOCALE_STORAGE_KEY, LOCALE_PENDING_SYNC_KEY, markLocalePendingSync, isLocalePendingSync } from '../utils/locale'
 import { boot } from 'quasar/wrappers'
 import { createI18n } from 'vue-i18n'
 import { nextTick } from 'vue'
@@ -75,10 +75,7 @@ const stableTranslator = createStableTranslator()
 export const setLocale = (locale: 'zh-CN' | 'en-US') => {
   debug.log('Switching language to:', locale)
   i18n.global.locale.value = locale
-  
-  if (typeof localStorage !== 'undefined') {
-    localStorage.setItem(LOCALE_STORAGE_KEY, locale)
-  }
+  setStoredLocale(locale)
   
   if (typeof document !== 'undefined') {
     document.documentElement.lang = locale

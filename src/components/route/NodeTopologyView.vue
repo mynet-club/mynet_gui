@@ -45,7 +45,7 @@
                   :y2="conn.y"
                   :stroke="getConnectionColor(conn)"
                   :stroke-width="getConnectionWidth(conn)"
-                  :stroke-dasharray="conn.node_status === NodeStatus.ONLINE ? '0' : '5,5'"
+                  :stroke-dasharray="conn.link_status === LinkStatus.ONLINE ? '0' : '5,5'"
                   :class="['connection-line', { 'highlighted': isConnectionHighlighted(conn), 'dimmed': hoveredNodeId && !isConnectionHighlighted(conn) }]"
                   @mouseenter="showConnectionTooltip(conn, $event)"
                   @mouseleave="hideTooltip"
@@ -58,7 +58,7 @@
                   :d="getRelayPath(conn)"
                   :stroke="getConnectionColor(conn)"
                   :stroke-width="getConnectionWidth(conn)"
-                  :stroke-dasharray="conn.node_status === NodeStatus.ONLINE ? '0' : '5,5'"
+                  :stroke-dasharray="conn.link_status === LinkStatus.ONLINE ? '0' : '5,5'"
                   fill="none"
                   :class="['connection-line', 'relay-line', { 'highlighted': isConnectionHighlighted(conn), 'dimmed': hoveredNodeId && !isConnectionHighlighted(conn) }]"
                   @mouseenter="showConnectionTooltip(conn, $event)"
@@ -246,30 +246,30 @@
             </div>
 
             <!-- 连接线信息 -->
-            <div v-else-if="tooltip.type === 'connection'" class="tooltip-content">
-              <div class="tooltip-title">连接线 → {{ tooltip.data.node_name || tooltip.data.peer_node_name }}</div>
+            <div v-else-if="tooltip.type === 'connection' && tooltip.data" class="tooltip-content">
+              <div class="tooltip-title">连接线 → {{ tooltip.data.node_name }}</div>
               
               <div class="tooltip-row">
                 <span class="tooltip-label">链路状态</span>
                 <q-chip
-                  :color="tooltip.data.online ? 'positive' : 'grey-6'"
+                  :color="isLinkOnline(tooltip.data) ? 'positive' : 'grey-6'"
                   text-color="white"
                   size="sm"
                   dense
-                  :outline="!tooltip.data.online"
+                  :outline="!isLinkOnline(tooltip.data)"
                 >
-                  <q-icon :name="tooltip.data.online ? 'link' : 'link_off'" size="xs" class="q-mr-xs" />
-                  {{ tooltip.data.online ? '在线' : '离线' }}
+                  <q-icon :name="isLinkOnline(tooltip.data) ? 'link' : 'link_off'" size="xs" class="q-mr-xs" />
+                  {{ getLinkStatusLabel(tooltip.data) }}
                 </q-chip>
               </div>
               
               <div class="tooltip-row">
                 <span class="tooltip-label">连接类型</span>
-                <span class="tooltip-value">{{ getConnectionTypeName(tooltip.data.conn_type) }}</span>
+                <span class="tooltip-value">{{ getConnectionTypeName(tooltip.data.conn_type || '') }}</span>
               </div>
               
-              <template v-if="tooltip.data.online">
-                <div class="tooltip-row" v-if="tooltip.data.latency">
+              <template v-if="isLinkOnline(tooltip.data)">
+                <div class="tooltip-row" v-if="tooltip.data.latency !== undefined && tooltip.data.latency !== null">
                   <span class="tooltip-label">延迟</span>
                   <span class="tooltip-value">{{ tooltip.data.latency.toFixed(1) }} ms</span>
                 </div>
@@ -277,8 +277,8 @@
                 <div class="tooltip-row">
                   <span class="tooltip-label">流量</span>
                   <span class="tooltip-value">
-                    ⬇ {{ formatBytes(tooltip.data.rx_bytes || 0) }} / 
-                    ⬆ {{ formatBytes(tooltip.data.tx_bytes || 0) }}
+                    ⬇ {{ formatBytes(tooltip.data.rx_bytes ?? 0) }} /
+                    ⬆ {{ formatBytes(tooltip.data.tx_bytes ?? 0) }}
                   </span>
                 </div>
               </template>
@@ -322,11 +322,11 @@
       </q-card-section>
     </q-card>
 
-    <!-- 节点详情弹窗 -->
+            <!-- 节点详情弹窗 -->
     <q-dialog v-model="showNodeDialog">
       <q-card style="min-width: 450px; max-width: 600px">
         <q-card-section class="row items-center q-pb-none">
-          <div class="text-h6">{{ selectedNode?.node_name || selectedNode?.peer_node_name }}</div>
+          <div class="text-h6">{{ selectedNode?.node_name }}</div>
           <q-space />
           <q-btn icon="close" flat round dense v-close-popup />
         </q-card-section>
@@ -352,11 +352,11 @@
               <div class="col-4 text-grey-7">连接状态:</div>
               <div class="col">
                 <q-chip
-                  :color="selectedNode.online ? 'positive' : 'negative'"
+                  :color="isLinkOnline(selectedNode) ? 'positive' : 'grey-6'"
                   text-color="white"
                   size="sm"
                 >
-                  {{ selectedNode.online ? '在线' : '离线' }}
+                  {{ getLinkStatusLabel(selectedNode) }}
                 </q-chip>
               </div>
             </div>
@@ -380,11 +380,11 @@
             </div>
 
             <!-- 公网 IP -->
-            <div v-if="selectedNode.wanip" class="row items-center">
+            <div v-if="selectedNode.wan_ip" class="row items-center">
               <div class="col-4 text-grey-7">公网 IP:</div>
               <div class="col">
                 <q-chip size="sm" color="secondary" text-color="white">
-                  {{ selectedNode.wanip }}
+                  {{ selectedNode.wan_ip }}
                 </q-chip>
               </div>
             </div>
@@ -406,10 +406,10 @@
               </div>
             </div>
 
-            <q-separator class="q-my-sm" v-if="selectedNode.online" />
+            <q-separator class="q-my-sm" v-if="isLinkOnline(selectedNode)" />
 
-            <!-- 延迟 (仅在线时显示) -->
-            <div v-if="selectedNode.online && selectedNode.latency" class="row items-center">
+            <!-- 延迟 (仅链路在线时显示，保留 0ms) -->
+            <div v-if="isLinkOnline(selectedNode) && selectedNode.latency !== undefined && selectedNode.latency !== null" class="row items-center">
               <div class="col-4 text-grey-7">延迟:</div>
               <div class="col">
                 <span :class="{
@@ -424,16 +424,16 @@
 
             <!-- 最后通信时间 -->
             <div v-if="getLastSeenTime(selectedNode)" class="row items-center">
-              <div class="col-4 text-grey-7">{{ selectedNode.online ? '最后通信' : '最后上线' }}:</div>
-              <div class="col">{{ formatRelativeTime(getLastSeenTime(selectedNode)) }}</div>
+              <div class="col-4 text-grey-7">{{ isLinkOnline(selectedNode) ? '最后通信' : '最后上线' }}:</div>
+              <div class="col">{{ formatRelativeTime(getLastSeenTime(selectedNode)!) }}</div>
             </div>
 
-            <!-- 流量统计 (仅在线时显示) -->
-            <div v-if="selectedNode.online && (selectedNode.rx_bytes || selectedNode.tx_bytes)" class="row items-center">
+            <!-- 流量统计 (仅链路在线时显示) -->
+            <div v-if="isLinkOnline(selectedNode) && (selectedNode.rx_bytes !== undefined || selectedNode.tx_bytes !== undefined)" class="row items-center">
               <div class="col-4 text-grey-7">流量:</div>
               <div class="col">
-                ⬇ {{ formatBytes(selectedNode.rx_bytes || 0) }} / 
-                ⬆ {{ formatBytes(selectedNode.tx_bytes || 0) }}
+                ⬇ {{ formatBytes(selectedNode.rx_bytes ?? 0) }} /
+                ⬆ {{ formatBytes(selectedNode.tx_bytes ?? 0) }}
               </div>
             </div>
 
@@ -466,7 +466,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { formatBytes, formatRelativeTime } from '../../utils/dateFormat'
 import type { NodeSummary } from '../../models/nodeSummary'
-import { NodeStatus, getNodeTopologyDisplay } from '../../models/nodeSummary'
+import { NodeStatus, LinkStatus, getNodeTopologyDisplay } from '../../models/nodeSummary'
 import { 
   getConnectionTypeText, 
   getNodeStatusText, 
@@ -511,29 +511,43 @@ const centerNode = computed(() => ({
   y: svgHeight.value / 2
 }))
 
+import {
+  isTopologyLinkOnline,
+  getTopologyLinkStatusLabel,
+  getTopologyConnectionColor,
+  getTopologyConnectionWidth,
+  getTopologyNodeBorderColor,
+  resetTopologyTooltip,
+  type VisualConnection,
+  type TopologyTooltipState
+} from './topologyHelpers'
+
+const isLinkOnline = isTopologyLinkOnline
+const getLinkStatusLabel = getTopologyLinkStatusLabel
+
 // 选中的节点
-const selectedNode = ref<any>(null)
+const selectedNode = ref<NodeSummary | null>(null)
 const showNodeDialog = ref(false)
 
 // Tooltip 状态
-const tooltip = ref({
+const tooltip = ref<TopologyTooltipState>({
   show: false,
-  type: 'node' as 'node' | 'connection',
+  type: 'node',
   x: 0,
   y: 0,
-  data: null as any
+  data: null
 })
 
 // Topology Display 变量（用于模板中的赋值）
 const topologyDisplay = computed(() =>
-  tooltip.value.type === 'node' ? getNodeTopologyDisplay(tooltip.value.data) : null
+  tooltip.value.type === 'node' && tooltip.value.data ? getNodeTopologyDisplay(tooltip.value.data) : null
 )
 
 // 高亮状态
 const hoveredNodeId = ref<string | null>(null)
 
 // 计算可视化连接（圆形分布）
-const visualConnections = computed(() => {
+const visualConnections = computed<VisualConnection[]>(() => {
   const connections = props.connections
   const count = connections.length
   if (count === 0) return []
@@ -559,36 +573,14 @@ const transformString = computed(() => {
   return `translate(${translateX.value}, ${translateY.value}) scale(${scale.value})`
 })
 
-// 获取连接线颜色 (基于连接状态和类型)
-const getConnectionColor = (conn: any) => {
-  if (!conn.online || conn.conn_type === 'offline') return '#bbb'
-  
-  const connType = conn.conn_type || 'none'
-  if (connType === 'direct_ipv4' || connType === 'direct_ipv6') return '#4caf50'
-  if (connType === 'relay' || connType === 'derp') return '#2196f3'
-  return '#bbb'
-}
+// 获取连接线颜色 (严格基于 link_status 与连接类型)
+const getConnectionColor = (conn: NodeSummary) => getTopologyConnectionColor(conn)
 
-// 获取连接线宽度
-const getConnectionWidth = (conn: any) => {
-  if (!conn.online || !conn.latency) return 1.5
-  
-  if (conn.latency < 50) return 3
-  if (conn.latency < 100) return 2.5
-  return 2
-}
+// 获取连接线宽度 (严格基于 link_status 与延迟)
+const getConnectionWidth = (conn: NodeSummary) => getTopologyConnectionWidth(conn)
 
 // 获取节点边框颜色 (基于节点状态)
-const getNodeBorderColor = (conn: any) => {
-  // 优先使用 peer_node_status，其次使用 node_status
-  const status = conn.peer_node_status !== undefined ? conn.peer_node_status : conn.node_status
-  
-  if (status === 2) return '#4caf50'  // 在线 - 绿色
-  if (status === 1) return '#ff9800'  // 启用但离线 - 橙色
-  if (status === 0) return '#9e9e9e'  // 已禁用 - 灰色
-  if (status === -1) return '#ffc107' // 未完成配置 - 黄色
-  return '#9e9e9e'
-}
+const getNodeBorderColor = (conn: any) => getTopologyNodeBorderColor(conn)
 
 // 判断是否为直连 (direct_ipv4, direct_ipv6)
 const isDirectConnection = (conn: any) => {
@@ -688,9 +680,9 @@ const showConnectionTooltip = (conn: any, event: MouseEvent) => {
   }
 }
 
-// 隐藏 Tooltip
+// 隐藏 Tooltip（同步清空 data 防止切换时残留上一次数据）
 const hideTooltip = () => {
-  tooltip.value.show = false
+  resetTopologyTooltip(tooltip.value)
   hoveredNodeId.value = null
 }
 

@@ -140,7 +140,7 @@ export function useNodeConfig(nodeId?: string) {
   }
 
   /**
-   * 验证配置
+   * 验证配置（本地基础校验；远端校验接口未开放时明确标注警告，不抛未实现异常）
    */
   const validateConfig = async (): Promise<ConfigValidationResult> => {
     if (!config.value) {
@@ -156,17 +156,24 @@ export function useNodeConfig(nodeId?: string) {
     }
 
     validating.value = true
-
     try {
-      throw new Error('nodeConfigService.validateConfig is not implemented')
-    } catch (err) {
-      debug.error('验证配置失败:', err)
+      const errors: string[] = []
+      const fieldErrors: Record<string, string[]> = {}
+      const port = Number(config.value.network?.listen_port)
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        errors.push('监听端口必须在 1-65535 之间')
+        fieldErrors['network.listen_port'] = ['监听端口必须在 1-65535 之间']
+      }
+      if (!config.value.network?.interface_name?.trim()) {
+        errors.push('网络接口名称不能为空')
+        fieldErrors['network.interface_name'] = ['网络接口名称不能为空']
+      }
       const result: ConfigValidationResult = {
-        valid: false,
-        errors: ['验证失败'],
-        warnings: [],
+        valid: errors.length === 0,
+        errors,
+        warnings: ['远端深度配置校验暂未开放，已执行本地基础校验'],
         suggestions: [],
-        field_errors: {}
+        field_errors: fieldErrors
       }
       validationResult.value = result
       return result
@@ -176,34 +183,24 @@ export function useNodeConfig(nodeId?: string) {
   }
 
   /**
-   * 加载配置模板
+   * 加载配置模板（当前后端未提供模板接口，返回明确不支持状态而非抛错）
    */
-  const loadTemplates = async () => {
-    try {
-      throw new Error('nodeConfigService.getVPNConfigTemplates is not implemented')
-    } catch (err) {
-      debug.error('加载模板失败:', err)
-      notifyError('加载模板失败')
-    }
+  const loadTemplates = async (): Promise<{ supported: boolean; templates: VPNConfigTemplate[] }> => {
+    templates.value = []
+    return { supported: false, templates: [] }
   }
 
   /**
-   * 应用配置模板
+   * 应用配置模板（当前后端未实现，明确返回 false 与提示，不抛错也不假成功）
    */
-  const applyTemplate = async (templateRequest: ConfigTemplateApplyRequest): Promise<boolean> => {
+  const applyTemplate = async (_templateRequest: ConfigTemplateApplyRequest): Promise<boolean> => {
     if (!nodeId) {
       error.value = '节点ID不能为空'
       return false
     }
-
-    try {
-      throw new Error('nodeConfigService.applyConfigTemplate is not implemented')
-    } catch (err) {
-      debug.error('应用模板失败:', err)
-      error.value = '应用模板失败'
-      notifyError('应用模板失败')
-      return false
-    }
+    error.value = '当前版本暂不支持应用配置模板'
+    notifyWarning('当前版本暂不支持应用配置模板')
+    return false
   }
 
   /**
@@ -339,22 +336,16 @@ export function useNodeConfig(nodeId?: string) {
   }
 
   /**
-   * 导入配置
+   * 导入配置（当前后端未实现，明确返回 false 与提示，不抛错也不假成功）
    */
-  const importConfig = async (fileContent: string, format: 'json' | 'yaml' = 'json'): Promise<boolean> => {
+  const importConfig = async (_fileContent: string, _format: 'json' | 'yaml' = 'json'): Promise<boolean> => {
     if (!nodeId) {
       error.value = '节点ID不能为空'
       return false
     }
-
-    try {
-      throw new Error('nodeConfigService.importConfig is not implemented')
-    } catch (err) {
-      debug.error('导入配置失败:', err)
-      error.value = '导入配置失败'
-      notifyError('导入配置失败')
-      return false
-    }
+    error.value = '当前版本暂不支持导入配置'
+    notifyWarning('当前版本暂不支持导入配置')
+    return false
   }
 
   /**
@@ -415,10 +406,9 @@ export function useNodeConfig(nodeId?: string) {
     }
   }, { deep: true })
 
-  // 如果提供了nodeId，自动加载配置
+  // 如果提供了nodeId，仅自动加载配置（不再自动调用未实现的模板接口）
   if (nodeId) {
     loadConfig(nodeId)
-    loadTemplates()
   }
 
   return {

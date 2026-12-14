@@ -721,6 +721,7 @@ import { nodeService } from '../../services/node/nodeService'
 import { routesService } from '../../services/route/routesService'
 import { pairingService, type PairingRequestItem, type PairingSettings } from '../../services/pairing/pairingService'
 import {
+  parseShareErrorPayload,
   peerSessionService,
   type LocalShareConfig,
   type RemoteDesktopSession,
@@ -784,6 +785,7 @@ const endingRemoteId = ref('')
 
 // Exit & DNS split routing state
 const selectedExitPeer = ref('')
+const lastAppliedExitPeer = ref('')
 const selectedExitLabel = ref('')
 const dnsSources = ref<string[]>(['peer', 'clean_public'])
 const selectedPackIds = ref<string[]>([])
@@ -1057,6 +1059,7 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
   if (accRes.status === 'fulfilled') {
     const acc = accRes.value
     selectedExitPeer.value = acc.exit_peer || ''
+    lastAppliedExitPeer.value = selectedExitPeer.value
     selectedExitLabel.value = acc.exit_label || ''
     if (Array.isArray(acc.dns_sources) && acc.dns_sources.length > 0) {
       dnsSources.value = acc.dns_sources
@@ -1147,14 +1150,15 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>) {
   }
 
   if (routesRes.status === 'fulfilled') {
-    const ov = routesRes.value as unknown as {
-      active_routes?: Record<string, unknown>[]
-      routes?: Record<string, unknown>[]
-    }
-    const routes = ov.active_routes || ov.routes || []
+    const ov = routesRes.value
+    // Only legacy servers supply a detail array. Never infer devices from a count.
+    const details = ov.routes ?? ('active_routes' in ov ? ov.active_routes : undefined)
+    const routes = Array.isArray(details)
+      ? details.filter((item: unknown): item is Record<string, unknown> => !!item && typeof item === 'object')
+      : []
     for (const r of routes) {
       const targetId = String(r.target_node_id ?? r.peer_node_id ?? '')
-      const sourceId = String(r.source_node_id ?? '')
+      const sourceId = String(r.source_node_id ?? r.node_id ?? '')
       const peerId = targetId && targetId !== localNodeId.value ? targetId : sourceId
       if (!peerId) continue
       const existing = map.get(peerId)
@@ -1166,7 +1170,9 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>) {
       if (existing && !existing.isFriend && !isCrossUser) continue
 
       const os = formatPlatform(String(r.peer_os ?? r.target_os ?? r.os ?? existing?.os ?? ''))
-      const routeId = String(r.id ?? r.route_id ?? '')
+      const rawRouteId = r.route_id !== undefined && r.route_id !== null ? String(r.route_id).trim() : ''
+      const rawId = r.id !== undefined && r.id !== null ? String(r.id).trim() : ''
+      const routeId = rawRouteId && (!rawId || rawId === rawRouteId) ? rawRouteId : ''
       const st = resolveCloudStatusState(r)
       if (!deviceStatusMap.value[peerId]) {
         deviceStatusMap.value[peerId] = st
@@ -1212,6 +1218,7 @@ async function refreshAll() {
 
 async function applyExitConfig() {
   applyingExit.value = true
+  const previousExitPeer = lastAppliedExitPeer.value
   try {
     const enabled = selectedExitPeer.value !== ''
     await localApi.putAcceleration({
@@ -1222,9 +1229,11 @@ async function applyExitConfig() {
       custom_domains: mergedDomains.value,
     })
     await localApi.applyAcceleration()
+    lastAppliedExitPeer.value = selectedExitPeer.value
     await refreshAll()
     notify(enabled ? '出口与分流规则已生效' : '已切换回本机直连', 'positive')
   } catch (err) {
+    selectedExitPeer.value = previousExitPeer
     notify(err instanceof Error ? err.message : '应用出口配置失败', 'negative')
   } finally {
     applyingExit.value = false
@@ -1273,9 +1282,40 @@ function cancelEditSharePath() {
 async function openLocalShareDir() {
   openingShareDir.value = true
   try {
-    await peerSessionService.openLocalShareDir()
+    const res = await peerSessionService.openLocalShareDir()
+    if (res.opened) {
+      notify('已在系统文件管理器中打开共享目录', 'positive')
+    } else if (res.launch_requested) {
+      notify('已提交打开共享目录请求，请在系统文件管理器中查看', 'info')
+    } else {
+      notify('未能确认打开共享目录，请手动访问当前路径', 'negative')
+    }
   } catch (err) {
-    notify(displayError(err, feedback('openShare')), 'negative')
+    const errInfo = parseShareErrorPayload(err)
+    if (errInfo.status === 404) {
+      const target = shareConfig.value.path || sharePathInput.value
+      $q.notify({
+        type: 'warning',
+        position: 'top',
+        timeout: 6000,
+        message: target
+          ? `当前本机服务版本暂不支持自动打开目录，请升级后重试（路径：${target}）`
+          : '当前本机服务版本暂不支持自动打开目录，请升级后重试',
+        actions: target
+          ? [
+              {
+                label: '复制路径',
+                color: 'white',
+                handler: () => {
+                  copyText(target, '已复制共享目录路径').catch(() => {})
+                },
+              },
+            ]
+          : [],
+      })
+    } else {
+      notify(errInfo.message || displayError(err, feedback('openShare')), 'negative')
+    }
   } finally {
     openingShareDir.value = false
   }
@@ -1288,15 +1328,14 @@ async function saveShareConfig() {
       path: sharePathInput.value.trim() || '~/MyNet 共享',
       allow_friends: shareAllowFriends.value,
     })
-    if (res) {
-      shareConfig.value = res
-      sharePathInput.value = res.path || sharePathInput.value
-      shareAllowFriends.value = res.allow_friends !== false
-    }
+    shareConfig.value = res
+    sharePathInput.value = res.path || sharePathInput.value
+    shareAllowFriends.value = res.allow_friends !== false
     editingSharePath.value = false
     notify('共享目录配置已保存', 'positive')
   } catch (err) {
-    notify(displayError(err, feedback('saveShare')), 'negative')
+    const errInfo = parseShareErrorPayload(err)
+    notify(errInfo.message || displayError(err, feedback('saveShare')), 'negative')
   } finally {
     savingShareConfig.value = false
   }
@@ -1310,17 +1349,11 @@ async function toggleShareServe() {
       action,
       action === 'start' ? localDevice.value?.vip : undefined
     )
-    if (res) {
-      shareConfig.value = res
-    }
+    shareConfig.value = res
     notify(action === 'start' ? '本机共享文件夹已开启' : '本机共享文件夹已停止', 'positive')
   } catch (err: unknown) {
-    const errData = (err as { response?: { data?: { message?: string; data?: LocalShareConfig } } })
-      ?.response?.data
-    if (errData?.data) {
-      shareConfig.value = errData.data
-    }
-    notify(displayError(err, feedback('share')), 'negative')
+    const errInfo = parseShareErrorPayload(err)
+    notify(errInfo.message || displayError(err, feedback('share')), 'negative')
   } finally {
     togglingShare.value = false
   }
@@ -1344,17 +1377,19 @@ async function openPeerShare() {
       username = session.username || username
     }
 
-    await peerSessionService.mountPeerShare({
+    const mountRes = await peerSessionService.mountPeerShare({
       vip,
       share_name: shareName,
       username,
     })
-    notify('已拉起系统文件管理器连接共享目录', 'positive')
-  } catch (err) {
-    await copyText(shareAddress.value, '原生挂载未就绪，已复制 SMB 地址供手动连接')
-    if (err instanceof Error && err.message) {
-      notify(err.message, 'info')
+    if (mountRes.mounted) {
+      notify('已拉起系统文件管理器连接共享目录', 'positive')
+    } else {
+      notify(mountRes.guidance || '未能拉起系统文件管理器，请手动使用 SMB 地址连接', 'negative')
     }
+  } catch (err) {
+    const errInfo = parseShareErrorPayload(err)
+    notify(errInfo.message || '原生挂载未就绪，请复制 SMB 地址手动连接', 'negative')
   } finally {
     openingShare.value = false
   }
@@ -1522,7 +1557,8 @@ async function unlinkFriend(dev: ExtremeDevice) {
   if (!dev.routeId) return
   unlinking.value = true
   try {
-    await routesService.disconnectRoute(dev.routeId)
+    const result = await routesService.disconnectRoute(dev.routeId)
+    if (!result.success) throw new Error(result.message || '解除连接失败')
     if (selectedExitPeer.value === dev.id) {
       selectedExitPeer.value = ''
       try {

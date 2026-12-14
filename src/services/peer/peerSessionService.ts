@@ -63,17 +63,139 @@ export interface LocalRemoteDesktopResult {
   launched?: boolean
 }
 
-function unwrapShareData<T>(raw: unknown): T | undefined {
-  if (!raw || typeof raw !== 'object') return undefined
+export interface LocalShareOpenResult {
+  opened: boolean
+  launch_requested?: boolean
+  path?: string
+}
+
+export interface LocalShareMountResult {
+  mounted: boolean
+  vip?: string
+  share_name?: string
+  url?: string
+  error_code?: string
+  guidance?: string
+}
+
+// Older daemons sometimes signal a failed operation in a 200 response.
+function shareResponseData(body: unknown): unknown {
+  if (!body || typeof body !== 'object') return undefined
+  if ('success' in body && body.success !== true) {
+    const info = parseShareErrorPayload({ data: body })
+    throw Object.assign(new Error(info.message || '共享操作失败'), { data: body })
+  }
+  return 'data' in body ? body.data : undefined
+}
+
+function unwrapShareObject(raw: unknown): Record<string, unknown> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const rec = raw as Record<string, unknown>
   if (typeof rec.stdout === 'string') {
+    const text = rec.stdout.trim()
+    if (!text) return undefined
     try {
-      return JSON.parse(rec.stdout) as T
+      const parsed: unknown = JSON.parse(text)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+      return parsed as Record<string, unknown>
     } catch {
       return undefined
     }
   }
-  return raw as T
+  return rec
+}
+
+export function parseLocalShareConfig(raw: unknown): LocalShareConfig | undefined {
+  const obj = unwrapShareObject(raw)
+  if (!obj) return undefined
+  if (typeof obj.path !== 'string' || obj.path.trim() === '') return undefined
+  if (typeof obj.running !== 'boolean') return undefined
+  return {
+    enabled: obj.enabled === true,
+    allow_friends: obj.allow_friends !== false,
+    path: obj.path,
+    share_name: typeof obj.share_name === 'string' && obj.share_name.trim() ? obj.share_name : 'MyNetShare',
+    username: typeof obj.username === 'string' && obj.username.trim() ? obj.username : 'mynetshare',
+    running: obj.running,
+    ...(typeof obj.bind_vip === 'string' && obj.bind_vip ? { bind_vip: obj.bind_vip } : {}),
+    ...(typeof obj.error_code === 'string' && obj.error_code ? { error_code: obj.error_code } : {}),
+    ...(typeof obj.guidance === 'string' && obj.guidance ? { guidance: obj.guidance } : {}),
+    ...(typeof obj.updated_at === 'string' && obj.updated_at ? { updated_at: obj.updated_at } : {}),
+  }
+}
+
+export function parseLocalShareOpenResult(raw: unknown): LocalShareOpenResult | undefined {
+  const obj = unwrapShareObject(raw)
+  if (!obj || typeof obj.opened !== 'boolean') return undefined
+  return {
+    opened: obj.opened,
+    ...(obj.launch_requested === true ? { launch_requested: true } : {}),
+    ...(typeof obj.path === 'string' && obj.path ? { path: obj.path } : {}),
+  }
+}
+
+export interface ShareErrorInfo {
+  status?: number
+  reason_code?: string
+  error_code?: string
+  guidance?: string
+  message?: string
+  retryable?: boolean
+  config?: LocalShareConfig
+}
+
+export function parseShareErrorPayload(err: unknown): ShareErrorInfo {
+  const e = err as {
+    status?: number
+    message?: string
+    response?: { status?: number; data?: Record<string, unknown> }
+    data?: Record<string, unknown>
+  }
+  const status = e?.response?.status ?? e?.status
+  const envelope = (e?.response?.data ?? e?.data) as Record<string, unknown> | undefined
+  const nestedData = envelope?.data
+  const unwrapped = unwrapShareObject(nestedData)
+  const validConfig = parseLocalShareConfig(nestedData)
+
+  const errorCode =
+    (typeof envelope?.error_code === 'string' && envelope.error_code) ||
+    (typeof envelope?.reason_code === 'string' && envelope.reason_code) ||
+    (typeof unwrapped?.error_code === 'string' && unwrapped.error_code) ||
+    undefined
+  const guidance =
+    (typeof envelope?.guidance === 'string' && envelope.guidance) ||
+    (typeof unwrapped?.guidance === 'string' && unwrapped.guidance) ||
+    validConfig?.guidance ||
+    undefined
+  const message =
+    guidance ||
+    (typeof envelope?.message === 'string' && envelope.message) ||
+    (typeof unwrapped?.message === 'string' && unwrapped.message) ||
+    (typeof e?.message === 'string' && e.message) ||
+    undefined
+
+  return {
+    ...(status !== undefined ? { status } : {}),
+    ...(typeof envelope?.reason_code === 'string' ? { reason_code: envelope.reason_code } : {}),
+    ...(errorCode ? { error_code: errorCode } : {}),
+    ...(guidance ? { guidance } : {}),
+    ...(message ? { message } : {}),
+    ...(typeof envelope?.retryable === 'boolean' ? { retryable: envelope.retryable } : {}),
+    ...(validConfig ? { config: validConfig } : {}),
+  }
+}
+
+export function parseLocalShareMountResult(raw: unknown): LocalShareMountResult | undefined {
+  const obj = unwrapShareObject(raw)
+  if (!obj || typeof obj.mounted !== 'boolean') return undefined
+  return {
+    mounted: obj.mounted,
+    ...(typeof obj.vip === 'string' && obj.vip ? { vip: obj.vip } : {}),
+    ...(typeof obj.share_name === 'string' && obj.share_name ? { share_name: obj.share_name } : {}),
+    ...(typeof obj.url === 'string' && obj.url ? { url: obj.url } : {}),
+    ...(typeof obj.error_code === 'string' && obj.error_code ? { error_code: obj.error_code } : {}),
+    ...(typeof obj.guidance === 'string' && obj.guidance ? { guidance: obj.guidance } : {}),
+  }
 }
 
 export const peerSessionService = {
@@ -134,14 +256,11 @@ export const peerSessionService = {
 
   async getLocalShareConfig(): Promise<LocalShareConfig> {
     const res = await localHttp.get('/share/config')
-    return unwrapShareData<LocalShareConfig>((res.data as { data?: unknown }).data) || {
-      enabled: false,
-      allow_friends: true,
-      path: '~/MyNet 共享',
-      share_name: 'MyNetShare',
-      username: 'mynetshare',
-      running: false,
+    const parsed = parseLocalShareConfig(shareResponseData(res.data))
+    if (!parsed) {
+      throw new Error('共享目录配置返回格式异常')
     }
+    return parsed
   },
 
   async updateLocalShareConfig(payload: {
@@ -151,7 +270,11 @@ export const peerSessionService = {
     allow_friends?: boolean
   }): Promise<LocalShareConfig> {
     const res = await localHttp.put('/share/config', payload)
-    return unwrapShareData<LocalShareConfig>((res.data as { data?: unknown }).data) as LocalShareConfig
+    const parsed = parseLocalShareConfig(shareResponseData(res.data))
+    if (!parsed) {
+      throw new Error('保存共享目录配置返回格式异常')
+    }
+    return parsed
   },
 
   async toggleLocalShareServe(action: 'start' | 'stop', vip?: string): Promise<LocalShareConfig> {
@@ -159,12 +282,20 @@ export const peerSessionService = {
       action,
       ...(vip ? { vip } : {}),
     })
-    return unwrapShareData<LocalShareConfig>((res.data as { data?: unknown }).data) as LocalShareConfig
+    const parsed = parseLocalShareConfig(shareResponseData(res.data))
+    if (!parsed) {
+      throw new Error('操作共享服务返回格式异常')
+    }
+    return parsed
   },
 
-  async openLocalShareDir(): Promise<{ opened?: boolean; path?: string }> {
+  async openLocalShareDir(): Promise<LocalShareOpenResult> {
     const res = await localHttp.post('/share/open')
-    return unwrapShareData<{ opened?: boolean; path?: string }>((res.data as { data?: unknown }).data) || {}
+    const parsed = parseLocalShareOpenResult(shareResponseData(res.data))
+    if (!parsed) {
+      throw new Error('打开共享目录返回格式异常')
+    }
+    return parsed
   },
 
   async mountPeerShare(payload: {
@@ -172,14 +303,13 @@ export const peerSessionService = {
     share_name?: string
     username?: string
     password?: string
-  }): Promise<{ mounted?: boolean; url?: string; error_code?: string; guidance?: string }> {
+  }): Promise<LocalShareMountResult> {
     const res = await localHttp.post('/share/mount', payload)
-    return ((res.data as { data?: Record<string, unknown> }).data || {}) as {
-      mounted?: boolean
-      url?: string
-      error_code?: string
-      guidance?: string
+    const parsed = parseLocalShareMountResult(shareResponseData(res.data))
+    if (!parsed) {
+      throw new Error('挂载共享目录返回格式异常')
     }
+    return parsed
   },
 
   async getLocalRemoteDesktopStatus(): Promise<LocalRemoteDesktopResult> {

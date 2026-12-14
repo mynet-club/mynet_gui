@@ -95,13 +95,13 @@
           </div>
           <div class="cloud-dash__kpi-val-row">
             <span class="cloud-dash__kpi-val ui-mono">{{ dashboardData.activeRoutes }}</span>
-            <span class="cloud-dash__kpi-denom">活跃路由</span>
+            <span class="cloud-dash__kpi-denom">已启用路由</span>
           </div>
           <div class="cloud-dash__kpi-foot">
             <span v-if="pendingConnections.length > 0" class="cloud-dash__warn">
               {{ pendingConnections.length }} 条待审批
             </span>
-            <span v-else>已连 {{ dashboardData.totalRoutes }} 台</span>
+            <span v-else>共 {{ dashboardData.totalRoutes }} 条路由</span>
             <router-link to="/cloud/routes/create" class="cloud-dash__kpi-action" @click.stop>
               发起连接
             </router-link>

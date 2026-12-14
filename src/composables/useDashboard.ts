@@ -61,7 +61,7 @@ export function useDashboard() {
 
   // 活动监控 - 存储上一次的状态用于检测变化
   const previousState = ref<{
-    nodes: Map<string | number, Node>
+    nodes: Map<string | number, { id: string | number; node_name: string; node_status?: number | string }>
     routesCount: number
     pendingCount: number
   }>({
@@ -110,7 +110,7 @@ export function useDashboard() {
       dashboardData.value.totalNodes = nodes.value.length
       dashboardData.value.onlineNodes = nodes.value.filter(n => n.node_status === NODE_STATUS.ONLINE).length
       dashboardData.value.offlineNodes = nodes.value.filter(n => n.node_status === NODE_STATUS.ENABLED).length
-      dashboardData.value.totalRoutes = overview.value.connected_nodes || 0
+      dashboardData.value.totalRoutes = overview.value.total_routes || 0
       dashboardData.value.activeRoutes = overview.value.active_routes || 0
       
       // 收集异常项目
@@ -143,8 +143,8 @@ export function useDashboard() {
       dashboardData.value.lastUpdate = new Date()
       
       // 检测变化并生成活动记录
-      detectNodeChanges([...nodes.value] as Node[])
-      detectRouteChanges(overview.value.connected_nodes || 0)
+      detectNodeChanges([...nodes.value])
+      detectRouteChanges(overview.value.total_routes || 0)
       detectPendingConnectionChanges(pendingConnections.value.length)
       
       debug.log('Dashboard: 数据计算完成', {
@@ -414,7 +414,9 @@ export function useDashboard() {
   /**
    * 检测节点状态变化并生成活动记录
    */
-  const detectNodeChanges = (currentNodes: Node[]) => {
+  const detectNodeChanges = (
+    currentNodes: readonly { id: string | number; node_name: string; node_status?: number | string }[]
+  ) => {
     const currentNodesMap = new Map(currentNodes.map(n => [n.id, n]))
     
     // 检测新增节点

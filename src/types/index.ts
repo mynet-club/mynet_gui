@@ -310,8 +310,8 @@ export interface Route {
 
 export interface RouteOverview {
   active_routes: number
+  total_routes: number
   pending_connections: number
-  connected_nodes: number
   total_bandwidth: string
 }
 
@@ -409,7 +409,7 @@ export interface RouteConnection {
 }
 
 export interface RouteStats {
-  zone_id: number
+  tenant_id: number
   total_routes: number
   active_routes: number
   inactive_routes: number
@@ -418,13 +418,13 @@ export interface RouteStats {
 }
 
 export interface RouteDataResponse {
-  routes: Route[]
+  routes?: Route[]
   statistics: RouteStats
   requests: {
     pending: PendingConnection[]
     sent: PendingConnection[]
   }
-  zone_id: number
+  tenant_id: number
   timestamp: string
 }
 
