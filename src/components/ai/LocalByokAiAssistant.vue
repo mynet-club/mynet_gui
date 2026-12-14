@@ -323,8 +323,16 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
+import {
+  extractInternalAppPath,
+  isLiteRoutePath,
+  resolveAssistantRoute,
+  userRequestedLiteMode,
+  userRequestedProMode,
+  type AssistantUiMode,
+} from '../../services/ai/liteNavigation'
 import {
   BYOK_UPDATED_EVENT,
   buildLocalSystemPrompt,
@@ -397,6 +405,7 @@ const NEAR_BOTTOM_PX = 80
 
 const props = defineProps<{
   modelValue: boolean
+  uiMode?: AssistantUiMode
 }>()
 
 const emit = defineEmits<{
@@ -404,7 +413,45 @@ const emit = defineEmits<{
 }>()
 
 const $q = useQuasar()
+const route = useRoute()
 const router = useRouter()
+
+const currentUiMode = computed<AssistantUiMode>(() => {
+  if (props.uiMode) return props.uiMode
+  return isLiteRoutePath(route.path) ? 'lite' : 'pro'
+})
+
+const allowProNavigation = ref(false)
+
+watch(
+  () => route.path,
+  (newPath) => {
+    // 每次手动回到极致版时，重新锁回 lite 导航模式；手动离开则自然进入 pro 模式
+    if (isLiteRoutePath(newPath)) {
+      allowProNavigation.value = false
+    } else {
+      allowProNavigation.value = true
+    }
+  },
+)
+
+function navigateAssistantRoute(rawRoute: string): void {
+  const decision = resolveAssistantRoute(rawRoute, currentUiMode.value, allowProNavigation.value)
+  if (decision.blockedByLite) {
+    $q.notify({
+      type: 'info',
+      message: `当前为极致版（Lite），已保持在 /lite；如需前往 ${decision.original}，请说「切到专业模式」或点击右上角切换。`,
+      timeout: 3200,
+    })
+    if (!isLiteRoutePath(route.path)) {
+      open.value = false
+      router.push('/lite').catch(() => undefined)
+    }
+    return
+  }
+  open.value = false
+  router.push(decision.target).catch(() => undefined)
+}
 
 const open = computed({
   get: () => props.modelValue,
@@ -528,6 +575,18 @@ function traceSummaryText(traces: ToolTraceItem[]): string {
 }
 
 function onMarkdownClick(event: MouseEvent): void {
+  const target = event.target as HTMLElement | null
+  const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null
+  if (anchor) {
+    const href = anchor.getAttribute('href') || ''
+    const internalPath = extractInternalAppPath(href)
+    if (internalPath && currentUiMode.value === 'lite' && !allowProNavigation.value && !isLiteRoutePath(internalPath)) {
+      event.preventDefault()
+      event.stopPropagation()
+      navigateAssistantRoute(internalPath)
+      return
+    }
+  }
   handleMarkdownCodeCopy(event).catch(() => undefined)
 }
 
@@ -652,7 +711,7 @@ function pushCommonActionsMessage(): void {
   messages.value.push({
     role: 'assistant',
     content: '以下是常见快捷操作，点击任意按钮即可直接执行或跳转对应页面：',
-    actionGroups: buildCommonActionGroups('local'),
+    actionGroups: buildCommonActionGroups('local', currentUiMode.value),
   })
   isNearBottom.value = true
   scrollToBottom(true)
@@ -671,8 +730,7 @@ function executeSlashCommand(cmd: SlashCommandItem): void {
   }
   if (cmd.action.type === 'route') {
     draft.value = ''
-    open.value = false
-    router.push(cmd.action.route).catch(() => undefined)
+    navigateAssistantRoute(cmd.action.route)
     return
   }
   if (cmd.action.type === 'prompt') {
@@ -682,8 +740,7 @@ function executeSlashCommand(cmd: SlashCommandItem): void {
 
 function onSuggestionClick(btn: SuggestedActionButton): void {
   if (btn.kind === 'route' && btn.route) {
-    open.value = false
-    router.push(btn.route).catch(() => undefined)
+    navigateAssistantRoute(btn.route)
     return
   }
   if (btn.kind === 'command' && btn.command) {
@@ -748,6 +805,12 @@ async function send(): Promise<void> {
     await refreshLocalSnapshot()
   }
 
+  if (userRequestedProMode(question)) {
+    allowProNavigation.value = true
+  } else if (userRequestedLiteMode(question)) {
+    allowProNavigation.value = false
+  }
+
   messages.value.push({ role: 'user', content: question })
   draft.value = ''
 
@@ -763,8 +826,10 @@ async function send(): Promise<void> {
   isNearBottom.value = true
   scrollToBottom(true)
 
+  const promptUiMode: AssistantUiMode =
+    currentUiMode.value === 'lite' && allowProNavigation.value ? 'pro' : currentUiMode.value
   const conversation: ByokMessage[] = [
-    { role: 'system', content: buildLocalSystemPrompt(localSnapshot.value) },
+    { role: 'system', content: buildLocalSystemPrompt(localSnapshot.value, promptUiMode) },
     ...messages.value
       .filter((m) => !m.pending && m.content.trim() !== '')
       .map((m): ByokMessage => ({ role: m.role, content: m.content })),

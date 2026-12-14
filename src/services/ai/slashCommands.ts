@@ -162,7 +162,85 @@ export function resolveExactSlashCommand(input: string, scope: AiAssistantScope)
   )
 }
 
-export function buildCommonActionGroups(scope: AiAssistantScope): ActionButtonGroup[] {
+export function buildCommonActionGroups(
+  scope: AiAssistantScope,
+  uiMode: 'lite' | 'pro' = 'pro',
+): ActionButtonGroup[] {
+  if (scope === 'local' && uiMode === 'lite') {
+    return [
+      {
+        title: '新手上手引导',
+        items: [
+          {
+            id: 'local-guide',
+            label: '检查进度并一步步引导',
+            icon: 'explore',
+            kind: 'prompt',
+            prompt: '新手上手：请先检查我的当前进度，并在极致版（/lite）内一步步带我完成设备配对、共享目录与域名加速配置。',
+          },
+          {
+            id: 'local-cloud-nodes',
+            label: '查看云端节点与状态',
+            icon: 'devices',
+            kind: 'prompt',
+            prompt: '列出我云端所有节点与在线状态',
+          },
+          {
+            id: 'local-token',
+            label: '生成装机 Token',
+            icon: 'vpn_key',
+            kind: 'prompt',
+            prompt: '帮我为本机节点生成一个一次性装机 Token',
+          },
+        ],
+      },
+      {
+        title: '本机排障与运维',
+        items: [
+          {
+            id: 'local-health',
+            label: '本机深度体检',
+            icon: 'health_and_safety',
+            kind: 'prompt',
+            prompt: '帮我深度检查本机健康状态、对端一致性和最近日志',
+          },
+          {
+            id: 'local-repair',
+            label: '刷新配置与路由',
+            icon: 'build',
+            kind: 'prompt',
+            prompt: '帮我排查并按需刷新本机配置与路由',
+          },
+        ],
+      },
+      {
+        title: '加速与个人中转',
+        items: [
+          {
+            id: 'local-utc',
+            label: '查 UTC 加速与额度',
+            icon: 'bolt',
+            kind: 'prompt',
+            prompt: 'UTC 加速开了吗？额度还剩多少？',
+          },
+          {
+            id: 'local-relay',
+            label: '查个人 UTC 加密中转',
+            icon: 'hub',
+            kind: 'prompt',
+            prompt: '列出我的个人 UTC 加密中转节点与激励统计。',
+          },
+          {
+            id: 'lite-back',
+            label: '留在极致版首页',
+            icon: 'home',
+            kind: 'route',
+            route: '/lite',
+          },
+        ],
+      },
+    ]
+  }
   if (scope === 'local') {
     return [
       {

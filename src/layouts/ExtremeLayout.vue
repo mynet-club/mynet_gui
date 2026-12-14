@@ -29,7 +29,7 @@
             切换
           </button>
           <button
-            v-else
+            v-else-if="!isLocalMode()"
             type="button"
             class="extreme-user-action"
             @click="goLogin"
@@ -46,18 +46,36 @@
     <div class="extreme-body">
       <router-view />
     </div>
+
+    <!-- 极致版漂浮 BYOK AI 助手 -->
+    <q-btn
+      class="ai-fab"
+      round
+      unelevated
+      color="teal-8"
+      icon="smart_toy"
+      size="lg"
+      aria-label="本机 AI 助手"
+      @click="showLocalAi = true"
+    >
+      <q-tooltip anchor="top middle" self="bottom middle">本机 AI 助手（自选模型 / Key）</q-tooltip>
+    </q-btn>
+
+    <LocalByokAiAssistant v-model="showLocalAi" ui-mode="lite" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { accountLabelFor } from '../utils/feedback'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { isLocalMode } from '../config/localMode'
 import { useAuthStore } from '../stores/auth'
+import LocalByokAiAssistant from '../components/ai/LocalByokAiAssistant.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
+const showLocalAi = ref(false)
 
 const isLoggedIn = computed(() => Boolean(authStore.isAuthenticated && authStore.user))
 const accountLabel = computed(() => accountLabelFor(authStore.user, true))
@@ -207,5 +225,23 @@ function goConsole() {
   min-height: 0;
   height: calc(100vh - 48px);
   overflow: hidden;
+}
+.ai-fab {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 3000;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.ai-fab:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.28);
+}
+@media (max-width: 599px) {
+  .ai-fab {
+    right: 16px;
+    bottom: 16px;
+  }
 }
 </style>
