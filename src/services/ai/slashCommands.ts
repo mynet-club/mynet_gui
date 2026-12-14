@@ -441,6 +441,7 @@ export function buildCommonActionGroups(
 
 export interface FollowUpContext {
   scope: AiAssistantScope
+  uiMode?: 'lite' | 'pro'
   toolNames?: string[]
   answerText?: string
   userPrompt?: string
@@ -456,6 +457,9 @@ export function buildFollowUpSuggestions(ctx: FollowUpContext): SuggestedActionB
 
   const pushUnique = (btn: SuggestedActionButton): void => {
     if (result.length >= 4) return
+    if (ctx.uiMode === 'lite' && btn.kind === 'route' && btn.route && btn.route !== '/lite') {
+      return
+    }
     if (result.some((item) => item.label === btn.label || item.id === btn.id)) return
     result.push(btn)
   }

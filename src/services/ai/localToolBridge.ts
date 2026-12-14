@@ -28,50 +28,76 @@ import type { ByokToolDefinition } from './byokChat'
 
 export { executeActionProposal, type ActionProposalCard, type ActionProposalKind, type ActionProposalParamRow }
 
+export interface InteractiveQuestionOption {
+  value: string
+  label: string
+}
+
+export interface InteractiveQuestion {
+  field: string
+  prompt: string
+  input_type: 'select' | 'text'
+  required?: boolean
+  default?: string
+  options?: InteractiveQuestionOption[]
+  validation_hint?: string
+}
+
+export interface InteractiveInputForm {
+  toolName: string
+  message?: string | undefined
+  questions: InteractiveQuestion[]
+  knownArgs: Record<string, unknown>
+}
+
 export interface ToolExecutionResult {
   /** 回填给模型的脱敏 JSON 字符串 */
   content: string
   /** 若该工具属于需要 HITL 确认的高危提案，附带生成的确认卡片 */
   proposal?: ActionProposalCard
+  /** 若该工具返回 needs_input=true，附带交互式表单卡片供用户点选/填写 */
+  inputForm?: InteractiveInputForm
 }
 
 const MUTATING_REPAIR_ACTION_IDS = REPAIR_ACTIONS.filter((a) => a.mutating).map((a) => a.id)
 
 export const LOCAL_AI_TOOL_LABELS: Record<string, string> = {
-  get_onboarding_status: '检查当前新手上手进度（只读）',
-  auth_status: '检查本机云端登录态与凭据状态',
-  get_local_status: '查询本机节点与隧道状态',
-  run_local_check: '运行本机健康检查 (mynet check)',
-  run_local_parity: '检查对端配置一致性 (parity)',
-  get_local_logs: '查阅本机脱敏运行日志',
-  get_local_utc_relay_status: '查询本机个人 UTC 加密中转状态',
-  get_local_remote_monitor_policy: '查询本机远程监控与指令策略',
-  get_local_acceleration_status: '查询本机学习/AI 域名加速状态',
-  mynet_list_devices: '列出本机可见组网设备与节点',
-  mynet_manage_exit_domains: '管理学习与 AI 研发域名加速规则',
-  mynet_list_share_files: '列出共享目录文件',
-  mynet_read_share_file: '读取共享目录文件内容',
+  get_onboarding_status: '检查新手上手进度',
+  auth_status: '检查云端登录状态',
+  get_local_status: '查看本机节点与隧道状态',
+  run_local_check: '运行本机健康检查',
+  run_local_parity: '检查对端配置一致性',
+  get_local_logs: '查看本机运行日志',
+  get_local_utc_relay_status: '查看个人加密中转状态',
+  get_local_remote_monitor_policy: '查看远程指令接收策略',
+  get_local_acceleration_status: '查看域名加速状态',
+  mynet_list_devices: '查看组网设备列表',
+  mynet_manage_exit_domains: '管理自定义分流域名',
+  mynet_list_share_files: '浏览共享目录文件',
+  mynet_read_share_file: '读取共享目录文件',
   mynet_write_share_file: '写入共享目录文件',
-  get_upgrade_status: '查询本机版本与升级状态',
-  check_upgrade: '检查本机可用更新',
-  set_upgrade_config: '修改本机自动升级策略',
-  run_upgrade: '执行本机安全升级（需确认）',
-  get_remote_install_plan: '查询远端 Linux/OpenWrt 安装方案与真实包地址',
-  remote_deploy_node: '通过 MCP 远程安装、免登录认领并可选开启旁路网关',
-  get_gateway_proxy: '查询本机旁路网关代理分流策略',
-  set_gateway_proxy: '配置并应用本机旁路网关代理分流策略',
-  search_mynet_kb: '检索本地同步的 MyNet 知识库',
-  get_cloud_nodes_summary: '查询云端节点精简列表（只读）',
-  get_cloud_node_detail: '查询云端单节点与对端白名单（只读）',
-  get_cloud_connections_summary: '查询云端路由与待审批摘要（只读）',
-  get_cloud_utc_summary: '查询云端 UTC 加速与个人中转摘要（只读）',
-  set_local_acceleration: '开关本机学习/AI 域名加速与 DNS 分流',
-  set_local_utc_relay: '启停本机个人 UTC 加密中转',
-  run_local_repair: '执行本机网络修复动作',
-  propose_local_remote_monitor_policy: '生成本机远程指令策略变更卡片',
+  get_upgrade_status: '查看本机版本与更新状态',
+  check_upgrade: '检查可用更新',
+  set_upgrade_config: '修改自动更新策略',
+  run_upgrade: '执行版本升级',
+  get_remote_install_plan: '查询远端安装包与校验信息',
+  remote_deploy_node: '远程安装 Linux 节点',
+  remote_set_gateway_dns: '远程设置网关与 DNS',
+  remote_deploy_openwrt: '远程安装 OpenWrt 路由器',
+  get_gateway_proxy: '查看旁路网关分流策略',
+  set_gateway_proxy: '配置旁路网关分流策略',
+  search_mynet_kb: '检索使用帮助知识库',
+  get_cloud_nodes_summary: '查看云端节点列表',
+  get_cloud_node_detail: '查看云端节点详情',
+  get_cloud_connections_summary: '查看云端路由与待审批项',
+  get_cloud_utc_summary: '查看云端加速与中转汇总',
+  set_local_acceleration: '开关本机域名加速',
+  set_local_utc_relay: '启停本机个人加密中转',
+  run_local_repair: '执行本机网络修复',
+  propose_local_remote_monitor_policy: '变更远程指令接收策略',
 }
 
-export const LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
+const RAW_LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
   {
     type: 'function',
     function: {
@@ -93,13 +119,14 @@ export const LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
     type: 'function',
     function: {
       name: 'remote_deploy_node',
-      description: '通过本机 MCP 在远端 Linux 主机（SSH）或 OrbStack Ubuntu 虚拟机上自动探测架构、下载并校验安装包、安装 CLI、创建节点并免登录认领、启动隧道并可选开启旁路网关。未传 confirm=true 仅预览，传 confirm=true 才执行。',
+      description: '在远端 Linux 主机（SSH）或 OrbStack Ubuntu 虚拟机上自动探测架构、下载并校验安装包、安装 CLI、认领或新建节点、启动隧道并可选开启旁路网关。未传 confirm=true 仅返回预览并自动渲染「确认执行」按钮卡片。',
       parameters: {
         type: 'object',
         properties: {
           transport: { type: 'string', enum: ['ssh', 'orb'] },
           target: { type: 'string', description: 'ssh 时为 user@host，orb 时为虚拟机名' },
           port: { type: 'integer' },
+          local_user: { type: 'string', description: '可选：执行 ssh/orb 的本机非特权用户名（默认自动识别桌面用户以读取其 ~/.ssh 私钥）' },
           channel: { type: 'string', enum: ['stable', 'beta', 'dev'] },
           node_id: { type: 'string' },
           node_name: { type: 'string' },
@@ -110,6 +137,49 @@ export const LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
           confirm: { type: 'boolean' },
         },
         required: ['transport', 'target'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'remote_set_gateway_dns',
+      description: '通过 SSH 为其他 Linux 或 Windows（需已开启 OpenSSH）主机设置指定节点作为默认网关与 DNS。信息不足返回交互式表单；未传 confirm=true 先做只读机器检查并返回确认卡片。',
+      parameters: {
+        type: 'object',
+        properties: {
+          transport: { type: 'string', enum: ['ssh', 'orb'] },
+          target: { type: 'string' },
+          port: { type: 'integer' },
+          local_user: { type: 'string' },
+          target_os: { type: 'string', enum: ['auto', 'linux', 'windows'] },
+          gateway_ip: { type: 'string' },
+          dns_ip: { type: 'string' },
+          confirm: { type: 'boolean' },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'remote_deploy_openwrt',
+      description: '为远端 OpenWrt 路由器执行安装、认领与上线验收。信息不足返回交互式表单（含已有节点选择）；未传 confirm=true 先做只读机器检查并返回确认卡片。',
+      parameters: {
+        type: 'object',
+        properties: {
+          transport: { type: 'string', enum: ['ssh'] },
+          target: { type: 'string' },
+          port: { type: 'integer' },
+          local_user: { type: 'string' },
+          channel: { type: 'string', enum: ['stable', 'beta', 'dev'] },
+          pkg_mgr: { type: 'string', enum: ['auto', 'opkg', 'apk'] },
+          node_id: { type: 'string' },
+          node_name: { type: 'string' },
+          confirm: { type: 'boolean' },
+        },
+        required: [],
       },
     },
   },
@@ -449,6 +519,21 @@ export const LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
   },
 ]
 
+// 为全部工具描述统一前置【短中文名】，让模型与界面严格使用短中文名组织表达，不暴露底层英文函数名。
+export const LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = RAW_LOCAL_BYO_TOOLS.map((tool) => {
+  const shortTitle = LOCAL_AI_TOOL_LABELS[tool.function.name]
+  if (!shortTitle || tool.function.description.startsWith(`【${shortTitle}】`)) {
+    return tool
+  }
+  return {
+    ...tool,
+    function: {
+      ...tool.function,
+      description: `【${shortTitle}】${tool.function.description}`,
+    },
+  }
+})
+
 function safeJsonParse(raw: string): Record<string, unknown> {
   try {
     const parsed = JSON.parse(raw || '{}')
@@ -462,10 +547,53 @@ function makeProposalId(): string {
   return `prop_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
 }
 
+const SENSITIVE_JSON_KEY = /^(private[_-]?key|back_priv|secret|passphrase|password|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|claim[_-]?token|bootstrap[_-]?token|token|token_preview)$/i
+const PEM_BLOCK_RE = /-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g
+const LONG_HEX_RE = /\b[a-f0-9]{64,}\b/gi
+
+function redactJsonValue(val: unknown, keyName?: string): unknown {
+  if (typeof val === 'string') {
+    const noPem = val.replace(PEM_BLOCK_RE, '[pem-removed]')
+    if (keyName && /^sha256$/i.test(keyName)) {
+      return noPem
+    }
+    return noPem.replace(LONG_HEX_RE, '[hex]')
+  }
+  if (Array.isArray(val)) {
+    return val.map((item) => redactJsonValue(item, keyName))
+  }
+  if (val && typeof val === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (SENSITIVE_JSON_KEY.test(k)) {
+        out[k] = '[redacted]'
+      } else {
+        out[k] = redactJsonValue(v, k)
+      }
+    }
+    return out
+  }
+  return val
+}
+
 function truncateRedacted(value: unknown, maxChars = 3500): string {
-  const raw = typeof value === 'string' ? value : JSON.stringify(value)
-  const clean = redactDiagnosticText(raw)
-  return clean.length <= maxChars ? clean : `${clean.slice(0, maxChars)}\n…（已截断）`
+  // 对结构化 JSON 做字段级脱敏，避免单行 JSON 因含 credential_path / token_expires_at / auth_rule 等非敏感说明字段被整行清空。
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown
+        const safe = JSON.stringify(redactJsonValue(parsed))
+        return safe.length <= maxChars ? safe : `${safe.slice(0, maxChars)}\n…（已截断）`
+      } catch {
+        /* 非合法 JSON，走逐行文本脱敏 */
+      }
+    }
+    const clean = redactDiagnosticText(value)
+    return clean.length <= maxChars ? clean : `${clean.slice(0, maxChars)}\n…（已截断）`
+  }
+  const safe = JSON.stringify(redactJsonValue(value))
+  return safe.length <= maxChars ? safe : `${safe.slice(0, maxChars)}\n…（已截断）`
 }
 
 const CLOUD_CACHE_TTL_MS = 15_000
@@ -558,6 +686,8 @@ const MCP_DELEGATED_LOCAL_TOOLS = new Set<string>([
   'run_local_repair',
   'get_remote_install_plan',
   'remote_deploy_node',
+  'remote_set_gateway_dns',
+  'remote_deploy_openwrt',
   'get_gateway_proxy',
   'set_gateway_proxy',
 ])
@@ -612,7 +742,168 @@ async function tryCallLocalMcpTool(
       .map((c) => c.text as string)
     if (textParts.length === 0) return null
     const merged = textParts.join('\n')
-    return { content: truncateRedacted(merged) }
+    let inputForm: InteractiveInputForm | undefined
+    let proposal: ActionProposalCard | undefined
+    try {
+      const parsed = JSON.parse(merged) as {
+        needs_input?: boolean
+        dry_run?: boolean
+        message?: string
+        questions?: InteractiveQuestion[]
+        transport?: string
+        target?: string
+        local_user?: string
+        channel?: string
+        gateway?: string
+        node_id?: string
+        node_name?: string
+        enable_gateway?: boolean
+        exit_node_id?: string
+        region?: string
+        policy?: string
+      }
+      if (parsed?.needs_input === true && Array.isArray(parsed.questions) && parsed.questions.length > 0) {
+        inputForm = {
+          toolName: name,
+          message: typeof parsed.message === 'string' ? parsed.message : undefined,
+          questions: parsed.questions,
+          knownArgs: { ...args },
+        }
+      } else if (
+        (name === 'remote_deploy_node' || name === 'remote_set_gateway_dns' || name === 'remote_deploy_openwrt') &&
+        parsed?.dry_run === true
+      ) {
+        const pf = (parsed as { preflight?: Record<string, string>; preflight_warning?: string }).preflight
+        const pfWarn = (parsed as { preflight_warning?: string }).preflight_warning
+        const pfRows: ActionProposalParamRow[] = pf
+          ? Object.entries(pf)
+              .filter(([, v]) => Boolean(v))
+              .slice(0, 8)
+              .map(([k, v]) => ({ label: `检查 · ${k}`, value: String(v) }))
+          : []
+        if (pfWarn) {
+          pfRows.push({ label: '检查提示', value: pfWarn })
+        }
+
+        if (name === 'remote_set_gateway_dns') {
+          const p = parsed as { target_os?: string; gateway_ip?: string; dns_ip?: string }
+          proposal = {
+            id: `remote-gw-dns-${Date.now()}`,
+            kind: 'remote_set_gateway_dns',
+            title: `确认设置网关与 DNS：${String(parsed.target || args.target || '')}`,
+            summary: '修改前会自动备份目标主机原默认网关与 DNS 配置。',
+            risk: 'danger',
+            mutating: true,
+            params: [
+              { label: '目标主机', value: String(parsed.target || args.target || '') },
+              { label: '目标系统', value: String(p.target_os || args.target_os || 'auto') },
+              { label: '新默认网关', value: String(p.gateway_ip || args.gateway_ip || '') },
+              { label: '新 DNS', value: String(p.dns_ip || args.dns_ip || p.gateway_ip || '') },
+              ...pfRows,
+            ],
+            impact: '将变更目标主机的默认路由与 DNS 指向，请先核对只读检查结果。',
+            confirmLabel: '确认执行',
+            payload: {
+              ...args,
+              transport: parsed.transport || args.transport,
+              target: parsed.target || args.target,
+              ...(parsed.local_user ? { local_user: parsed.local_user } : {}),
+              target_os: p.target_os || args.target_os || 'auto',
+              gateway_ip: p.gateway_ip || args.gateway_ip,
+              dns_ip: p.dns_ip || args.dns_ip || p.gateway_ip,
+            },
+          }
+        } else if (name === 'remote_deploy_openwrt') {
+          const p = parsed as { pkg_mgr?: string }
+          proposal = {
+            id: `remote-owrt-${Date.now()}`,
+            kind: 'remote_deploy_openwrt',
+            title: `确认安装 OpenWrt 路由器：${String(parsed.target || args.target || '')}`,
+            summary: '已核对设备环境，确认后将下载校验安装包、安装并认领/新建节点。',
+            risk: 'danger',
+            mutating: true,
+            params: [
+              { label: '目标路由器', value: String(parsed.target || args.target || '') },
+              { label: '安装渠道', value: String(parsed.channel || args.channel || 'beta') },
+              { label: '包管理器', value: String(p.pkg_mgr || args.pkg_mgr || 'auto') },
+              {
+                label: '节点归属',
+                value: parsed.node_id
+                  ? `认领已有节点 (${parsed.node_id})`
+                  : `自动新建并认领 (${String(parsed.node_name || args.node_name || '')})`,
+              },
+              ...pfRows,
+            ],
+            impact: '会在目标 OpenWrt 路由器安装组件、启动服务并绑定对应节点。',
+            confirmLabel: '确认执行',
+            payload: {
+              ...args,
+              transport: 'ssh',
+              target: parsed.target || args.target,
+              ...(parsed.local_user ? { local_user: parsed.local_user } : {}),
+              channel: parsed.channel || args.channel || 'beta',
+              pkg_mgr: p.pkg_mgr || args.pkg_mgr || 'auto',
+              ...(parsed.node_id ? { node_id: parsed.node_id } : {}),
+              ...(parsed.node_name ? { node_name: parsed.node_name } : {}),
+            },
+          }
+        } else {
+          const params: ActionProposalParamRow[] = [
+            { label: '连接方式', value: String(parsed.transport || args.transport || '') },
+            { label: '目标地址', value: String(parsed.target || args.target || '') },
+            ...(parsed.local_user ? [{ label: '本机执行用户', value: String(parsed.local_user) }] : []),
+            { label: '安装渠道', value: String(parsed.channel || args.channel || 'beta') },
+            {
+              label: '节点归属',
+              value: parsed.node_id
+                ? `认领已有节点 (${parsed.node_id})`
+                : `自动新建并认领 (${String(parsed.node_name || args.node_name || '')})`,
+            },
+            { label: '旁路网关', value: parsed.enable_gateway ? '开启' : '关闭' },
+            ...(parsed.enable_gateway
+              ? [
+                  { label: '分流策略', value: String(parsed.policy || 'blacklist') },
+                  { label: '所在区域', value: String(parsed.region || 'domestic') },
+                  ...(parsed.exit_node_id ? [{ label: '出口节点', value: String(parsed.exit_node_id) }] : []),
+                ]
+              : []),
+            ...(parsed.gateway ? [{ label: '控制端', value: String(parsed.gateway) }] : []),
+            ...pfRows,
+          ]
+          proposal = {
+            id: `remote-deploy-${Date.now()}`,
+            kind: 'remote_deploy_node',
+            title: `确认远程安装：${String(parsed.target || args.target || '')}`,
+            summary: '已核对目标机环境，确认后将下载校验、安装、认领/新建节点并启动隧道。',
+            risk: 'danger',
+            mutating: true,
+            params,
+            impact: '会在目标机安装或更新 /opt/mynet 与系统服务，并认领/新建对应节点。',
+            confirmLabel: '确认执行',
+            payload: {
+              ...args,
+              transport: parsed.transport || args.transport,
+              target: parsed.target || args.target,
+              ...(parsed.local_user ? { local_user: parsed.local_user } : {}),
+              channel: parsed.channel || args.channel || 'beta',
+              ...(parsed.node_id ? { node_id: parsed.node_id } : {}),
+              ...(parsed.node_name ? { node_name: parsed.node_name } : {}),
+              enable_gateway: Boolean(parsed.enable_gateway),
+              ...(parsed.exit_node_id ? { exit_node_id: parsed.exit_node_id } : {}),
+              region: parsed.region || 'domestic',
+              policy: parsed.policy || 'blacklist',
+            },
+          }
+        }
+      }
+    } catch {
+      /* non-JSON text result */
+    }
+    return {
+      content: truncateRedacted(merged),
+      ...(inputForm ? { inputForm } : {}),
+      ...(proposal ? { proposal } : {}),
+    }
   } catch {
     return null
   }

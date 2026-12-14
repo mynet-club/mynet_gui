@@ -145,6 +145,16 @@
               />
             </div>
 
+            <!-- 交互式参数补充表单卡片（needs_input=true） -->
+            <div v-if="message.role === 'assistant' && message.inputForms && message.inputForms.length > 0" class="input-forms-list q-mt-sm">
+              <InteractiveQuestionsCard
+                v-for="(iform, fIdx) in message.inputForms"
+                :key="`${iform.toolName}-${fIdx}`"
+                :form="iform"
+                @submit="onSubmitInputForm"
+              />
+            </div>
+
             <!-- 兼容旧 [[action:<id>]] 文本标记 -->
             <div v-if="message.role === 'assistant'" class="action-row">
               <q-btn
@@ -372,9 +382,11 @@ import {
   dispatchLocalAiTool,
   executeActionProposal,
   type ActionProposalCard,
+  type InteractiveInputForm,
 } from '../../services/ai/localToolBridge'
 import { getCachedKbStatus, syncPublicKb, type PublicKbSyncStatus } from '../../services/ai/publicKbSync'
 import ActionProposalCardView from './ActionProposalCard.vue'
+import InteractiveQuestionsCard from './InteractiveQuestionsCard.vue'
 import { localApi, localGatewayApi, listCloudNodes, LocalApiError } from '../../services/local/localApi'
 import {
   REPAIR_ACTIONS,
@@ -396,6 +408,7 @@ interface UiMessage {
   pending?: boolean
   toolTraces?: ToolTraceItem[]
   proposals?: ActionProposalCard[]
+  inputForms?: InteractiveInputForm[]
   actionGroups?: ActionButtonGroup[]
   suggestions?: SuggestedActionButton[]
 }
@@ -738,6 +751,26 @@ function executeSlashCommand(cmd: SlashCommandItem): void {
   }
 }
 
+function onSubmitInputForm(payload: { form: InteractiveInputForm; answers: Record<string, string> }): void {
+  if (streaming.value) return
+  const merged: Record<string, unknown> = { ...payload.form.knownArgs }
+  for (const [k, v] of Object.entries(payload.answers)) {
+    if (k === 'enable_gateway') {
+      merged[k] = v === 'true'
+    } else if (k === 'port') {
+      const n = Number(v)
+      if (!Number.isNaN(n)) merged[k] = n
+    } else {
+      merged[k] = v
+    }
+  }
+  const label = LOCAL_AI_TOOL_LABELS[payload.form.toolName] ?? '当前操作'
+  const summary = Object.entries(merged)
+    .map(([k, v]) => `${k}=${String(v)}`)
+    .join('，')
+  askQuick(`我已确认「${label}」的以下信息：${summary}。请先完成只读机器检查并生成预览确认卡片供我确认后再执行。`)
+}
+
 function onSuggestionClick(btn: SuggestedActionButton): void {
   if (btn.kind === 'route' && btn.route) {
     navigateAssistantRoute(btn.route)
@@ -820,6 +853,7 @@ async function send(): Promise<void> {
     pending: true,
     toolTraces: [],
     proposals: [],
+    inputForms: [],
   })
   messages.value.push(reply)
   streaming.value = true
@@ -906,6 +940,9 @@ async function send(): Promise<void> {
           if (execRes.proposal) {
             reply.proposals!.push(execRes.proposal)
           }
+          if (execRes.inputForm) {
+            reply.inputForms!.push(execRes.inputForm)
+          }
           conversation.push({
             role: 'tool',
             tool_call_id: tc.id,
@@ -932,6 +969,7 @@ async function send(): Promise<void> {
     } else {
       reply.suggestions = buildFollowUpSuggestions({
         scope: 'local',
+        uiMode: currentUiMode.value,
         toolNames: (reply.toolTraces ?? []).map((tr) => tr.label),
         answerText: reply.content,
         userPrompt: question,

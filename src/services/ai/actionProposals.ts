@@ -16,6 +16,9 @@ export type ActionProposalKind =
   | 'local_utc_relay_toggle'
   | 'local_remote_monitor_policy'
   | 'local_acceleration_toggle'
+  | 'remote_deploy_node'
+  | 'remote_set_gateway_dns'
+  | 'remote_deploy_openwrt'
   | 'create_node'
   | 'rename_node'
   | 'update_node_status'
@@ -191,6 +194,73 @@ export async function executeActionProposal(
       return enabled
         ? '已开启本机个人 UTC 加密中转（utc-edge）。'
         : '已暂停本机个人 UTC 加密中转（utc-edge）。'
+    }
+
+    case 'remote_deploy_node':
+    case 'remote_set_gateway_dns':
+    case 'remote_deploy_openwrt': {
+      const deployArgs = { ...proposal.payload, confirm: true }
+      const envBase = (import.meta.env.VITE_LOCAL_API_BASE as string | undefined)?.trim()
+      const mcpUrl = envBase ? `${envBase.replace(/\/$/, '')}/mcp` : '/mcp'
+      const resp = await localHttp.post(
+        mcpUrl,
+        {
+          jsonrpc: '2.0',
+          id: `proposal-remote-${Date.now()}`,
+          method: 'tools/call',
+          params: {
+            name: proposal.kind,
+            arguments: deployArgs,
+          },
+        },
+        { baseURL: '', timeout: 240000 },
+      )
+      const body = resp.data as {
+        error?: { message?: string }
+        result?: { content?: Array<{ text?: string }>; isError?: boolean }
+      } | null
+      if (body?.error) {
+        throw new Error(body.error.message || '远程操作失败')
+      }
+      const text = (body?.result?.content ?? []).map((c) => c.text ?? '').join('\n').trim()
+      if (body?.result?.isError) {
+        let msg = text
+        try {
+          const parsed = JSON.parse(text) as { error?: string; output?: string }
+          msg = [parsed.error, parsed.output].filter(Boolean).join('\n') || text
+        } catch {
+          /* raw */
+        }
+        throw new Error(msg || '远程操作执行失败')
+      }
+      try {
+        const parsed = JSON.parse(text) as {
+          version?: string
+          node_id?: string
+          node_name?: string
+          target?: string
+          gateway_ip?: string
+          dns_ip?: string
+          pkg_mgr?: string
+          verify?: Record<string, string>
+        }
+        if (proposal.kind === 'remote_set_gateway_dns') {
+          return `已设置 ${parsed.target ?? ''} 的默认网关为 ${parsed.gateway_ip ?? ''}，DNS 为 ${parsed.dns_ip ?? ''}`
+        }
+        const v = parsed.verify ?? {}
+        const parts = [
+          `操作完成：${parsed.target ?? ''}`,
+          parsed.version ? `版本：${parsed.version}` : '',
+          parsed.pkg_mgr ? `包管理：${parsed.pkg_mgr}` : '',
+          parsed.node_id ? `节点：${parsed.node_name || ''} (${parsed.node_id})` : '',
+          v.mynetd ? `守护进程=${v.mynetd}` : '',
+          v.mynet_gnb ? `隧道=${v.mynet_gnb}` : '',
+          v.tun_ip ? `虚拟 IP=${v.tun_ip}` : '',
+        ].filter(Boolean)
+        return parts.join(' · ')
+      } catch {
+        return text || '远程操作已完成'
+      }
     }
 
     case 'local_remote_monitor_policy': {
