@@ -4,6 +4,7 @@ import debug from '../utils/debug'
 import { LocalStorage } from 'quasar'
 import { tokenManager, AUTH_EXPIRED_EVENT } from '../utils/tokenManager'
 import { TENANT_SELECTION_KEY, LEGACY_TENANT_SELECTION_KEY } from '../config/app'
+import { isLocalMode } from '../config/localMode'
 
 // 立即执行的日志，确认文件被加载
 debug.log('🔐 [Boot] Auth module loaded and executing...')
@@ -27,6 +28,33 @@ export default boot(async ({ router }) => {
     throw error
   }
 
+  // 本机模式：会话权威在 mynetd（credential.json），启动时以 /wizard/state 同步，
+  // 浏览器不保留长效 token，避免云端状态与本机状态分裂。
+  if (isLocalMode()) {
+    try {
+      const { localHttp } = await import('../services/local/localApi')
+      const res = await localHttp.get('/wizard/state', { timeout: 5000 })
+      const d = (res.data as {
+        data?: {
+          logged_in?: boolean
+          user_email?: string
+          user_id?: string | number
+          tenant_id?: string | number
+        }
+      })?.data
+      authStore.syncFromLocalSession(d || { logged_in: false })
+      if (authStore.isAuthenticated) {
+        try {
+          await authStore.restoreCurrentTenant()
+        } catch (tenantError) {
+          debug.warn('🔐 [Boot] Failed to load user tenants in local mode:', tenantError)
+        }
+      }
+    } catch (localErr) {
+      debug.warn('🔐 [Boot] Local daemon unavailable during boot, keeping unauthenticated state:', localErr)
+      authStore.syncFromLocalSession({ logged_in: false })
+    }
+  } else {
   // 检查本地存储的认证信息
   const token = tokenManager.getAccessToken()
   const userInfo = LocalStorage.getItem('user_info') as string | null
@@ -127,6 +155,7 @@ export default boot(async ({ router }) => {
   } else {
     debug.log('🔐 [Boot] No valid auth data found, user not authenticated')
   }
+  }
 
   // 认证恢复完毕后注册唯一守卫，避免 localStorage 与 store 判断分叉。
   setupRouteGuards(router, authStore)
@@ -135,10 +164,14 @@ export default boot(async ({ router }) => {
   // 会话过期后不能留在云端空间看占位帐号；云端页（/cloud/* 或兼容 /app/*）回登录页并带上原路径，
   // 本机面板页（meta.local）不拦 —— 那边有 needs_login 横幅 + 登录框。
   const onAuthExpired = () => {
-    authStore.user = null
-    authStore.token = null
-    authStore.tokenExpiry = 0
-    LocalStorage.remove('user_info')
+    if (isLocalMode()) {
+      authStore.syncFromLocalSession({ logged_in: false })
+    } else {
+      authStore.user = null
+      authStore.token = null
+      authStore.tokenExpiry = 0
+      LocalStorage.remove('user_info')
+    }
     const cur = router.currentRoute.value
     const isCloud =
       cur.path === '/cloud' ||

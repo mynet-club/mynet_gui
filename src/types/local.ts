@@ -297,6 +297,7 @@ export interface LocalUtcPeerState {
 export interface LocalUtcStatus {
   enabled: boolean
   configured: boolean
+  refs_ready?: boolean
   running: boolean
   config_path?: string
   config_version?: number
@@ -304,6 +305,24 @@ export interface LocalUtcStatus {
   edge_candidates: string[]
   peers: LocalUtcPeerState[]
   last_error?: string
+}
+
+export interface LocalUtcEnrollInstallPayload {
+  certificate_pem: string
+  ca_pem: string
+  trust: {
+    core_public_key: string
+  }
+  material: {
+    url: string
+    server_pin: string
+    edge_pin: string
+    core_ticket_public: string
+    issuer: string
+    key_id: string
+    relay_pin: string
+    relay_public: string
+  }
 }
 
 export interface LocalUtcPairsPayload {

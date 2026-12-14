@@ -13,6 +13,7 @@ import type { User, Tenant } from '../types'
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<User | null>(null)
   const token = ref<string | null>(null)
+  const localAuthenticated = ref(false)
   const isLoading = ref(false)
   const currentTenant = ref<Tenant | null>(null)
   const availableTenants = ref<Tenant[]>([])
@@ -47,10 +48,15 @@ export const useAuthStore = defineStore('auth', () => {
     LocalStorage.remove(LEGACY_TENANT_SELECTION_KEY)
   }
   
-  // 修改认证状态的判断逻辑
+  // 修改认证状态的判断逻辑：
+  // 本机桌面模式由 mynetd 持有唯一会话（localAuthenticated），浏览器不保存长效 token；
+  // 纯 Web 模式继续按 token + tokenExpiry 判断。
   const isAuthenticated = computed(() => {
-    const hasValidToken = !!token.value && tokenExpiry.value > Date.now()
     const hasUser = !!user.value
+    if (localAuthenticated.value && hasUser) {
+      return true
+    }
+    const hasValidToken = !!token.value && tokenExpiry.value > Date.now()
     debug.log('🔧 [AUTH] Authentication check:', { 
       hasValidToken, 
       hasUser, 
@@ -62,6 +68,67 @@ export const useAuthStore = defineStore('auth', () => {
     })
     return hasValidToken && hasUser
   })
+
+  const syncFromLocalSession = (state?: {
+    logged_in?: boolean | undefined
+    user_email?: string | undefined
+    user_name?: string | undefined
+    user_id?: string | number | undefined
+    tenant_id?: string | number | undefined
+  } | null) => {
+    // 本机模式浏览器零持有长效 token，清理任何历史残留避免与 mynetd 会话分裂
+    tokenManager.clearTokens()
+    token.value = null
+    tokenExpiry.value = 0
+
+    if (!state?.logged_in) {
+      localAuthenticated.value = false
+      user.value = null
+      currentTenant.value = null
+      availableTenants.value = []
+      LocalStorage.remove('user_info')
+      LocalStorage.remove(TENANT_SELECTION_KEY)
+      LocalStorage.remove(LEGACY_TENANT_SELECTION_KEY)
+      return
+    }
+
+    const nextEmail = String(state.user_email ?? '').trim()
+    const nextUserId = state.user_id !== undefined && state.user_id !== null && String(state.user_id).trim() !== ''
+      ? String(state.user_id).trim()
+      : (user.value?.user_id !== undefined ? String(user.value.user_id) : '')
+    const prevEmail = String(user.value?.email ?? '').trim()
+    const prevUserId = user.value?.user_id !== undefined ? String(user.value.user_id) : ''
+    const accountChanged = Boolean(
+      (prevEmail && nextEmail && prevEmail !== nextEmail) ||
+      (prevUserId && nextUserId && prevUserId !== nextUserId)
+    )
+    if (accountChanged) {
+      currentTenant.value = null
+      availableTenants.value = []
+      LocalStorage.remove(TENANT_SELECTION_KEY)
+      LocalStorage.remove(LEGACY_TENANT_SELECTION_KEY)
+    }
+
+    const parsedTenant = state.tenant_id !== undefined && state.tenant_id !== null && /^\d+$/.test(String(state.tenant_id).trim())
+      ? Number(String(state.tenant_id).trim())
+      : (accountChanged ? undefined : user.value?.tenant_id)
+    const fallbackName = String(state.user_name ?? '').trim() ||
+      (!accountChanged && user.value?.name ? user.value.name : '') ||
+      (nextEmail ? nextEmail.split('@')[0] || nextEmail : 'MyNet')
+
+    const nextUser: User = {
+      ...(accountChanged ? {} : (user.value || {})),
+      id: nextUserId || (accountChanged ? '' : (user.value?.id ?? '')),
+      user_id: nextUserId || (accountChanged ? '' : (user.value?.user_id ?? '')),
+      name: fallbackName,
+      email: nextEmail || (accountChanged ? '' : (user.value?.email ?? '')),
+      ...(parsedTenant ? { tenant_id: parsedTenant } : {})
+    } as User
+
+    user.value = nextUser
+    localAuthenticated.value = true
+    LocalStorage.set('user_info', JSON.stringify(nextUser))
+  }
   
   const isTokenExpired = computed(() => {
     return tokenExpiry.value <= Date.now()
@@ -73,6 +140,60 @@ export const useAuthStore = defineStore('auth', () => {
   ) => {
     isLoading.value = true
     try {
+      // 本机模式统一走 mynetd /wizard/login，只签发一次会话且浏览器零持有长效 token
+      if (isLocalMode()) {
+        const { localHttp } = await import('../services/local/localApi')
+        const res = await localHttp.post('/wizard/login', {
+          email: credentials.email.trim(),
+          password: credentials.password
+        })
+        const body = res.data as {
+          success?: boolean
+          message?: string
+          data?: {
+            logged_in?: boolean
+            user_email?: string
+            user_name?: string
+            user_id?: string | number
+            tenant_id?: string | number
+          }
+        }
+        if (body?.success === false) {
+          throw new Error(body.message || '登录失败')
+        }
+        syncFromLocalSession({
+          logged_in: true,
+          user_email: body?.data?.user_email || credentials.email.trim(),
+          user_name: body?.data?.user_name,
+          user_id: body?.data?.user_id,
+          tenant_id: body?.data?.tenant_id
+        })
+        try {
+          await refreshUserData()
+        } catch (profileErr) {
+          debug.warn('🔧 [AUTH] Profile refresh skipped after local login:', profileErr)
+        }
+        try {
+          await restoreCurrentTenant()
+        } catch (tenantError) {
+          debug.warn('🔧 [AUTH] Tenant context unavailable after local login:', tenantError)
+        }
+        if (!options?.skipLocalSync) {
+          try {
+            const { useExperienceStore } = await import('./experience')
+            await useExperienceStore().refreshAll()
+          } catch (expError) {
+            debug.warn('🔧 [AUTH] Experience refresh skipped after local login:', expError)
+          }
+        }
+        return {
+          auth_token: '',
+          refresh_token: '',
+          user: user.value,
+          expires_at: 0
+        }
+      }
+
       const response = await apiService.login(credentials)
       
       debug.log('🔧 [AUTH] Login response received:', response.data)
@@ -157,20 +278,6 @@ export const useAuthStore = defineStore('auth', () => {
         debug.warn('🔧 [AUTH] Tenant context unavailable after login:', tenantError)
       }
       
-      if (isLocalMode() && !options?.skipLocalSync) {
-        try {
-          const { localHttp } = await import('../services/local/localApi')
-          await localHttp.post('/wizard/login', {
-            email: credentials.email.trim(),
-            password: credentials.password
-          })
-          const { useExperienceStore } = await import('./experience')
-          useExperienceStore().refreshAll().catch(() => undefined)
-        } catch (localSyncError) {
-          debug.warn('🔧 [AUTH] Local daemon session sync skipped:', localSyncError)
-        }
-      }
-
       debug.log('🔧 [AUTH] Login completed successfully:', {
         user: user.value?.name,
         token: token.value ? '***' : null,
@@ -184,6 +291,28 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   const logout = async (options?: { skipLocalSync?: boolean }) => {
+    if (isLocalMode()) {
+      if (!options?.skipLocalSync) {
+        try {
+          const { localHttp } = await import('../services/local/localApi')
+          await localHttp.post('/wizard/logout')
+        } catch (localLogoutError) {
+          debug.warn('🔧 [AUTH] Local daemon logout sync skipped:', localLogoutError)
+        }
+      }
+      syncFromLocalSession({ logged_in: false })
+      if (!options?.skipLocalSync) {
+        try {
+          const { useExperienceStore } = await import('./experience')
+          await useExperienceStore().refreshAll()
+        } catch {
+          /* ignore */
+        }
+      }
+      debug.log('🔧 [AUTH] Cleared local unified auth data')
+      return
+    }
+
     try {
       await apiService.logout()
     } catch (error) {
@@ -193,6 +322,7 @@ export const useAuthStore = defineStore('auth', () => {
     // 清除本地数据
     user.value = null
     token.value = null
+    localAuthenticated.value = false
     currentTenant.value = null
     availableTenants.value = []
     tokenExpiry.value = 0
@@ -204,18 +334,6 @@ export const useAuthStore = defineStore('auth', () => {
     LocalStorage.remove('user_info')
     LocalStorage.remove(TENANT_SELECTION_KEY)
     LocalStorage.remove(LEGACY_TENANT_SELECTION_KEY)
-
-    // 主动退出时同步注销本机 mynetd 的用户级凭证（credential.json）；节点级隧道与心跳不受影响
-    if (isLocalMode() && !options?.skipLocalSync) {
-      try {
-        const { localHttp } = await import('../services/local/localApi')
-        await localHttp.post('/wizard/logout')
-        const { useExperienceStore } = await import('./experience')
-        useExperienceStore().refreshAll().catch(() => undefined)
-      } catch (localLogoutError) {
-        debug.warn('🔧 [AUTH] Local daemon logout sync skipped:', localLogoutError)
-      }
-    }
 
     debug.log('🔧 [AUTH] Cleared all auth data')
   }
@@ -428,12 +546,14 @@ export const useAuthStore = defineStore('auth', () => {
   return {
     user,
     token,
+    localAuthenticated,
     isLoading,
     currentTenant,
     availableTenants,
     tokenExpiry,
     isAuthenticated,
     isTokenExpired,
+    syncFromLocalSession,
     login,
     logout,
     switchTenant,

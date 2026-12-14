@@ -89,16 +89,20 @@
 
     <!-- 右侧主详情区（无顶部 Tab，随左侧选中设备切换本机 / 对端视图） -->
     <main class="ex-main">
-      <!-- 未初始化本机节点时，直接在 Lite / 极致版内嵌初始化向导，不跳转到专业版布局 -->
-      <div v-if="needsOnboarding" style="padding: 8px 0">
-        <div class="ex-banner-warn" style="margin-bottom: 12px">
-          <span>尚未检测到本机节点，请在此完成初始化（自动识别旧设备 / 选择已有节点 / 一键创建新节点）。</span>
-          <button type="button" class="ex-btn primary" @click="refreshAll">完成后刷新</button>
-        </div>
-        <LocalOnboardingPage />
+      <!-- 本机服务不可用时的明确可恢复提示 -->
+      <div v-if="daemonUnavailable" class="ex-banner-warn" style="margin: 12px 0">
+        <span>本机 MyNet 服务暂未就绪或不可访问，请确认后台服务已启动后重试。</span>
+        <button type="button" class="ex-btn primary" :disabled="loading" @click="refreshAll">
+          {{ loading ? '检测中...' : '重新检测' }}
+        </button>
       </div>
 
-      <!-- 未登录云端时的温和提示（不阻塞本机节点与本机分流操作） -->
+      <!-- 未初始化本机节点时，直接在 Lite / 极致版内嵌初始化向导，完成后自动刷新并留在极致版 -->
+      <div v-else-if="needsOnboarding" style="padding: 8px 0">
+        <LocalOnboardingPage embedded @completed="onOnboardingCompleted" />
+      </div>
+
+      <!-- 未登录云端时的温和提示（不阻塞已初始化本机节点与本机分流操作） -->
       <div v-else-if="cloudAuthMissing" class="ex-banner-warn">
         <span>当前仅展示本机节点与已组网对端；登录云端账号后可同步全部自有设备并使用好友配对码。</span>
         <button type="button" class="ex-btn" @click="goCloudLogin">去登录</button>
@@ -126,8 +130,8 @@
         </button>
       </div>
 
-      <!-- 1. 顶部设备概览卡 -->
-      <section v-if="selectedDevice" class="ex-card ex-header-card">
+      <!-- 1. 顶部设备概览卡（初始化向导进行中不展示远端设备卡片干扰主流程） -->
+      <section v-if="!needsOnboarding && !daemonUnavailable && selectedDevice" class="ex-card ex-header-card">
         <div class="ex-header-left">
           <div class="ex-header-icon">{{ deviceEmoji(selectedDevice) }}</div>
           <div>
@@ -167,7 +171,7 @@
       </section>
 
       <!-- ================= 视图 A：选中本机设备 ================= -->
-      <template v-if="selectedDevice?.isLocal">
+      <template v-if="!needsOnboarding && !daemonUnavailable && selectedDevice?.isLocal">
         <!-- 卡片 2：本机共享文件夹（M3） -->
         <section class="ex-card">
           <div class="ex-card-head">
@@ -289,45 +293,50 @@
 
           <div>
             <div class="ex-field-label">当前出口节点</div>
-            <div class="ex-exit-grid" role="radiogroup" aria-label="当前出口节点">
+            <div class="ex-exit-bar">
               <button
                 type="button"
-                class="ex-exit-card"
-                :class="{ selected: !selectedExitPeer }"
-                :aria-checked="!selectedExitPeer"
-                role="radio"
-                @click="selectedExitPeer = ''"
+                class="ex-exit-trigger"
+                aria-haspopup="dialog"
+                :aria-expanded="showExitModal"
+                @click="openExitModal"
               >
-                <div class="ex-exit-card-top">
-                  <span class="ex-exit-dot direct" />
-                  <span class="ex-exit-name">本机直连</span>
-                  <span v-if="!selectedExitPeer" class="ex-exit-check">✓</span>
+                <div class="ex-exit-trigger-main">
+                  <div class="ex-exit-trigger-head">
+                    <span
+                      class="ex-exit-dot"
+                      :class="
+                        !selectedExitNode
+                          ? 'direct'
+                          : selectedExitNode.online
+                            ? 'online'
+                            : 'offline'
+                      "
+                    />
+                    <span class="ex-exit-name">
+                      {{ selectedExitNode ? selectedExitNode.name : '本机直连' }}
+                    </span>
+                    <span
+                      v-if="selectedExitNode"
+                      class="ex-exit-tag"
+                      :class="selectedExitNode.isFriend ? 'friend' : 'own'"
+                    >
+                      {{ selectedExitNode.isFriend ? '好友' : '自有' }}
+                    </span>
+                  </div>
+                  <div class="ex-exit-trigger-sub">
+                    <template v-if="selectedExitNode">
+                      <span class="ex-mono">{{ selectedExitNode.vip || '未分配 VIP' }}</span>
+                      <span v-if="!selectedExitNode.online"> · 离线</span>
+                    </template>
+                    <template v-else>不走出口节点</template>
+                  </div>
                 </div>
-                <div class="ex-exit-meta">不走出口节点</div>
+                <span class="ex-exit-trigger-btn">切换 ▾</span>
               </button>
-
-              <button
-                v-for="node in exitCandidates"
-                :key="node.id"
-                type="button"
-                class="ex-exit-card"
-                :class="{ selected: selectedExitPeer === node.id, offline: !node.online }"
-                :aria-checked="selectedExitPeer === node.id"
-                role="radio"
-                @click="selectedExitPeer = node.id"
-              >
-                <div class="ex-exit-card-top">
-                  <span class="ex-exit-dot" :class="node.online ? 'online' : 'offline'" />
-                  <span class="ex-exit-name" :title="node.name">{{ node.name }}</span>
-                  <span v-if="selectedExitPeer === node.id" class="ex-exit-check">✓</span>
-                </div>
-                <div class="ex-exit-meta">
-                  <span class="ex-mono">{{ node.vip || '未分配 VIP' }}</span>
-                  <span class="ex-exit-tag" :class="node.isFriend ? 'friend' : 'own'">
-                    {{ node.isFriend ? '好友' : '自有' }}
-                  </span>
-                </div>
-              </button>
+              <span v-if="exitCandidates.length > 0" class="ex-hint">
+                共 {{ exitCandidates.length }} 个可选出口
+              </span>
             </div>
           </div>
 
@@ -401,7 +410,7 @@
       </template>
 
       <!-- ================= 视图 B：选中对端设备（自有 / 朋友） ================= -->
-      <template v-else-if="selectedDevice">
+      <template v-else-if="!needsOnboarding && !daemonUnavailable && selectedDevice">
         <!-- 卡片 2：共享文件夹（M3） -->
         <section class="ex-card">
           <div class="ex-card-head">
@@ -714,6 +723,83 @@
         </div>
       </div>
     </div>
+
+    <!-- 弹窗 5：选择网络出口节点 -->
+    <div v-if="showExitModal" class="ex-modal-mask" @click.self="showExitModal = false">
+      <div class="ex-modal ex-exit-modal" role="dialog" aria-modal="true" aria-label="选择出口节点">
+        <div class="ex-modal-head">
+          <span class="ex-modal-title">选择出口节点</span>
+          <button type="button" class="ex-modal-close" @click="showExitModal = false">×</button>
+        </div>
+
+        <div class="ex-hint">
+          仅展示已授权的 Linux / OpenWrt 出口节点；选择后请点击卡片中的「应用出口与分流」生效。
+        </div>
+
+        <input
+          v-if="exitCandidates.length > 5"
+          v-model="exitSearchQuery"
+          type="text"
+          class="ex-input"
+          placeholder="搜索节点名称、VIP 或来源（自有 / 好友）..."
+        />
+
+        <div class="ex-exit-modal-list">
+          <div class="ex-exit-grid" role="radiogroup" aria-label="出口节点列表">
+            <button
+              v-if="!exitSearchQuery.trim()"
+              type="button"
+              class="ex-exit-card"
+              :class="{ selected: !selectedExitPeer }"
+              :aria-checked="!selectedExitPeer"
+              role="radio"
+              @click="selectExitPeer('')"
+            >
+              <div class="ex-exit-card-top">
+                <span class="ex-exit-dot direct" />
+                <span class="ex-exit-name">本机直连</span>
+                <span v-if="!selectedExitPeer" class="ex-exit-check">✓</span>
+              </div>
+              <div class="ex-exit-meta">不走出口节点</div>
+            </button>
+
+            <button
+              v-for="node in filteredExitCandidates"
+              :key="node.id"
+              type="button"
+              class="ex-exit-card"
+              :class="{ selected: selectedExitPeer === node.id, offline: !node.online }"
+              :aria-checked="selectedExitPeer === node.id"
+              role="radio"
+              @click="selectExitPeer(node.id)"
+            >
+              <div class="ex-exit-card-top">
+                <span class="ex-exit-dot" :class="node.online ? 'online' : 'offline'" />
+                <span class="ex-exit-name" :title="node.name">{{ node.name }}</span>
+                <span v-if="selectedExitPeer === node.id" class="ex-exit-check">✓</span>
+              </div>
+              <div class="ex-exit-meta">
+                <span class="ex-mono">{{ node.vip || '未分配 VIP' }}</span>
+                <span class="ex-exit-tag" :class="node.isFriend ? 'friend' : 'own'">
+                  {{ node.isFriend ? '好友' : '自有' }}
+                </span>
+              </div>
+            </button>
+          </div>
+
+          <div v-if="exitCandidates.length === 0" class="ex-hint" style="margin-top: 8px">
+            暂无其他已授权的 Linux / OpenWrt 出口节点
+          </div>
+          <div
+            v-else-if="exitSearchQuery.trim() && filteredExitCandidates.length === 0"
+            class="ex-hint"
+            style="margin-top: 8px"
+          >
+            未找到匹配的出口节点
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -723,12 +809,13 @@ import { errorMessage as displayError, feedback } from 'src/utils/feedback'
 import UpdateEntry from '../../components/mynet/UpdateEntry.vue'
 import { isLocalMode } from '../../config/localMode'
 
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import LocalOnboardingPage from '../local/LocalOnboardingPage.vue'
 import { useQuasar } from 'quasar'
 import { nodeService } from '../../services/node/nodeService'
 import { routesService } from '../../services/route/routesService'
+import { utcService } from '../../services/utc/utcService'
 import { pairingService, type PairingRequestItem, type PairingSettings } from '../../services/pairing/pairingService'
 import {
   parseShareErrorPayload,
@@ -738,6 +825,9 @@ import {
 } from '../../services/peer/peerSessionService'
 import { localApi, localGatewayApi, localHttp } from '../../services/local/localApi'
 import { tokenManager } from '../../utils/tokenManager'
+import { useAuthStore } from '../../stores/auth'
+import { useExperienceStore } from '../../stores/experience'
+import { resolveOnboardingState } from '../../utils/onboardingState'
 import {
   SERVICE_PACKS,
   buildDesktopAddress,
@@ -754,8 +844,11 @@ import './extreme.css'
 
 const $q = useQuasar()
 const router = useRouter()
+const authStore = useAuthStore()
+const experienceStore = useExperienceStore()
 
 const loading = ref(false)
+const hasProbed = ref(false)
 const cloudAuthMissing = ref(false)
 const devices = ref<ExtremeDevice[]>([])
 const deviceStatusMap = ref<Record<string, 'online' | 'waiting' | 'offline'>>({})
@@ -767,6 +860,8 @@ const localDriver = ref('')
 const showPairModal = ref(false)
 const showMcpModal = ref(false)
 const showSettingsModal = ref(false)
+const showExitModal = ref(false)
+const exitSearchQuery = ref('')
 
 // M3 Local & Peer Share state
 const shareConfig = ref<LocalShareConfig>({
@@ -807,6 +902,8 @@ const unlinking = ref(false)
 
 // UTC state
 const utcEnabled = ref(false)
+const utcConfigured = ref(false)
+const utcRefsReady = ref(false)
 const utcRunning = ref(false)
 const togglingUtc = ref(false)
 
@@ -858,10 +955,23 @@ const sortedDevices = computed(() => {
   return [...devices.value].sort((a, b) => rank(a) - rank(b))
 })
 const localDevice = computed(
-  () => sortedDevices.value.find((d) => d.isLocal) || sortedDevices.value[0] || null
+  () => sortedDevices.value.find((d) => d.isLocal) || null
 )
+const onboardingResolution = computed(() =>
+  resolveOnboardingState({
+    isLocalMode: isLocalMode(),
+    loading: loading.value,
+    daemonError: experienceStore.error,
+    experience: experienceStore.experience,
+    authAuthenticated: authStore.isAuthenticated,
+    localNodeId: localNodeId.value,
+    hasConfirmedLocalDevice: Boolean(localDevice.value),
+    localDeviceOnline: Boolean(localDevice.value?.online)
+  })
+)
+const daemonUnavailable = computed(() => hasProbed.value && onboardingResolution.value.daemonUnavailable)
 const needsOnboarding = computed(
-  () => !loading.value && isLocalMode() && !localNodeId.value && !localDevice.value
+  () => hasProbed.value && onboardingResolution.value.needsOnboarding && !onboardingResolution.value.needsLogin
 )
 const selectedDevice = computed(
   () => devices.value.find((d) => d.id === selectedId.value) || localDevice.value
@@ -891,6 +1001,33 @@ const exitCandidates = computed(() => {
   }
   return cands
 })
+
+const selectedExitNode = computed(() => {
+  if (!selectedExitPeer.value) return null
+  return exitCandidates.value.find((c) => c.id === selectedExitPeer.value) || null
+})
+
+const filteredExitCandidates = computed(() => {
+  const q = exitSearchQuery.value.trim().toLowerCase()
+  if (!q) return exitCandidates.value
+  return exitCandidates.value.filter(
+    (node) =>
+      node.name.toLowerCase().includes(q) ||
+      (node.vip && node.vip.toLowerCase().includes(q)) ||
+      (node.isFriend ? '好友' : '自有').includes(q)
+  )
+})
+
+function openExitModal() {
+  exitSearchQuery.value = ''
+  showExitModal.value = true
+}
+
+function selectExitPeer(peerId: string) {
+  selectedExitPeer.value = peerId
+  showExitModal.value = false
+  exitSearchQuery.value = ''
+}
 
 const shareAddress = computed(() => buildShareAddress(selectedDevice.value?.vip || ''))
 const desktopAddress = computed(() => buildDesktopAddress(selectedDevice.value?.vip || ''))
@@ -982,9 +1119,31 @@ function deviceStatusText(dev: ExtremeDevice): string {
   return '离线'
 }
 
+function formatOverlayIp(raw: unknown): string {
+  if (raw === null || raw === undefined) return ''
+  const s = String(raw).trim()
+  if (!s) return ''
+  if (/^\d+$/.test(s)) {
+    const n = Number(s)
+    if (n > 0 && n <= 0xffffffff) {
+      return `${(n >>> 24) & 255}.${(n >>> 16) & 255}.${(n >>> 8) & 255}.${n & 255}`
+    }
+  }
+  return s
+}
+
+function isExitCapableNode(item: Record<string, unknown>, os: string): boolean {
+  const nodeType = Number(item.node_type ?? 0)
+  // 后端 Node::NODE_TYPE_GATEWAY (4) | Node::NODE_TYPE_PROXY (64)
+  if (Number.isFinite(nodeType) && (nodeType & (4 | 64)) !== 0) {
+    return true
+  }
+  return isLinuxOrRouter(os)
+}
+
 function formatPlatform(raw: string): string {
   const s = (raw || '').toLowerCase()
-  if (s === 'darwin' || s.includes('mac')) return 'macOS'
+  if (s.includes('darwin') || s.includes('mac')) return 'macOS'
   if (s.includes('win')) return 'Windows'
   if (s.includes('openwrt')) return 'OpenWrt'
   if (s.includes('linux')) return 'Linux'
@@ -1092,6 +1251,8 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
 
   if (utcRes.status === 'fulfilled') {
     utcEnabled.value = !!utcRes.value.enabled
+    utcConfigured.value = !!utcRes.value.configured
+    utcRefsReady.value = !!utcRes.value.refs_ready
     utcRunning.value = !!utcRes.value.running
   }
 
@@ -1108,7 +1269,7 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
  * 第二层：若已登录云端，叠加完整自有设备、朋友设备、OS/出口资格与配对请求。
  */
 async function mergeCloudLayer(map: Map<string, ExtremeDevice>) {
-  if (!tokenManager.getAccessToken()) {
+  if (!authStore.isAuthenticated && !tokenManager.getAccessToken()) {
     cloudAuthMissing.value = true
     return
   }
@@ -1130,34 +1291,40 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>) {
   if (localNodeId.value) ownNodeIds.add(localNodeId.value)
 
   if (nodesRes.status === 'fulfilled') {
-    const raw = nodesRes.value as unknown as { data?: { nodes?: unknown[]; data?: unknown[] } | unknown[] }
-    const arr = Array.isArray(raw.data)
-      ? raw.data
-      : Array.isArray((raw.data as { nodes?: unknown[] })?.nodes)
-        ? (raw.data as { nodes: unknown[] }).nodes
-        : Array.isArray((raw.data as { data?: unknown[] })?.data)
-          ? (raw.data as { data: unknown[] }).data
-          : []
+    const raw = nodesRes.value as unknown as {
+      data?: { nodes?: unknown[] | { data?: unknown[] }; data?: unknown[] } | unknown[]
+    }
+    const rawData = raw.data
+    const rawNodes = rawData && !Array.isArray(rawData) ? rawData.nodes : undefined
+    const arr = Array.isArray(rawData)
+      ? rawData
+      : Array.isArray(rawNodes)
+        ? rawNodes
+        : rawNodes && typeof rawNodes === 'object' && Array.isArray((rawNodes as { data?: unknown[] }).data)
+          ? (rawNodes as { data: unknown[] }).data
+          : rawData && !Array.isArray(rawData) && Array.isArray(rawData.data)
+            ? rawData.data
+            : []
 
     for (const item of arr as Record<string, unknown>[]) {
       const id = String(item.node_id ?? item.id ?? '')
       if (!id) continue
       ownNodeIds.add(id)
       const existing = map.get(id)
-      const os = formatPlatform(String(item.os_type ?? item.os ?? item.platform ?? existing?.os ?? ''))
+      const os = formatPlatform(String(item.os_type ?? item.os_name ?? item.os ?? item.platform ?? existing?.os ?? ''))
       const isLocal = existing?.isLocal || (localNodeId.value !== '' && id === localNodeId.value)
       const st = resolveCloudStatusState(item)
       deviceStatusMap.value[id] = isLocal && existing?.online ? 'online' : st
       map.set(id, {
         id,
         name: String(item.node_name ?? item.name ?? existing?.name ?? `节点 ${id}`),
-        // 本机实时 VIP / 在线态优先于云端心跳
-        vip: existing?.vip || String(item.virtual_ip ?? item.vip ?? item.ip ?? ''),
+        // 本机实时 VIP / 在线态优先于云端心跳；云端整型 IP 转为点分十进制
+        vip: existing?.vip || formatOverlayIp(item.virtual_ip ?? item.node_ip ?? item.vip ?? item.ip),
         os,
         online: isLocal && existing ? existing.online : st === 'online',
         isLocal,
         isFriend: false,
-        isExitCandidate: isLinuxOrRouter(os),
+        isExitCandidate: isExitCapableNode(item, os),
       })
     }
   }
@@ -1217,6 +1384,15 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>) {
 async function refreshAll() {
   loading.value = true
   try {
+    if (isLocalMode()) {
+      await experienceStore.refreshExperience().catch(() => undefined)
+      const wizard = experienceStore.experience?.wizard as
+        | { logged_in?: boolean; user_email?: string; user_id?: string | number; tenant_id?: string | number }
+        | undefined
+      if (wizard) {
+        authStore.syncFromLocalSession(wizard)
+      }
+    }
     const map = await loadLocalLayer()
     await mergeCloudLayer(map)
     const list = Array.from(map.values())
@@ -1226,8 +1402,28 @@ async function refreshAll() {
     }
   } finally {
     loading.value = false
+    hasProbed.value = true
   }
 }
+
+async function onOnboardingCompleted() {
+  await refreshAll()
+}
+
+watch(needsOnboarding, (need, prevNeed) => {
+  if (prevNeed && !need && !loading.value) {
+    refreshAll().catch(() => undefined)
+  }
+})
+
+watch(
+  () => [hasProbed.value, loading.value, onboardingResolution.value.needsLogin] as const,
+  ([probed, isLoading, needLogin]) => {
+    if (probed && !isLoading && needLogin && isLocalMode()) {
+      router.replace({ path: '/auth/login', query: { redirect: '/lite' } }).catch(() => undefined)
+    }
+  }
+)
 
 async function applyExitConfig() {
   applyingExit.value = true
@@ -1257,12 +1453,46 @@ async function toggleUtc() {
   togglingUtc.value = true
   try {
     const next = !utcEnabled.value
+    if (next && !utcConfigured.value) {
+      if (!utcRefsReady.value) {
+        const { csr_pem } = await localApi.createUtcEnrollCsr(localNodeId.value || undefined)
+        const enrolled = await utcService.enrollClient({
+          csr_pem,
+          ...(localNodeId.value ? { node_id: localNodeId.value } : {}),
+        })
+        const installed = await localApi.installUtcEnrollBundle({
+          certificate_pem: enrolled.certificate_pem,
+          ca_pem: enrolled.ca_pem,
+          trust: enrolled.trust,
+          material: enrolled.material,
+        })
+        utcRefsReady.value = !!installed.refs_ready
+      }
+      const remote = await utcService.getClientConfig(
+        localNodeId.value ? { node_id: localNodeId.value } : undefined
+      )
+      if (!remote.peers || remote.peers.length === 0) {
+        notify('云端暂无已建立的 UTC 配对，请先在专业控制台建立配对', 'info')
+        return
+      }
+      const synced = await localApi.syncUtcConfig({
+        edge_candidates: remote.edge_candidates,
+        peers: remote.peers.map((p) => ({
+          name: p.name,
+          transport_id: p.transport_id,
+        })),
+      })
+      utcConfigured.value = !!synced.configured
+      utcRefsReady.value = !!synced.refs_ready
+    }
     const res = await localApi.putUtcAcceleration(next)
     utcEnabled.value = !!res.enabled
+    utcConfigured.value = !!res.configured
+    utcRefsReady.value = !!res.refs_ready
     utcRunning.value = !!res.running
     notify(next ? '已开启本机 UTC 加速' : '已关闭本机 UTC 加速', 'positive')
   } catch (err) {
-    notify(err instanceof Error ? err.message : '切换 UTC 加速失败', 'negative')
+    notify(displayError(err, '切换 UTC 加速失败'), 'negative')
   } finally {
     togglingUtc.value = false
   }

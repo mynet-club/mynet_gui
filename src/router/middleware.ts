@@ -4,7 +4,7 @@
 
 import { Router } from 'vue-router'
 import debug from 'src/utils/debug'
-import { resolveCallbackRedirect } from 'src/utils/callbackGuard'
+import { resolveCallbackRedirect, resolveInternalRedirect } from 'src/utils/callbackGuard'
 
 function localHost(): boolean {
   // 内联判定，避免打包分块把 helper 抽走后语义漂移。
@@ -48,7 +48,9 @@ export function setupRouteGuards(router: Router, auth: RouteAuthState) {
         window.location.href = target.href
         return false
       }
-      return '/cloud/dashboard'
+      const internalRedirect = resolveInternalRedirect(to.query.redirect)
+      if (internalRedirect) return internalRedirect
+      return localHost() ? '/lite' : '/cloud/dashboard'
     }
 
     // 本机地址即本机面：本机面板路由不强制云端登录。

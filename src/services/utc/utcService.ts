@@ -56,6 +56,27 @@ export const utcService = {
   getClientConfig: (params?: { transport_id?: string; node_id?: string }) =>
     getData<UtcClientConfig>('/utc/client-config', params),
 
+  enrollClient: (payload: { csr_pem: string; transport_id?: string; node_id?: string }) =>
+    postData<{
+      scope: string
+      transport_id: string
+      node_id: string | null
+      certificate_pem: string
+      ca_pem: string
+      expires_at: string
+      trust: { core_public_key: string }
+      material: {
+        url: string
+        server_pin: string
+        edge_pin: string
+        core_ticket_public: string
+        issuer: string
+        key_id: string
+        relay_pin: string
+        relay_public: string
+      }
+    }>('/utc/client-enroll', payload),
+
   listTransports: (params?: { node_id?: string }) =>
     getData<UtcTransportList>('/utc/transports', params),
 

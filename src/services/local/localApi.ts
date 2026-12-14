@@ -14,6 +14,7 @@ import type {
   LocalUtcPairResultPayload,
   LocalUtcPairsPayload,
   LocalUtcStatus,
+  LocalUtcEnrollInstallPayload,
   LocalUtcSyncPayload,
   PluginProxyStatus
 } from '../../types/local'
@@ -352,6 +353,10 @@ export const localApi = {
     request<LocalUtcStatus>('put', '/utc/acceleration', { enabled }),
   syncUtcConfig: (payload: LocalUtcSyncPayload) =>
     request<LocalUtcStatus>('post', '/utc/sync', payload),
+  createUtcEnrollCsr: (nodeId?: string) =>
+    request<{ csr_pem: string }>('post', '/utc/enroll/csr', nodeId ? { node_id: nodeId } : {}),
+  installUtcEnrollBundle: (payload: LocalUtcEnrollInstallPayload) =>
+    request<LocalUtcStatus>('post', '/utc/enroll/install', payload),
   // 本机网关域名配置（conf/gateways.json）
   getGatewayConfig: () =>
     request<{
