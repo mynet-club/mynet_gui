@@ -83,8 +83,17 @@
           </div>
         </div>
 
-        <div v-for="(message, index) in messages" :key="index" class="message" :class="message.role">
-          <div class="bubble" :class="message.role">
+        <div
+          v-for="(message, index) in messages"
+          :key="index"
+          class="message"
+          :class="[message.role, { 'message--notice': message.isSystemNotice }]"
+        >
+          <div v-if="message.isSystemNotice" class="form-submitted-notice">
+            <q-icon name="check_circle" size="14px" color="primary" class="q-mr-xs" />
+            <span>{{ message.displayContent ?? message.content }}</span>
+          </div>
+          <div v-else class="bubble" :class="message.role">
             <!-- 可折叠工具调用轨迹胶囊 -->
             <div v-if="message.role === 'assistant' && message.toolTraces && message.toolTraces.length > 0" class="tool-traces q-mb-xs">
               <button
@@ -133,7 +142,7 @@
               @click="onMarkdownClick"
               v-html="renderAssistantHtml(message)"
             />
-            <div v-else class="content">{{ message.content }}</div>
+            <div v-else class="content">{{ message.displayContent ?? message.content }}</div>
 
             <!-- 结构化 HITL 动作确认卡片（云端与本机共享组件） -->
             <div v-if="message.role === 'assistant' && message.proposals && message.proposals.length > 0" class="proposal-list q-mt-sm">
@@ -213,6 +222,23 @@
               />
             </div>
 
+            <!-- 用户提示词底部：一键复制 -->
+            <div
+              v-if="message.role === 'user' && !message.isSystemNotice && (message.displayContent ?? message.content).trim() !== ''"
+              class="msg-footer msg-footer--user"
+            >
+              <q-btn
+                flat
+                dense
+                no-caps
+                size="xs"
+                class="copy-user-btn"
+                :icon="copiedMessageIndex === index ? 'check' : 'content_copy'"
+                :label="copiedMessageIndex === index ? '已复制' : '复制'"
+                @click="copyFullMessage(message, index)"
+              />
+            </div>
+
             <!-- 助手消息底部：复制全文 -->
             <div
               v-if="message.role === 'assistant' && !message.pending && stripActionMarkers(message.content).trim() !== ''"
@@ -266,10 +292,9 @@
           outlined
           dense
           :maxlength="2000"
-          placeholder="输入 / 查看快捷命令（如 /list），或直接描述排障需求…"
-          :disable="!isConfigured"
+          :placeholder="executingProposal ? '正在执行当前操作，请等待完成后再继续对话…' : '输入 / 查看快捷命令（如 /list），或直接描述排障需求…'"
+          :disable="!isConfigured || executingProposal"
           @keydown="onInputKeydown"
-          @keydown.enter.exact.prevent="onInputEnter"
         />
         <div class="row items-center q-mt-sm">
           <q-btn
@@ -281,7 +306,7 @@
             icon="apps"
             label="/list 常见操作"
             class="q-mr-sm"
-            :disable="streaming"
+            :disable="streaming || executingProposal"
             @click="pushCommonActionsMessage"
           />
           <span class="text-caption text-grey-7">{{ draft.length }} / 2000</span>
@@ -377,6 +402,7 @@ import {
   type SuggestedActionButton,
 } from '../../services/ai/slashCommands'
 import {
+  buildPlannedStepsForProposal,
   LOCAL_AI_TOOL_LABELS,
   LOCAL_BYO_TOOLS,
   dispatchLocalAiTool,
@@ -405,6 +431,8 @@ interface ToolTraceItem {
 interface UiMessage {
   role: 'user' | 'assistant'
   content: string
+  displayContent?: string
+  isSystemNotice?: boolean
   pending?: boolean
   toolTraces?: ToolTraceItem[]
   proposals?: ActionProposalCard[]
@@ -492,6 +520,7 @@ function syncByokState(): void {
 const messages = ref<UiMessage[]>(loadByokHistory())
 const draft = ref('')
 const streaming = ref(false)
+const executingProposal = ref(false)
 const sendCooldown = ref(false)
 const error = ref('')
 const scrollRef = ref<any>(null)
@@ -545,7 +574,7 @@ watch(draft, () => {
 })
 
 const canSend = computed(
-  () => isConfigured.value && !streaming.value && !sendCooldown.value && draft.value.trim() !== '',
+  () => isConfigured.value && !streaming.value && !executingProposal.value && !sendCooldown.value && draft.value.trim() !== '',
 )
 
 function startSendCooldown(): void {
@@ -604,7 +633,10 @@ function onMarkdownClick(event: MouseEvent): void {
 }
 
 async function copyFullMessage(message: UiMessage, index: number): Promise<void> {
-  const plain = stripActionMarkers(message.content).trim()
+  const raw = message.role === 'user'
+    ? (message.displayContent ?? message.content)
+    : stripActionMarkers(message.content)
+  const plain = raw.trim()
   if (!plain) return
   const ok = await copyTextToClipboard(plain)
   if (!ok) {
@@ -623,7 +655,7 @@ function persistHistory(): void {
   saveByokHistory(
     messages.value
       .filter((m) => !m.pending && m.content.trim() !== '')
-      .map((m) => ({ role: m.role, content: m.content })),
+      .map((m) => ({ role: m.role, content: m.displayContent ?? m.content })),
   )
 }
 
@@ -711,10 +743,10 @@ function reset(): void {
   isNearBottom.value = true
 }
 
-function askQuick(question: string): void {
-  if (streaming.value || sendCooldown.value || !isConfigured.value) return
+function askQuick(question: string, displayContent?: string, isSystemNotice = false): void {
+  if (streaming.value || executingProposal.value || sendCooldown.value || !isConfigured.value) return
   draft.value = question
-  send().catch(() => undefined)
+  send(displayContent, isSystemNotice).catch(() => undefined)
 }
 
 function pushCommonActionsMessage(): void {
@@ -752,7 +784,7 @@ function executeSlashCommand(cmd: SlashCommandItem): void {
 }
 
 function onSubmitInputForm(payload: { form: InteractiveInputForm; answers: Record<string, string> }): void {
-  if (streaming.value) return
+  if (streaming.value || executingProposal.value) return
   const merged: Record<string, unknown> = { ...payload.form.knownArgs }
   for (const [k, v] of Object.entries(payload.answers)) {
     if (k === 'enable_gateway') {
@@ -768,7 +800,9 @@ function onSubmitInputForm(payload: { form: InteractiveInputForm; answers: Recor
   const summary = Object.entries(merged)
     .map(([k, v]) => `${k}=${String(v)}`)
     .join('，')
-  askQuick(`我已确认「${label}」的以下信息：${summary}。请先完成只读机器检查并生成预览确认卡片供我确认后再执行。`)
+  const llmPrompt = `我已确认「${label}」的以下信息：${summary}。请先完成只读机器检查并生成预览确认卡片供我确认后再执行。`
+  const friendlyDisplay = `已提交「${label}」配置，正在进行只读检查…`
+  askQuick(llmPrompt, friendlyDisplay, true)
 }
 
 function onSuggestionClick(btn: SuggestedActionButton): void {
@@ -787,24 +821,47 @@ function onSuggestionClick(btn: SuggestedActionButton): void {
 }
 
 function onInputKeydown(event: KeyboardEvent): void {
-  if (!slashMenuOpen.value) return
-  const len = matchedSlashCommands.value.length
-  if (len === 0) return
-  if (event.key === 'ArrowDown') {
-    event.preventDefault()
-    slashSelectedIndex.value = (slashSelectedIndex.value + 1) % len
-  } else if (event.key === 'ArrowUp') {
-    event.preventDefault()
-    slashSelectedIndex.value = (slashSelectedIndex.value - 1 + len) % len
-  } else if (event.key === 'Escape') {
-    event.preventDefault()
-    slashMenuDismissed.value = true
-  } else if (event.key === 'Tab') {
-    const picked = matchedSlashCommands.value[slashSelectedIndex.value]
-    if (picked) {
-      event.preventDefault()
-      draft.value = picked.command
+  // 中英文输入法（IME）选词/组词期间按下回车或方向键时严禁误触发送或菜单切换
+  if (event.isComposing || event.keyCode === 229) return
+
+  if (slashMenuOpen.value) {
+    const len = matchedSlashCommands.value.length
+    if (len > 0) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        slashSelectedIndex.value = (slashSelectedIndex.value + 1) % len
+        return
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        slashSelectedIndex.value = (slashSelectedIndex.value - 1 + len) % len
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        slashMenuDismissed.value = true
+        return
+      }
+      if (event.key === 'Tab') {
+        const picked = matchedSlashCommands.value[slashSelectedIndex.value]
+        if (picked) {
+          event.preventDefault()
+          draft.value = picked.command
+          return
+        }
+      }
     }
+  }
+
+  if (
+    event.key === 'Enter' &&
+    !event.shiftKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.metaKey
+  ) {
+    event.preventDefault()
+    onInputEnter()
   }
 }
 
@@ -824,7 +881,7 @@ function onInputEnter(): void {
   send().catch(() => undefined)
 }
 
-async function send(): Promise<void> {
+async function send(displayContent?: string, isSystemNotice = false): Promise<void> {
   const question = draft.value.trim()
   if (!canSend.value || question === '') return
   if (Date.now() - lastSendAt < SEND_THROTTLE_MS) return
@@ -844,7 +901,12 @@ async function send(): Promise<void> {
     allowProNavigation.value = false
   }
 
-  messages.value.push({ role: 'user', content: question })
+  messages.value.push({
+    role: 'user',
+    content: question,
+    ...(displayContent ? { displayContent } : {}),
+    ...(isSystemNotice ? { isSystemNotice: true } : {}),
+  })
   draft.value = ''
 
   const reply = reactive<UiMessage>({
@@ -875,11 +937,14 @@ async function send(): Promise<void> {
     scrollToBottom(false)
   }, 60)
 
-  const MAX_TOOL_ROUNDS = 4
+  const MAX_TOOL_ROUNDS = 6
   let useTools = true
+  let endedWithToolCalls = false
+  const seenToolCalls = new Set<string>()
 
   try {
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+      endedWithToolCalls = false
       let result: { text: string; toolCalls: import('../../services/ai/byokChat').ByokToolCall[] }
       try {
         result = await streamByokChat({
@@ -919,6 +984,7 @@ async function send(): Promise<void> {
         break
       }
 
+      endedWithToolCalls = true
       conversation.push({
         role: 'assistant',
         content: result.text || null,
@@ -926,6 +992,20 @@ async function send(): Promise<void> {
       })
 
       for (const tc of result.toolCalls) {
+        const callKey = `${tc.function.name}:${(tc.function.arguments || '').trim()}`
+        if (seenToolCalls.has(callKey)) {
+          conversation.push({
+            role: 'tool',
+            tool_call_id: tc.id,
+            name: tc.function.name,
+            content: JSON.stringify({
+              note: '该工具已使用相同参数调用过，请勿重复调用，直接综合已有信息回复用户。',
+            }),
+          })
+          continue
+        }
+        seenToolCalls.add(callKey)
+
         const trace: ToolTraceItem = reactive({
           id: `${tc.id}_${round}`,
           label: LOCAL_AI_TOOL_LABELS[tc.function.name] ?? tc.function.name,
@@ -962,9 +1042,36 @@ async function send(): Promise<void> {
       }
     }
 
+    // 达到工具调用轮次上限时，强制追加一轮不带 tools 的收尾总结请求，避免空回复误报配额问题
+    if (endedWithToolCalls && streamedText.trim() === '' && reply.content.trim() === '') {
+      conversation.push({
+        role: 'user',
+        content: '工具查询已收集完毕，请不要再调用工具，直接基于上方已获取的结果用简洁中文回答刚才的问题；如果工具结果里确实没有某项记录，请如实说明。',
+      })
+      const finalRes = await streamByokChat({
+        config: { ...form },
+        messages: conversation,
+        tools: undefined,
+        signal: controller.signal,
+        allowLocalProxyFallback: true,
+        onDelta: (chunk) => {
+          streamedText += chunk
+          flushRender.schedule()
+        },
+      })
+      flushRender.flush()
+      if (reply.content === '' && finalRes.text) {
+        reply.content = finalRes.text
+      }
+    }
+
     flushRender.flush()
     reply.pending = false
-    if (reply.content.trim() === '' && (!reply.proposals || reply.proposals.length === 0)) {
+    if (
+      reply.content.trim() === '' &&
+      (!reply.proposals || reply.proposals.length === 0) &&
+      (!reply.inputForms || reply.inputForms.length === 0)
+    ) {
       error.value = '模型未返回任何内容，请检查模型名称与 Key 配额。'
     } else {
       reply.suggestions = buildFollowUpSuggestions({
@@ -997,17 +1104,52 @@ function stop(): void {
 }
 
 async function onExecuteProposal(card: ActionProposalCard, confirmed: boolean): Promise<void> {
+  if (executingProposal.value || streaming.value) return
+  executingProposal.value = true
   card.status = 'running'
   card.errorText = ''
   card.resultText = ''
+  const planned = buildPlannedStepsForProposal(card)
+  if (planned.length > 0) {
+    card.steps = planned
+  }
+  let stageIdx = 0
+  const stageTimer = planned.length > 1
+    ? setInterval(() => {
+        if (!card.steps || card.status !== 'running') return
+        if (stageIdx < card.steps.length - 1) {
+          const cur = card.steps[stageIdx]
+          const next = card.steps[stageIdx + 1]
+          if (cur && next && cur.status === 'running') {
+            cur.status = 'done'
+            next.status = 'running'
+            stageIdx += 1
+          }
+        }
+      }, 4500)
+    : null
   try {
     const output = await executeActionProposal(card, confirmed)
+    if (stageTimer) clearInterval(stageTimer)
     card.status = 'done'
+    if (card.steps && card.steps.length > 0) {
+      for (const s of card.steps) {
+        if (s.status !== 'error') s.status = 'done'
+      }
+    }
     card.resultText = output
     await refreshLocalSnapshot()
   } catch (e) {
+    if (stageTimer) clearInterval(stageTimer)
     card.status = 'error'
     card.errorText = (e as Error).message || '执行失败'
+    if (card.steps && card.steps.every((s) => s.status !== 'error')) {
+      const runningStep = card.steps.find((s) => s.status === 'running')
+      if (runningStep) runningStep.status = 'error'
+    }
+  } finally {
+    if (stageTimer) clearInterval(stageTimer)
+    executingProposal.value = false
   }
 }
 
@@ -1083,6 +1225,23 @@ onBeforeUnmount(() => {
 .message { display: flex; width: 100%; min-width: 0; margin-bottom: 12px; }
 .message.user { justify-content: flex-end; }
 .message.assistant { justify-content: flex-start; }
+.message--notice { justify-content: center !important; margin-bottom: 10px; }
+.form-submitted-notice {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(36, 90, 199, 0.08);
+  border: 1px solid rgba(36, 90, 199, 0.18);
+  color: #475569;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.body--dark .form-submitted-notice {
+  background: rgba(59, 130, 246, 0.14);
+  border-color: rgba(96, 165, 250, 0.28);
+  color: #cbd5e1;
+}
 .bubble { max-width: 96%; min-width: 0; padding: 10px 12px; border-radius: 12px; word-break: break-word; overflow-wrap: anywhere; box-sizing: border-box; overflow: hidden; }
 .bubble.user { max-width: 88%; background: var(--q-primary); color: #fff; border-bottom-right-radius: 4px; white-space: pre-wrap; }
 .bubble.assistant { width: 100%; max-width: 100%; background: #f1f5f9; color: #0f172a; border-bottom-left-radius: 4px; }
@@ -1121,6 +1280,9 @@ onBeforeUnmount(() => {
 .tool-trace-row { display: flex; align-items: center; gap: 2px; padding: 1px 0; }
 
 .msg-footer { display: flex; justify-content: flex-end; margin-top: 6px; padding-top: 4px; border-top: 1px solid rgba(148, 163, 184, 0.2); }
+.msg-footer--user { border-top-color: rgba(255, 255, 255, 0.22); margin-top: 4px; padding-top: 2px; }
+.copy-user-btn { color: rgba(255, 255, 255, 0.85) !important; font-size: 11px; min-height: 20px; }
+.copy-user-btn:hover { color: #fff !important; }
 .copy-full-btn { opacity: 0.78; font-size: 11.5px; }
 .copy-full-btn:hover { opacity: 1; }
 

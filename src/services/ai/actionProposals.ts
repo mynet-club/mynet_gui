@@ -52,6 +52,12 @@ export interface ActionProposalParamRow {
   value: string
 }
 
+export interface ActionProposalStep {
+  label: string
+  status: 'pending' | 'running' | 'done' | 'error'
+  detail?: string
+}
+
 export interface ActionProposalCard {
   id: string
   kind: ActionProposalKind
@@ -63,8 +69,99 @@ export interface ActionProposalCard {
   payload: Record<string, unknown>
   mutating: boolean
   status: 'pending' | 'running' | 'done' | 'error'
+  steps?: ActionProposalStep[]
   resultText?: string
   errorText?: string
+}
+
+const BACKEND_STEP_LABELS: Record<string, string> = {
+  preflight: '探测目标机系统与架构',
+  resolve_artifact: '解析官方安装包与校验和',
+  download_and_push: '本机下载校验并 SSH 推送',
+  install: '远端校验并安装二进制与服务',
+  node_create: '云端创建节点',
+  claim_and_start_tunnel: '免登录认领节点并启动隧道',
+  gateway_setup: '装配旁路网关与防火墙',
+  verify: '上线验收',
+}
+
+export function buildPlannedStepsForProposal(card: ActionProposalCard): ActionProposalStep[] {
+  if (card.kind === 'remote_deploy_node') {
+    const steps: ActionProposalStep[] = [
+      { label: '探测目标机系统与架构', status: 'running' },
+      { label: '本机下载校验并 SSH 推送安装包', status: 'pending' },
+      { label: '远端安装二进制与 mynetd 服务', status: 'pending' },
+      { label: '免登录认领节点并启动隧道', status: 'pending' },
+    ]
+    if (card.payload.enable_gateway === true) {
+      steps.push({ label: '装配旁路网关与防火墙', status: 'pending' })
+    }
+    steps.push({ label: '上线验收', status: 'pending' })
+    return steps
+  }
+  if (card.kind === 'remote_deploy_openwrt') {
+    return [
+      { label: '探测 OpenWrt 架构与包管理器', status: 'running' },
+      { label: '本机下载校验并推送安装包', status: 'pending' },
+      { label: '路由器安装并启动服务', status: 'pending' },
+      { label: '认领节点并验收上线', status: 'pending' },
+    ]
+  }
+  if (card.kind === 'remote_set_gateway_dns') {
+    return [
+      { label: '探测目标主机当前网络配置', status: 'running' },
+      { label: '备份原默认网关与 DNS 配置', status: 'pending' },
+      { label: '写入新默认网关与 DNS 并验证', status: 'pending' },
+    ]
+  }
+  return []
+}
+
+function formatBackendStepDetail(raw: Record<string, unknown>): string {
+  const step = String(raw.step ?? '')
+  if (step === 'preflight') {
+    return [raw.os, raw.arch].filter(Boolean).join('/')
+  }
+  if (step === 'resolve_artifact') {
+    return [raw.version, raw.file].filter(Boolean).join(' · ')
+  }
+  if (step === 'download_and_push') {
+    const bytes = Number(raw.size_bytes ?? 0)
+    const mb = bytes > 0 ? `${(bytes / (1024 * 1024)).toFixed(2)} MB` : ''
+    return [mb, raw.sha256_verified ? 'SHA256 ✓' : ''].filter(Boolean).join(' · ')
+  }
+  if (step === 'node_create') {
+    return [raw.node_name, raw.node_id ? `(${String(raw.node_id)})` : ''].filter(Boolean).join(' ')
+  }
+  if (step === 'claim_and_start_tunnel' && raw.node_id) {
+    return `节点 ${String(raw.node_id)}`
+  }
+  return ''
+}
+
+function mapBackendStepsToProposalSteps(
+  rawSteps: unknown,
+  failedMessage?: string,
+): ActionProposalStep[] | undefined {
+  if (!Array.isArray(rawSteps) || rawSteps.length === 0) return undefined
+  const mapped: ActionProposalStep[] = rawSteps
+    .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+    .map((s) => {
+      const key = String(s.step ?? '')
+      return {
+        label: BACKEND_STEP_LABELS[key] ?? (key || '执行步骤'),
+        status: 'done' as const,
+        detail: formatBackendStepDetail(s) || undefined,
+      }
+    })
+  if (failedMessage) {
+    const firstLine = failedMessage.split('\n')[0]?.trim() || '当前步骤执行失败'
+    mapped.push({
+      label: firstLine.length > 48 ? `${firstLine.slice(0, 48)}…` : firstLine,
+      status: 'error',
+    })
+  }
+  return mapped
 }
 
 export const VALID_PROPOSAL_KINDS = new Set<ActionProposalKind>([
@@ -226,8 +323,12 @@ export async function executeActionProposal(
       if (body?.result?.isError) {
         let msg = text
         try {
-          const parsed = JSON.parse(text) as { error?: string; output?: string }
+          const parsed = JSON.parse(text) as { error?: string; output?: string; steps?: unknown }
           msg = [parsed.error, parsed.output].filter(Boolean).join('\n') || text
+          const mappedSteps = mapBackendStepsToProposalSteps(parsed.steps, parsed.error || msg)
+          if (mappedSteps) {
+            proposal.steps = mappedSteps
+          }
         } catch {
           /* raw */
         }
@@ -243,6 +344,11 @@ export async function executeActionProposal(
           dns_ip?: string
           pkg_mgr?: string
           verify?: Record<string, string>
+          steps?: unknown
+        }
+        const mappedSteps = mapBackendStepsToProposalSteps(parsed.steps)
+        if (mappedSteps) {
+          proposal.steps = mappedSteps
         }
         if (proposal.kind === 'remote_set_gateway_dns') {
           return `已设置 ${parsed.target ?? ''} 的默认网关为 ${parsed.gateway_ip ?? ''}，DNS 为 ${parsed.dns_ip ?? ''}`

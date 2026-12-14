@@ -19,6 +19,7 @@ import { REPAIR_ACTIONS, getRepairAction, runRepairAction } from '../local/repai
 import { redactDiagnosticText } from './localContext'
 import { searchPublicKbLocalFirst } from './publicKbSync'
 import {
+  buildPlannedStepsForProposal,
   executeActionProposal,
   type ActionProposalCard,
   type ActionProposalKind,
@@ -26,7 +27,14 @@ import {
 } from './actionProposals'
 import type { ByokToolDefinition } from './byokChat'
 
-export { executeActionProposal, type ActionProposalCard, type ActionProposalKind, type ActionProposalParamRow }
+export {
+  buildPlannedStepsForProposal,
+  executeActionProposal,
+  type ActionProposalCard,
+  type ActionProposalKind,
+  type ActionProposalParamRow,
+  type ActionProposalStep,
+}
 
 export interface InteractiveQuestionOption {
   value: string
@@ -119,7 +127,7 @@ const RAW_LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
     type: 'function',
     function: {
       name: 'remote_deploy_node',
-      description: '在远端 Linux 主机（SSH）或 OrbStack Ubuntu 虚拟机上自动探测架构、下载并校验安装包、安装 CLI、认领或新建节点、启动隧道并可选开启旁路网关。未传 confirm=true 仅返回预览并自动渲染「确认执行」按钮卡片。',
+      description: '在远端 Linux 主机（SSH）或 OrbStack Ubuntu 虚拟机上远程安装并配置 MyNet。即使尚未提供目标地址或任何参数，也必须先传已知参数或空对象 {} 调用本工具以弹出交互式表单卡片，严禁纯文字列表提问；参数齐备且未传 confirm=true 时先做只读机器检查并自动渲染「确认执行」按钮卡片。',
       parameters: {
         type: 'object',
         properties: {
@@ -136,7 +144,7 @@ const RAW_LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
           policy: { type: 'string', enum: ['blacklist', 'whitelist'] },
           confirm: { type: 'boolean' },
         },
-        required: ['transport', 'target'],
+        required: [],
       },
     },
   },
@@ -144,7 +152,7 @@ const RAW_LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
     type: 'function',
     function: {
       name: 'remote_set_gateway_dns',
-      description: '通过 SSH 为其他 Linux 或 Windows（需已开启 OpenSSH）主机设置指定节点作为默认网关与 DNS。信息不足返回交互式表单；未传 confirm=true 先做只读机器检查并返回确认卡片。',
+      description: '通过 SSH 为其他 Linux 或 Windows（需已开启 OpenSSH）主机设置指定节点作为默认网关与 DNS。即使尚未提供任何参数，也必须先传已知参数或空对象 {} 调用本工具以弹出交互式表单卡片，严禁纯文字提问；参数齐备且未传 confirm=true 时先做只读机器检查并渲染确认卡片。',
       parameters: {
         type: 'object',
         properties: {
@@ -165,7 +173,7 @@ const RAW_LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
     type: 'function',
     function: {
       name: 'remote_deploy_openwrt',
-      description: '为远端 OpenWrt 路由器执行安装、认领与上线验收。信息不足返回交互式表单（含已有节点选择）；未传 confirm=true 先做只读机器检查并返回确认卡片。',
+      description: '为远端 OpenWrt 路由器执行安装、认领与上线验收。即使尚未提供任何参数，也必须先传已知参数或空对象 {} 调用本工具以弹出交互式表单卡片（含已有节点选择），严禁纯文字提问；参数齐备且未传 confirm=true 时先做只读机器检查并渲染确认卡片。',
       parameters: {
         type: 'object',
         properties: {
@@ -773,8 +781,18 @@ async function tryCallLocalMcpTool(
         (name === 'remote_deploy_node' || name === 'remote_set_gateway_dns' || name === 'remote_deploy_openwrt') &&
         parsed?.dry_run === true
       ) {
-        const pf = (parsed as { preflight?: Record<string, string>; preflight_warning?: string }).preflight
+        const pf = (parsed as { preflight?: Record<string, string>; preflight_warning?: string; preflight_ok?: boolean }).preflight
         const pfWarn = (parsed as { preflight_warning?: string }).preflight_warning
+        const pfOk = (parsed as { preflight_ok?: boolean }).preflight_ok
+        // 只读机器检查未通过时绝不生成「确认执行」卡片，避免前置条件未满足就引导用户点执行。
+        const preflightPassed = pfOk === true || (pfOk !== false && Boolean(pf) && !pfWarn)
+        if (!preflightPassed) {
+          return {
+            content: merged,
+            inputForm,
+            proposal: undefined,
+          }
+        }
         const pfRows: ActionProposalParamRow[] = pf
           ? Object.entries(pf)
               .filter(([, v]) => Boolean(v))

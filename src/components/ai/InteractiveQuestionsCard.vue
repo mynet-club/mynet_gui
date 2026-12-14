@@ -20,6 +20,8 @@
             option-label="label"
             emit-value
             map-options
+            :clearable="!q.required"
+            :placeholder="q.required ? '请选择' : '可选（留空则不选）'"
             dense
             outlined
             :disable="submitted"
@@ -94,19 +96,37 @@ const submitted = ref(false)
 const values = reactive<Record<string, string>>({})
 
 for (const q of props.form.questions) {
-  values[q.field] = q.default ?? (q.options && q.options[0] ? q.options[0].value : '')
+  if (q.default !== undefined && q.default !== '') {
+    values[q.field] = q.default
+  } else if (q.required && q.options && q.options[0]) {
+    values[q.field] = q.options[0].value
+  } else {
+    values[q.field] = ''
+  }
 }
 
 const SAFE_TARGET_RE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,127}$/
+const SAFE_SSH_TARGET_RE = /^[A-Za-z_][A-Za-z0-9._-]{0,31}@[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/
 const SAFE_NODE_NAME_RE = /^[\p{Script=Han}A-Za-z0-9][\p{Script=Han}A-Za-z0-9._-]{2,63}$/u
 const SAFE_NODE_ID_RE = /^[0-9]{1,32}$/
 const SAFE_IPV4_RE = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/
 
+function isSshTransport(): boolean {
+  if (props.form.toolName === 'remote_deploy_openwrt') return true
+  const t = String(values.transport ?? props.form.knownArgs.transport ?? 'ssh').toLowerCase()
+  return t === 'ssh'
+}
+
 function fieldError(q: InteractiveQuestion): string {
   const val = (values[q.field] ?? '').trim()
   if (!val) return ''
-  if (q.field === 'target' && !SAFE_TARGET_RE.test(val)) {
-    return '仅允许字母、数字及 ._@:-，严禁空格、分号、引号或密码/私钥'
+  if (q.field === 'target') {
+    if (isSshTransport() && !SAFE_SSH_TARGET_RE.test(val)) {
+      return 'SSH 连接必须明确登录账号与 IP/主机名，格式：账号@IP（如 arthur@192.168.0.16）'
+    }
+    if (!SAFE_TARGET_RE.test(val)) {
+      return '仅允许字母、数字及 ._@:-，严禁空格、分号、引号或密码/私钥'
+    }
   }
   if (q.field === 'node_name' && !SAFE_NODE_NAME_RE.test(val)) {
     return '须为 3..64 位，仅允许中文、字母、数字及 ._-'

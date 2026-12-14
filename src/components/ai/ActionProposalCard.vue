@@ -43,6 +43,37 @@
         :label="isDanger ? '我已知晓这是高危不可逆操作，确认执行' : '我已核对参数与影响，确认执行'"
       />
 
+      <div v-if="card.steps && card.steps.length > 0" class="proposal-steps q-mt-xs">
+        <div v-for="(st, sIdx) in card.steps" :key="`${st.label}-${sIdx}`" class="proposal-step text-caption">
+          <q-spinner v-if="st.status === 'running'" size="12px" color="primary" class="q-mr-xs" />
+          <q-icon
+            v-else-if="st.status === 'done'"
+            name="check_circle"
+            size="14px"
+            color="positive"
+            class="q-mr-xs"
+          />
+          <q-icon
+            v-else-if="st.status === 'error'"
+            name="cancel"
+            size="14px"
+            color="negative"
+            class="q-mr-xs"
+          />
+          <q-icon
+            v-else
+            name="radio_button_unchecked"
+            size="13px"
+            color="grey-5"
+            class="q-mr-xs"
+          />
+          <span :class="{ 'text-negative': st.status === 'error', 'text-grey-6': st.status === 'pending' }">
+            {{ st.label }}
+          </span>
+          <span v-if="st.detail" class="text-grey-6 q-ml-xs mono">{{ st.detail }}</span>
+        </div>
+      </div>
+
       <div v-if="card.resultText" class="q-mt-xs">
         <pre class="raw mono compact">{{ card.resultText }}</pre>
       </div>
@@ -111,6 +142,9 @@ async function copyResult(): Promise<void> {
 .body--dark .proposal-card { background: #0f172a; border-color: #334155; }
 .body--dark .proposal-card--danger { border-color: rgba(248, 113, 113, 0.55); background: rgba(127, 29, 29, 0.22); }
 .param-row { margin: 2px 0; }
+.proposal-steps { padding: 6px 8px; border-radius: 6px; background: rgba(15, 23, 42, 0.035); border: 1px solid rgba(148, 163, 184, 0.25); display: flex; flex-direction: column; gap: 3px; }
+.body--dark .proposal-steps { background: rgba(255, 255, 255, 0.04); border-color: rgba(148, 163, 184, 0.2); }
+.proposal-step { display: flex; align-items: center; line-height: 1.45; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .raw { margin: 4px 0 0; padding: 8px; border-radius: 6px; background: #0f172a; color: #e2e8f0; overflow-x: auto; font-size: 12px; max-height: 220px; }
 </style>
