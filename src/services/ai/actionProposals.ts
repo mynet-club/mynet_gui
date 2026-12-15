@@ -19,6 +19,8 @@ export type ActionProposalKind =
   | 'remote_deploy_node'
   | 'remote_set_gateway_dns'
   | 'remote_deploy_openwrt'
+  | 'apply_network_tuning'
+  | 'contribute_kb_case'
   | 'create_node'
   | 'rename_node'
   | 'update_node_status'
@@ -114,6 +116,19 @@ export function buildPlannedStepsForProposal(card: ActionProposalCard): ActionPr
       { label: '写入新默认网关与 DNS 并验证', status: 'pending' },
     ]
   }
+  if (card.kind === 'apply_network_tuning') {
+    return [
+      { label: '备份当前网络与内核配置', status: 'running' },
+      { label: '应用白名单调优参数', status: 'pending' },
+      { label: '验证生效结果', status: 'pending' },
+    ]
+  }
+  if (card.kind === 'contribute_kb_case') {
+    return [
+      { label: '校验敏感信息与网络标识脱敏', status: 'running' },
+      { label: '写入本机知识库并更新检索索引', status: 'pending' },
+    ]
+  }
   return []
 }
 
@@ -170,6 +185,8 @@ export const VALID_PROPOSAL_KINDS = new Set<ActionProposalKind>([
   'local_utc_relay_toggle',
   'local_remote_monitor_policy',
   'local_acceleration_toggle',
+  'apply_network_tuning',
+  'contribute_kb_case',
   'create_node',
   'rename_node',
   'update_node_status',
@@ -209,6 +226,7 @@ export const DANGER_PROPOSAL_KINDS = new Set<ActionProposalKind>([
   'release_ip_pool',
   'delete_personal_relay',
   'local_remote_monitor_policy',
+  'apply_network_tuning',
 ])
 
 /**
@@ -367,6 +385,61 @@ export async function executeActionProposal(
         return parts.join(' · ')
       } catch {
         return text || '远程操作已完成'
+      }
+    }
+
+    case 'apply_network_tuning':
+    case 'contribute_kb_case': {
+      const mcpArgs = { ...proposal.payload, confirm: true }
+      const envBase = (import.meta.env.VITE_LOCAL_API_BASE as string | undefined)?.trim()
+      const mcpUrl = envBase ? `${envBase.replace(/\/$/, '')}/mcp` : '/mcp'
+      const resp = await localHttp.post(
+        mcpUrl,
+        {
+          jsonrpc: '2.0',
+          id: `proposal-kb-${Date.now()}`,
+          method: 'tools/call',
+          params: {
+            name: proposal.kind,
+            arguments: mcpArgs,
+          },
+        },
+        { baseURL: '', timeout: 90000 },
+      )
+      const body = resp.data as {
+        error?: { message?: string }
+        result?: { content?: Array<{ text?: string }>; isError?: boolean }
+      } | null
+      if (body?.error) {
+        throw new Error(body.error.message || '执行失败')
+      }
+      const text = (body?.result?.content ?? []).map((c) => c.text ?? '').join('\n').trim()
+      if (body?.result?.isError) {
+        try {
+          const parsed = JSON.parse(text) as { error?: string }
+          throw new Error(parsed.error || text || '执行失败')
+        } catch (e) {
+          if (e instanceof Error && e.message !== text) throw e
+          throw new Error(text || '执行失败')
+        }
+      }
+      try {
+        const parsed = JSON.parse(text) as {
+          title?: string
+          verify_detail?: string
+          backup_path?: string
+          markdown_path?: string
+        }
+        if (proposal.kind === 'contribute_kb_case') {
+          return `已脱敏沉淀到本机知识库：${parsed.title ?? ''}${parsed.markdown_path ? ` (${parsed.markdown_path})` : ''}`
+        }
+        return [
+          `调优已完成：${parsed.title ?? String(proposal.payload.action ?? '')}`,
+          parsed.verify_detail ? `验证：${parsed.verify_detail}` : '',
+          parsed.backup_path ? `备份：${parsed.backup_path}` : '',
+        ].filter(Boolean).join(' · ')
+      } catch {
+        return text || '操作已完成'
       }
     }
 

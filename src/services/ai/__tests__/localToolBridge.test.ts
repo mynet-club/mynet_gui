@@ -78,6 +78,61 @@ describe('localToolBridge', () => {
     expect(res2.inputForm?.questions).toHaveLength(1)
   })
 
+  it('delegates diagnose_network_tuning read-only and converts apply_network_tuning / contribute_kb_case dry-run to HITL cards', async () => {
+    const post = vi.spyOn(localHttp, 'post')
+    const diagPayload = JSON.stringify({
+      overall_status: 'warning',
+      findings: [{ code: 'bbr_disabled', recommended_action: 'enable_bbr' }],
+      matched_kb_articles: [{ id: 'tcp-gro-pmtu-bbr' }],
+    })
+    post.mockResolvedValueOnce({ data: { jsonrpc: '2.0', result: { content: [{ type: 'text', text: diagPayload }] } } })
+    const diagRes = await dispatchLocalAiTool('diagnose_network_tuning', JSON.stringify({ target: 'root@192.168.100.2' }))
+    expect(diagRes.proposal).toBeUndefined()
+    expect(diagRes.content).toContain('"bbr_disabled"')
+
+    const tunePreview = JSON.stringify({
+      dry_run: true,
+      preflight_ok: true,
+      action: 'enable_bbr',
+      title: '启用 TCP BBR 拥塞控制与 fq 队列',
+      scope: 'remote',
+      target: 'root@192.168.100.2',
+      backup_plan: '备份 sysctl 配置',
+      rollback_hint: 'sysctl -w net.ipv4.tcp_congestion_control=cubic',
+      kb_ref: 'tcp-tunnel-experience.md §3',
+    })
+    post.mockResolvedValueOnce({ data: { jsonrpc: '2.0', result: { content: [{ type: 'text', text: tunePreview }] } } })
+    const tuneRes = await dispatchLocalAiTool('apply_network_tuning', JSON.stringify({ action: 'enable_bbr', target: 'root@192.168.100.2' }))
+    expect(tuneRes.proposal).toMatchObject({ kind: 'apply_network_tuning', riskLevel: 'danger', mutating: true, status: 'pending' })
+
+    const tuneDone = JSON.stringify({ success: true, title: '启用 TCP BBR', verify_detail: 'tcp_congestion_control=bbr', backup_path: '/var/lib/mynet/tuning-backups/1' })
+    post.mockResolvedValueOnce({ data: { jsonrpc: '2.0', result: { content: [{ type: 'text', text: tuneDone }] } } })
+    const tuneMsg = await executeActionProposal(tuneRes.proposal!, true)
+    expect(tuneMsg).toContain('tcp_congestion_control=bbr')
+
+    const kbPreview = JSON.stringify({
+      dry_run: true,
+      preflight_ok: true,
+      title: 'OpenWrt 关闭 GRO 解决单向慢速',
+      tags: ['gro', 'openwrt'],
+      redaction_notes: ['已自动匿名化 IPv4 地址'],
+      save_path_preview: '/tmp/kb_contributions/2026-12-15-gro.md',
+    })
+    post.mockResolvedValueOnce({ data: { jsonrpc: '2.0', result: { content: [{ type: 'text', text: kbPreview }] } } })
+    const kbRes = await dispatchLocalAiTool('contribute_kb_case', JSON.stringify({
+      title: 'OpenWrt 关闭 GRO 解决单向慢速',
+      symptom: '单向极慢',
+      root_cause: 'GRO 校验和损坏',
+      solution: '关闭 GRO',
+    }))
+    expect(kbRes.proposal).toMatchObject({ kind: 'contribute_kb_case', riskLevel: 'normal', mutating: true, status: 'pending' })
+
+    const kbSaved = JSON.stringify({ success: true, title: 'OpenWrt 关闭 GRO 解决单向慢速', markdown_path: '/tmp/kb_contributions/2026-12-15-gro.md' })
+    post.mockResolvedValueOnce({ data: { jsonrpc: '2.0', result: { content: [{ type: 'text', text: kbSaved }] } } })
+    const kbMsg = await executeActionProposal(kbRes.proposal!, true)
+    expect(kbMsg).toContain('已脱敏沉淀到本机知识库')
+  })
+
   it('exposes localapi + offline KB + slim read-only cloud summary tools without cloud write tools', () => {
     const names = LOCAL_BYO_TOOLS.map((t) => t.function.name)
     expect(names).toContain('get_onboarding_status')

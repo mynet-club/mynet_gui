@@ -91,6 +91,9 @@ export const LOCAL_AI_TOOL_LABELS: Record<string, string> = {
   run_upgrade: '执行版本升级',
   get_remote_install_plan: '查询远端安装包与校验信息',
   remote_check_health: '检查远程节点健康',
+  diagnose_network_tuning: '排查网络与调优建议',
+  apply_network_tuning: '执行网络调优与修复',
+  contribute_kb_case: '沉淀排障经验到知识库',
   remote_deploy_node: '远程安装 Linux 节点',
   remote_set_gateway_dns: '远程设置网关与 DNS',
   remote_deploy_openwrt: '远程安装 OpenWrt 路由器',
@@ -154,6 +157,72 @@ const RAW_LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
           log_lines: { type: 'integer', description: '可选：SSH 检查附带的最近错误日志行数（默认 30，范围 0..100）' },
           timeout_sec: { type: 'integer', description: '可选：单通道超时秒数（默认 10，范围 3..30）' },
         },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'diagnose_network_tuning',
+      description: '只读执行 MyNet 连通性排查五步法（A-E）与 TCP/隧道调优体检（BBR、GRO/GSO/TSO、PMTU/MTU/MSS、防火墙转发与对端包长二分），支持本机与远端 SSH/OrbStack，自动联动知识库返回根因线索与可执行白名单调优建议。',
+      parameters: {
+        type: 'object',
+        properties: {
+          scope: { type: 'string', enum: ['local', 'remote'], description: '排查范围：local（默认）或 remote（传 target 时自动识别）' },
+          transport: { type: 'string', enum: ['ssh', 'orb'], description: '远端连接方式（默认 ssh）' },
+          target: { type: 'string', description: '可选：远端 SSH 目标（user@host）或 OrbStack 虚拟机名' },
+          port: { type: 'integer', description: '可选：SSH 端口（默认 22）' },
+          local_user: { type: 'string', description: '可选：本机执行 ssh/orb 的非特权用户名' },
+          peer_ip: { type: 'string', description: '可选：待测对端/目标 IP（用于路由核对、PMTU 缓存检测与 50/288/290/1372 包长二分）' },
+          symptom: { type: 'string', enum: ['auto', 'unreachable', 'slow_one_way', 'tls_timeout', 'high_loss', 'ssh_hang'], description: '可选：症状分类' },
+          timeout_sec: { type: 'integer', description: '可选：诊断超时秒数（默认 15，范围 5..45）' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'apply_network_tuning',
+      description: '执行固定白名单内的网络调优与修复（enable_bbr / enable_pmtu_probing / disable_gro / enable_mss_clamp / enable_ip_forward / apply_routes / restart_gnb / restart_mynetd）。零任意命令，未传 confirm=true 时自动生成预检与 HITL 确认卡片，确认后自动备份、应用并验证。',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['enable_bbr', 'enable_pmtu_probing', 'disable_gro', 'enable_mss_clamp', 'enable_ip_forward', 'apply_routes', 'restart_gnb', 'restart_mynetd'] },
+          scope: { type: 'string', enum: ['local', 'remote'] },
+          transport: { type: 'string', enum: ['ssh', 'orb'] },
+          target: { type: 'string', description: '远端 SSH 目标（user@host）或 OrbStack 虚拟机名' },
+          port: { type: 'integer' },
+          local_user: { type: 'string' },
+          iface: { type: 'string', description: '网卡名（disable_gro 时必填如 eth0；enable_mss_clamp 可选隧道口默认 gnb_tun）' },
+          confirm: { type: 'boolean', description: '默认 false 仅预检并生成确认卡片；true 实际执行' },
+        },
+        required: ['action'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'contribute_kb_case',
+      description: '将排查并验证解决成功的故障/调优经验自动脱敏并沉淀到本机知识库（生成公开级 Markdown 与可检索 JSON，供后续排障自动命中与提交官方知识库）。未传 confirm=true 时生成脱敏预览确认卡片。',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: '经验标题' },
+          symptom: { type: 'string', description: '故障现象' },
+          root_cause: { type: 'string', description: '定位根因' },
+          solution: { type: 'string', description: '生效修复/调优方案' },
+          environment: { type: 'string', description: '可选：环境概要' },
+          checks_performed: { type: 'array', items: { type: 'string' }, description: '可选：取证步骤' },
+          tuning_applied: { type: 'array', items: { type: 'string' }, description: '可选：执行的调优动作' },
+          verification_result: { type: 'string', description: '可选：修复后验证指标' },
+          tags: { type: 'array', items: { type: 'string' }, description: '可选：标签（如 bbr, gro, pmtu, mss）' },
+          related_kb: { type: 'array', items: { type: 'string' }, description: '可选：关联官方文档' },
+          anonymize_network: { type: 'boolean', description: '是否匿名化 IP 与 SSH 地址（默认 true）' },
+          confirm: { type: 'boolean', description: '默认 false 生成脱敏预览确认卡片；true 确认落盘' },
+        },
+        required: ['title', 'symptom', 'root_cause', 'solution'],
       },
     },
   },
@@ -728,6 +797,9 @@ const MCP_DELEGATED_LOCAL_TOOLS = new Set<string>([
   'run_local_repair',
   'get_remote_install_plan',
   'remote_check_health',
+  'diagnose_network_tuning',
+  'apply_network_tuning',
+  'contribute_kb_case',
   'remote_deploy_node',
   'remote_set_gateway_dns',
   'remote_deploy_openwrt',
@@ -814,6 +886,76 @@ async function tryCallLocalMcpTool(
           message: typeof parsed.message === 'string' ? parsed.message : undefined,
           questions: parsed.questions,
           knownArgs: { ...args },
+        }
+      } else if (
+        (name === 'apply_network_tuning' || name === 'contribute_kb_case') &&
+        parsed?.dry_run === true
+      ) {
+        const pfOk = (parsed as { preflight_ok?: boolean }).preflight_ok
+        if (pfOk === false) {
+          return { content: truncateRedacted(merged) }
+        }
+        if (name === 'apply_network_tuning') {
+          const p = parsed as {
+            action?: string
+            title?: string
+            scope?: string
+            target?: string
+            iface?: string
+            commands_preview?: string[]
+            backup_plan?: string
+            rollback_hint?: string
+            kb_ref?: string
+          }
+          const targetLabel = p.scope === 'remote' ? String(p.target || args.target || '远端主机') : '本机'
+          proposal = {
+            id: `net-tuning-${Date.now()}`,
+            kind: 'apply_network_tuning',
+            title: `确认执行网络调优：${String(p.title || p.action || args.action || '')}`,
+            summary: `将在${targetLabel}执行白名单调优，变更前自动备份原配置。`,
+            riskLevel: 'danger',
+            mutating: true,
+            paramsPreview: [
+              { label: '执行目标', value: targetLabel },
+              { label: '白名单动作', value: String(p.action || args.action || '') },
+              ...(p.iface ? [{ label: '目标网卡', value: p.iface }] : []),
+              ...(p.kb_ref ? [{ label: '知识库依据', value: p.kb_ref }] : []),
+              ...(p.backup_plan ? [{ label: '备份计划', value: p.backup_plan }] : []),
+              ...(p.rollback_hint ? [{ label: '回滚方式', value: p.rollback_hint }] : []),
+              ...(Array.isArray(p.commands_preview) && p.commands_preview.length > 0
+                ? [{ label: '变更摘要', value: p.commands_preview.join(' ; ') }]
+                : []),
+            ],
+            impact: '将修改目标节点的内核网络参数、网卡卸载或防火墙 MSS 规则（零任意命令，可按回滚命令还原）。',
+            status: 'pending',
+            payload: { ...args },
+          }
+        } else {
+          const p = parsed as {
+            title?: string
+            tags?: string[]
+            redaction_notes?: string[]
+            save_path_preview?: string
+          }
+          proposal = {
+            id: `kb-contrib-${Date.now()}`,
+            kind: 'contribute_kb_case',
+            title: `确认沉淀知识库经验：${String(p.title || args.title || '')}`,
+            summary: '已完成敏感凭据与网络标识脱敏，确认后将写入本机知识库并立即参与后续排障检索。',
+            riskLevel: 'normal',
+            mutating: true,
+            paramsPreview: [
+              { label: '经验标题', value: String(p.title || args.title || '') },
+              ...(Array.isArray(p.tags) && p.tags.length > 0 ? [{ label: '标签', value: p.tags.join(', ') }] : []),
+              ...(Array.isArray(p.redaction_notes) && p.redaction_notes.length > 0
+                ? [{ label: '脱敏校验', value: p.redaction_notes.join('；') }]
+                : []),
+              ...(p.save_path_preview ? [{ label: '落盘位置', value: p.save_path_preview }] : []),
+            ],
+            impact: '会在本机 conf/local/kb_contributions/ 写入脱敏后的公开级 Markdown 与 JSON 知识块。',
+            status: 'pending',
+            payload: { ...args },
+          }
         }
       } else if (
         (name === 'remote_deploy_node' || name === 'remote_set_gateway_dns' || name === 'remote_deploy_openwrt') &&
@@ -1426,7 +1568,10 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
     }
 
     case 'remote_check_health':
-      return { content: JSON.stringify({ error: '当前连接的本机 mynetd 版本暂不支持 remote_check_health（需支持 /mcp 端点）' }) }
+    case 'diagnose_network_tuning':
+    case 'apply_network_tuning':
+    case 'contribute_kb_case':
+      return { content: JSON.stringify({ error: `当前连接的本机 mynetd 版本暂不支持 ${name}（需升级支持 /mcp 端点）` }) }
 
     default:
       return { content: JSON.stringify({ error: `未注册的本机工具：${name}` }) }
