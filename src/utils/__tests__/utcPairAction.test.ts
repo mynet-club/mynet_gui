@@ -32,6 +32,7 @@ function makeDeps(overrides: Partial<PairActionDeps> = {}) {
       return {
         transport_id: '1000',
         edge_candidates: ['edge-a:4433'],
+        edge_candidate_pins: ['a'.repeat(64)],
         peers: [{ name: 'n182', transport_id: 2000 }]
       }
     }),
@@ -70,6 +71,21 @@ function makeDeps(overrides: Partial<PairActionDeps> = {}) {
 }
 
 describe('applyPairIntent', () => {
+  it('enrolls a new endpoint before config lookup and preserves candidate pins', async () => {
+    const ensureEnrollment = vi.fn(async () => {})
+    const { deps } = makeDeps({
+      ensureEnrollment,
+      putLocalIntent: vi.fn(async () => ({ status: { ...status, configured: false }, pairs: [] }))
+    })
+    await applyPairIntent(2000, 'on', deps)
+    expect(ensureEnrollment.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(deps.getClientConfig).mock.invocationCallOrder[0]!
+    )
+    expect(deps.syncUtcConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ edge_candidates: ['edge-a:4433'], edge_candidate_pins: ['a'.repeat(64)] })
+    )
+  })
+
   it('records local intent first, then approves and enables the cloud pair, then rewrites utcd.conf', async () => {
     const { deps, calls } = makeDeps()
     const result = await applyPairIntent(2000, 'on', deps)

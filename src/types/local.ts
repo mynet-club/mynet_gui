@@ -380,5 +380,6 @@ export interface LocalUtcSyncPeer {
 
 export interface LocalUtcSyncPayload {
   edge_candidates?: string[]
+  edge_candidate_pins?: string[]
   peers: LocalUtcSyncPeer[]
 }

@@ -815,6 +815,7 @@ import LocalOnboardingPage from '../local/LocalOnboardingPage.vue'
 import { useQuasar } from 'quasar'
 import { nodeService } from '../../services/node/nodeService'
 import { routesService } from '../../services/route/routesService'
+import { enrollUtcEndpoint } from '../../utils/utcEnrollment'
 import { utcService } from '../../services/utc/utcService'
 import { pairingService, type PairingRequestItem, type PairingSettings } from '../../services/pairing/pairingService'
 import {
@@ -1455,16 +1456,10 @@ async function toggleUtc() {
     const next = !utcEnabled.value
     if (next && !utcConfigured.value) {
       if (!utcRefsReady.value) {
-        const { csr_pem } = await localApi.createUtcEnrollCsr(localNodeId.value || undefined)
-        const enrolled = await utcService.enrollClient({
-          csr_pem,
-          ...(localNodeId.value ? { node_id: localNodeId.value } : {}),
-        })
-        const installed = await localApi.installUtcEnrollBundle({
-          certificate_pem: enrolled.certificate_pem,
-          ca_pem: enrolled.ca_pem,
-          trust: enrolled.trust,
-          material: enrolled.material,
+        const installed = await enrollUtcEndpoint(localNodeId.value || undefined, {
+          createUtcEnrollCsr: localApi.createUtcEnrollCsr,
+          enrollClient: utcService.enrollClient,
+          installUtcEnrollBundle: localApi.installUtcEnrollBundle,
         })
         utcRefsReady.value = !!installed.refs_ready
       }
@@ -1477,6 +1472,7 @@ async function toggleUtc() {
       }
       const synced = await localApi.syncUtcConfig({
         edge_candidates: remote.edge_candidates,
+        ...(remote.edge_candidate_pins ? { edge_candidate_pins: remote.edge_candidate_pins } : {}),
         peers: remote.peers.map((p) => ({
           name: p.name,
           transport_id: p.transport_id,

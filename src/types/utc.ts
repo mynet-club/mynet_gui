@@ -161,6 +161,7 @@ export interface UtcClientConfig {
   transport_id: string
   node_id: string | null
   edge_candidates: string[]
+  edge_candidate_pins?: string[]
   peers: UtcClientConfigPeer[]
   data_source: UtcDataSource
 }

@@ -12,9 +12,11 @@ export interface PairActionDeps {
     peerId: number,
     intent: 'on' | 'off'
   ) => Promise<{ status: LocalUtcStatus; pairs: LocalUtcPairView[] }>
+  ensureEnrollment?: () => Promise<void>
   getClientConfig: () => Promise<{
     transport_id: string
     edge_candidates: string[]
+    edge_candidate_pins?: string[]
     peers: Array<{ name: string; transport_id: number }>
   }>
   createPairApproval: (transportA: string, transportB: string, reason: string) => Promise<unknown>
@@ -25,6 +27,7 @@ export interface PairActionDeps {
   revokePairApproval: (pairId: number, revision: number, reason: string) => Promise<unknown>
   syncUtcConfig: (payload: {
     edge_candidates?: string[]
+    edge_candidate_pins?: string[]
     peers: Array<{ name: string; transport_id: number }>
   }) => Promise<LocalUtcStatus>
   /** 当断开最后一个配对、云端剩余 peers 为空时，关闭本机 utcd 避免空转重试已撤销对端。 */
@@ -68,6 +71,9 @@ export async function applyPairIntent(
 
   try {
     // 2) 云端写回：先确认本机 transport 已登记。
+    if (intent === 'on' && !local.status.refs_ready && !local.status.configured) {
+      await deps.ensureEnrollment?.()
+    }
     const remote = await deps.getClientConfig()
     const localTransport = String(remote.transport_id || '').trim()
     if (!localTransport) {
@@ -96,6 +102,7 @@ export async function applyPairIntent(
       if (after.peers && after.peers.length > 0) {
         result.localStatus = await deps.syncUtcConfig({
           edge_candidates: after.edge_candidates,
+          ...(after.edge_candidate_pins ? { edge_candidate_pins: after.edge_candidate_pins } : {}),
           peers: after.peers.map((p) => ({ name: p.name, transport_id: p.transport_id }))
         })
         result.peersSynced = true

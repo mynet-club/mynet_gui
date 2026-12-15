@@ -305,6 +305,7 @@ import { describeUtcError, utcService } from '../../services/utc/utcService'
 import type { LocalNodeStatus, LocalUtcPairView, LocalUtcStatus } from '../../types/local'
 import { utcModeLabel, utcPairReasonLabel, utcPairStateMeta } from '../../utils/utcFormat'
 import { loadPersistedNames, peerDisplayName } from '../../utils/nodeDisplay'
+import { enrollUtcEndpoint } from '../../utils/utcEnrollment'
 import { applyPairIntent } from '../../utils/utcPairAction'
 import AppPageHeader from '../../components/ui/AppPageHeader.vue'
 import AppNoticeBanner from '../../components/ui/AppNoticeBanner.vue'
@@ -456,10 +457,21 @@ async function refresh() {
   }
 }
 
+async function ensureEnrollment() {
+  if (status.value?.refs_ready || status.value?.configured) return
+  const nodeId = nodeStatus.value?.node_id
+  status.value = await enrollUtcEndpoint(nodeId ? String(nodeId) : undefined, {
+    createUtcEnrollCsr: localApi.createUtcEnrollCsr,
+    enrollClient: utcService.enrollClient,
+    installUtcEnrollBundle: localApi.installUtcEnrollBundle
+  })
+}
+
 async function onSyncConfig() {
   syncing.value = true
   errorMsg.value = ''
   try {
+    await ensureEnrollment()
     const remote = await utcService.getClientConfig(
       nodeStatus.value?.node_id ? { node_id: String(nodeStatus.value.node_id) } : undefined
     )
@@ -469,6 +481,7 @@ async function onSyncConfig() {
     }
     status.value = await localApi.syncUtcConfig({
       edge_candidates: remote.edge_candidates,
+      ...(remote.edge_candidate_pins ? { edge_candidate_pins: remote.edge_candidate_pins } : {}),
       peers: remote.peers.map((p) => ({
         name: p.name,
         transport_id: p.transport_id
@@ -500,6 +513,7 @@ async function onPairIntent(peerId: number, intent: 'on' | 'off') {
   errorMsg.value = ''
   try {
     const result = await applyPairIntent(peerId, intent, {
+      ensureEnrollment,
       putLocalIntent: (id, next) => localApi.putUtcPairIntent(id, next),
       getClientConfig: () =>
         utcService.getClientConfig(
