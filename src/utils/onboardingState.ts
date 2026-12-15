@@ -141,11 +141,12 @@ export function resolveOnboardingState(input: OnboardingStateInput): OnboardingR
   }
 }
 
-export function isNodeStatusOnline(status: LocalNodeStatus | Record<string, unknown> | null | undefined): boolean {
+export function isNodeStatusOnline(status: LocalNodeStatus | Record<string, unknown> | null | undefined, expectedNodeId: string): boolean {
   if (!status || typeof status !== 'object') return false
   const rec = status as Record<string, unknown>
   const state = String(rec.state ?? '').toUpperCase()
-  if (state === 'RUNNING') return true
-  if (rec.online === true && state !== 'STOPPED' && state !== 'UNINSTALLED') return true
-  return false
+  if (!expectedNodeId || String(rec.node_id ?? '') !== expectedNodeId) return false
+  if (rec.active_node_id && String(rec.active_node_id) !== expectedNodeId) return false
+  if (rec.online === false) return false
+  return state === 'RUNNING' || (!state && rec.online === true)
 }

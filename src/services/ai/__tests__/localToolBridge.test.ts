@@ -16,6 +16,25 @@ afterEach(() => {
 })
 
 describe('localToolBridge', () => {
+  it.each(['remote_deploy_node', 'remote_deploy_openwrt', 'remote_set_gateway_dns'])(
+    'uses the confirmation card contract for %s only after a successful preflight',
+    async (name) => {
+      const post = vi.spyOn(localHttp, 'post')
+      for (const preflight_ok of [false, true]) {
+        const text = JSON.stringify({ dry_run: true, preflight_ok, target: 'demo.invalid' })
+        post.mockResolvedValueOnce({ data: { jsonrpc: '2.0', result: { content: [{ type: 'text', text }] } } })
+        const { proposal } = await dispatchLocalAiTool(name, '{}')
+        if (preflight_ok) {
+          expect(proposal).toMatchObject({ kind: name, riskLevel: 'danger', status: 'pending', mutating: true })
+          expect(proposal?.paramsPreview).toContainEqual(expect.objectContaining({ value: 'demo.invalid' }))
+        } else {
+          expect(proposal).toBeUndefined()
+        }
+      }
+      expect(post).toHaveBeenCalledTimes(2)
+    },
+  )
+
   it('exposes localapi + offline KB + slim read-only cloud summary tools without cloud write tools', () => {
     const names = LOCAL_BYO_TOOLS.map((t) => t.function.name)
     expect(names).toContain('get_onboarding_status')

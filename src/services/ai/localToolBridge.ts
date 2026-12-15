@@ -24,6 +24,7 @@ import {
   type ActionProposalCard,
   type ActionProposalKind,
   type ActionProposalParamRow,
+  type ActionProposalStep,
 } from './actionProposals'
 import type { ByokToolDefinition } from './byokChat'
 
@@ -798,9 +799,7 @@ async function tryCallLocalMcpTool(
         const preflightPassed = pfOk === true || (pfOk !== false && Boolean(pf) && !pfWarn)
         if (!preflightPassed) {
           return {
-            content: merged,
-            inputForm,
-            proposal: undefined,
+            content: truncateRedacted(merged),
           }
         }
         const pfRows: ActionProposalParamRow[] = pf
@@ -820,9 +819,9 @@ async function tryCallLocalMcpTool(
             kind: 'remote_set_gateway_dns',
             title: `确认设置网关与 DNS：${String(parsed.target || args.target || '')}`,
             summary: '修改前会自动备份目标主机原默认网关与 DNS 配置。',
-            risk: 'danger',
+            riskLevel: 'danger',
             mutating: true,
-            params: [
+            paramsPreview: [
               { label: '目标主机', value: String(parsed.target || args.target || '') },
               { label: '目标系统', value: String(p.target_os || args.target_os || 'auto') },
               { label: '新默认网关', value: String(p.gateway_ip || args.gateway_ip || '') },
@@ -830,7 +829,7 @@ async function tryCallLocalMcpTool(
               ...pfRows,
             ],
             impact: '将变更目标主机的默认路由与 DNS 指向，请先核对只读检查结果。',
-            confirmLabel: '确认执行',
+            status: 'pending',
             payload: {
               ...args,
               transport: parsed.transport || args.transport,
@@ -848,9 +847,9 @@ async function tryCallLocalMcpTool(
             kind: 'remote_deploy_openwrt',
             title: `确认安装 OpenWrt 路由器：${String(parsed.target || args.target || '')}`,
             summary: '已核对设备环境，确认后将下载校验安装包、安装并认领/新建节点。',
-            risk: 'danger',
+            riskLevel: 'danger',
             mutating: true,
-            params: [
+            paramsPreview: [
               { label: '目标路由器', value: String(parsed.target || args.target || '') },
               { label: '安装渠道', value: String(parsed.channel || args.channel || 'beta') },
               { label: '包管理器', value: String(p.pkg_mgr || args.pkg_mgr || 'auto') },
@@ -863,7 +862,7 @@ async function tryCallLocalMcpTool(
               ...pfRows,
             ],
             impact: '会在目标 OpenWrt 路由器安装组件、启动服务并绑定对应节点。',
-            confirmLabel: '确认执行',
+            status: 'pending',
             payload: {
               ...args,
               transport: 'ssh',
@@ -903,11 +902,11 @@ async function tryCallLocalMcpTool(
             kind: 'remote_deploy_node',
             title: `确认远程安装：${String(parsed.target || args.target || '')}`,
             summary: '已核对目标机环境，确认后将下载校验、安装、认领/新建节点并启动隧道。',
-            risk: 'danger',
+            riskLevel: 'danger',
             mutating: true,
-            params,
+            paramsPreview: params,
             impact: '会在目标机安装或更新 /opt/mynet 与系统服务，并认领/新建对应节点。',
-            confirmLabel: '确认执行',
+            status: 'pending',
             payload: {
               ...args,
               transport: parsed.transport || args.transport,

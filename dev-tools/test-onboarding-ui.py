@@ -50,6 +50,8 @@ def run_returning_user_and_409_flow(playwright):
         req = route.request
         path = urlparse(req.url).path
         if "/api/" in path or req.resource_type in ("fetch", "xhr"):
+            if path.endswith("/peer-sessions/remote/incoming"):
+                return route.fulfill(status=200, json={"success": True, "data": {"active": [], "pending": []}})
             if path.endswith("/auth/login"):
                 state["cloud_login_calls"] += 1
                 return route.fulfill(status=500, json={"success": False, "message": "must not double login"})
@@ -98,6 +100,8 @@ def run_returning_user_and_409_flow(playwright):
             if path.endswith("/node-status"):
                 if state["connect_calls"] > 0:
                     state["node_status_polls_after_connect"] += 1
+                    if state["node_status_polls_after_connect"] == 1:
+                        return route.fulfill(status=200, json={"success": True, "data": {"node_id": "2001", "state": "RUNNING"}})
                     if state["node_status_polls_after_connect"] >= 2:
                         state["online"] = True
                 if state["online"]:
@@ -246,6 +250,8 @@ def run_returning_user_and_409_flow(playwright):
     page.get_by_placeholder("粘贴备份的十六进制私钥").fill("0123456789abcdef" * 8)
     page.get_by_role("button", name="确认部署并接入").click()
     expect(page.get_by_text("共享文件夹")).to_be_visible(timeout=10000)
+    assert state["node_status_polls_after_connect"] >= 2, "A different RUNNING node cannot complete deployment"
+    page.wait_for_event("request", predicate=lambda req: urlparse(req.url).path.endswith("/peer-sessions/remote/incoming"), timeout=8000)
     assert state["active_calls"] == 1
     assert state["key_import_calls"] == 1
     assert state["connect_calls"] == 1
@@ -254,7 +260,9 @@ def run_returning_user_and_409_flow(playwright):
     browser.close()
 
 
-def run_error_not_zero_nodes_flow(playwright):
+def run_lookup_flow(playwright, interrupt_creation=False):
+    creates = []
+    connections = []
     def respond(route):
         req = route.request
         path = urlparse(req.url).path
@@ -271,6 +279,21 @@ def run_error_not_zero_nodes_flow(playwright):
                         "node": {"state": "UNCONFIGURED"},
                     },
                 })
+            if interrupt_creation:
+                node = {"node_id": "3003", "node_name": "Recovered Mac", "online": False}
+                if path.endswith("/wizard/resolve-machine"):
+                    return route.fulfill(json={"success": True, "data": {
+                        "matched": bool(creates), "tenant_id": "9001", "hostname": node["node_name"],
+                        "node": node if creates else None,
+                        "candidates": {"unbound_precreated": [], "bound_devices": []},
+                    }})
+                if path.endswith("/wizard/auto-create"):
+                    creates.append(req.post_data_json)
+                    return route.fulfill(json={"success": True, "data": {"created": True, "node": node, "tenant_id": "9001"}})
+                if path.endswith("/config/active"):
+                    return route.abort("connectionfailed")
+                if path.endswith("/config/connect"):
+                    connections.append(path)
             if path.endswith("/wizard/resolve-machine") or path.endswith("/config/cloud"):
                 return route.fulfill(status=500, json={"success": False, "message": "upstream unavailable"})
             return route.fulfill(status=200, json={"success": True, "data": {}})
@@ -282,12 +305,21 @@ def run_error_not_zero_nodes_flow(playwright):
     page = context.new_page()
     page.set_default_timeout(8000)
     page.goto("http://127.0.0.1:8096" + prefix + "lite")
-    expect(page.get_by_text("暂时无法确认已有节点")).to_be_visible()
+    if interrupt_creation:
+        with page.expect_event("requestfailed", predicate=lambda req: req.url.endswith("/config/active")):
+            page.get_by_role("button", name="一键创建并接入").click()
+        page.reload()
+        page.get_by_role("button", name="部署到本机").click()
+        expect(page.get_by_text("确认将「Recovered Mac」部署到本机？")).to_be_visible()
+        assert len(creates) == 1 and not connections
+    else:
+        expect(page.get_by_text("暂时无法确认已有节点")).to_be_visible()
     expect(page.get_by_text("一键创建并接入")).to_have_count(0)
     browser.close()
 
 
 with sync_playwright() as playwright:
     run_returning_user_and_409_flow(playwright)
-    run_error_not_zero_nodes_flow(playwright)
+    run_lookup_flow(playwright)
+    run_lookup_flow(playwright, interrupt_creation=True)
     print("PASS onboarding", args.mode)

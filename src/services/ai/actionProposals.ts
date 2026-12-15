@@ -148,10 +148,11 @@ function mapBackendStepsToProposalSteps(
     .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
     .map((s) => {
       const key = String(s.step ?? '')
+      const detail = formatBackendStepDetail(s)
       return {
         label: BACKEND_STEP_LABELS[key] ?? (key || '执行步骤'),
         status: 'done' as const,
-        detail: formatBackendStepDetail(s) || undefined,
+        ...(detail ? { detail } : {}),
       }
     })
   if (failedMessage) {

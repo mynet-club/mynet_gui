@@ -360,6 +360,7 @@ const connectSteps = ref<ConnectStepView[]>([])
 const connectFailed = ref(false)
 
 let pollGeneration = 0
+let expectedNodeId = ''
 let unmounted = false
 
 const isPureNewUser = computed(
@@ -419,6 +420,7 @@ function cancelPolling() {
 }
 
 function resetAccountScopedState() {
+  expectedNodeId = ''
   cancelPolling()
   resolvedTenantId.value = ''
   matchedNode.value = null
@@ -605,6 +607,7 @@ async function activateAndConnect(nodeId: string, tenantOverride?: string, impor
     }, { timeout: 30000 })
   }
   await refreshSession()
+  expectedNodeId = nodeId
   step.value = 4
   await onConnect()
 }
@@ -706,7 +709,7 @@ async function probeNodeOnlineOnce(): Promise<boolean> {
   try {
     const res = await localHttp.get('/node-status', { timeout: 8000 })
     const data = (res.data as { data?: Record<string, unknown> })?.data ?? res.data
-    return isNodeStatusOnline(data as Record<string, unknown>)
+    return isNodeStatusOnline(data, expectedNodeId)
   } catch {
     return false
   }
@@ -725,7 +728,7 @@ async function pollUntilOnline(maxAttempts = 10, intervalMs = 1500): Promise<boo
         onlineVerified.value = true
         connectInProgress.value = false
         connectFailed.value = false
-        toast(true, '本机已接入并在线')
+        toast(true, '目标节点已在本机运行')
         step.value = 5
         if (props.embedded) {
           emit('completed')
@@ -815,7 +818,7 @@ async function onConnect() {
       if (alreadyOnline) {
         onlineVerified.value = true
         connectInProgress.value = false
-        toast(true, '检测到本机节点已在线')
+        toast(true, '检测到目标节点已在本机运行')
         step.value = 5
         if (props.embedded) {
           emit('completed')

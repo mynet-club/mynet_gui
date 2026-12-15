@@ -27,7 +27,10 @@ def respond(route):
                 "success": False, "guidance": "模拟共享失败",
                 "data": {"path": "/incorrect", "running": True},
             })
+        wizard = {"logged_in": True, "node_configured": True, "user_id": "101", "tenant_id": "9001"}
         fixtures = {
+            "/wizard/state": wizard,
+            "/experience/state": {"state": "READY", "wizard": wizard, "node": {"state": "RUNNING"}},
             "/node-status": {"node_id": "1", "state": "RUNNING", "overlay_ip": "10.0.0.1"},
             "/config/identity": {"node_id": "1", "node_name": "local"},
             "/share/config": {"path": "/tmp/example", "running": False},
@@ -52,14 +55,20 @@ with sync_playwright() as playwright:
     page = context.new_page()
     page.set_default_timeout(5000)
     page.goto("http://127.0.0.1:8096" + prefix + "lite")
-    cards = page.locator(".ex-exit-card")
+    trigger = page.locator(".ex-exit-trigger")
+    trigger.click()
+    dialog = page.get_by_role("dialog", name="选择出口节点")
+    cards = dialog.get_by_role("radio")
     expect(cards).to_have_count(2)
     expect(cards.nth(1)).to_have_attribute("aria-checked", "true")
     cards.first.focus()
     page.keyboard.press("Space")
-    expect(cards.first).to_have_attribute("aria-checked", "true")
+    expect(dialog).to_be_hidden()
+    expect(trigger).to_contain_text("本机直连")
     page.get_by_text("应用出口与分流", exact=True).click()
+    trigger.click()
     expect(cards.nth(1)).to_have_attribute("aria-checked", "true")
+    dialog.locator(".ex-modal-close").click()
     page.get_by_text("开启共享", exact=True).click()
     expect(page.get_by_text("模拟共享失败", exact=True)).to_have_count(1)
     expect(page.get_by_text("/tmp/example", exact=True)).to_be_visible()

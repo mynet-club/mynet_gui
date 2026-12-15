@@ -1736,7 +1736,7 @@ async function endOutgoingRemote() {
 }
 
 async function pollIncomingRemote() {
-  if (!tokenManager.getAccessToken()) return
+  if (!authStore.isAuthenticated && !tokenManager.getAccessToken()) return
   try {
     const res = await peerSessionService.listIncomingRemote()
     incomingRemotePending.value = res.pending || []
