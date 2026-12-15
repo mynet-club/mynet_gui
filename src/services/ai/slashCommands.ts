@@ -42,6 +42,18 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
     action: { type: 'list' },
   },
   {
+    command: '/version',
+    aliases: ['/版本', '/updates'],
+    title: '版本与可用更新',
+    description: '查看本机组件版本、渠道及可用更新，不执行安装',
+    icon: 'system_update_alt',
+    scopes: ['local'],
+    action: {
+      type: 'prompt',
+      prompt: '只调用 get_upgrade_status 和 check_upgrade。按 Agent、GNB、UTC 列出当前版本、渠道、可用版本及检查失败原因。缺少数据标为未知。agent_queued 表示等待重连核实。不要安装或更改配置。',
+    },
+  },
+  {
     command: '/guide',
     aliases: ['/onboarding', '/start'],
     title: '新手上手引导',

@@ -143,15 +143,34 @@ describe('localToolBridge', () => {
     expect(res.content).not.toContain('spki_sha256')
   })
 
+  it('preserves component on MCP fallback and rejects malformed scopes before dispatch', async () => {
+    const post = vi.spyOn(localHttp, 'post').mockRejectedValueOnce({ response: { status: 404 } })
+      .mockResolvedValue({ data: { data: { last_result: 'up_to_date' } } } as never)
+    await dispatchLocalAiTool('check_upgrade', JSON.stringify({ component: 'desktop' }))
+    await dispatchLocalAiTool('run_upgrade', JSON.stringify({ confirm: true, component: 1 }))
+    expect(post).not.toHaveBeenCalled()
+    await dispatchLocalAiTool('check_upgrade', JSON.stringify({ component: 'utc' }))
+    expect(post).toHaveBeenLastCalledWith('/upgrade/check?component=utc', {})
+  })
+
+  it('does not repeat an upgrade after losing its MCP receipt', async () => {
+    const post = vi.spyOn(localHttp, 'post').mockRejectedValue(new Error('timeout'))
+    const result = await dispatchLocalAiTool('run_upgrade', JSON.stringify({ confirm: true, component: 'agent' }))
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(result.content).next_tool).toBe('get_upgrade_status')
+  })
+
   it('run_upgrade requires confirm=true before calling localapi upgrade runner', async () => {
-    const postSpy = vi.spyOn(localHttp, 'post').mockResolvedValue({ data: { success: true, data: { last_result: 'upgraded' } } } as never)
+    const postSpy = vi.spyOn(localHttp, 'post')
+      .mockRejectedValueOnce({ response: { status: 404 } })
+      .mockResolvedValue({ data: { success: true, data: { last_result: 'agent_queued' } } } as never)
 
     const denied = await dispatchLocalAiTool('run_upgrade', JSON.stringify({ channel: 'beta' }))
     expect(JSON.parse(denied.content).error).toContain('confirm=true')
-    expect(postSpy).not.toHaveBeenCalledWith('/upgrade/run', expect.anything())
+    expect(postSpy).not.toHaveBeenCalled()
 
     const ok = await dispatchLocalAiTool('run_upgrade', JSON.stringify({ confirm: true, channel: 'beta', component: 'mynet' }))
-    expect(JSON.parse(ok.content).success).toBe(true)
+    expect(JSON.parse(ok.content)).toMatchObject({ success: true, queued: true, completed: false, next_tool: 'get_upgrade_status' })
     expect(postSpy).toHaveBeenCalledWith('/upgrade/run', { channel: 'beta', component: 'mynet' }, { timeout: 900000 })
   })
 

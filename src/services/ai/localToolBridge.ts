@@ -105,6 +105,13 @@ export const LOCAL_AI_TOOL_LABELS: Record<string, string> = {
   propose_local_remote_monitor_policy: '变更远程指令接收策略',
 }
 
+const upgradeComponents = ['all', 'agent', 'mynet', 'gnb', 'utc']
+const upgradeComponentParam = {
+  type: 'string',
+  enum: upgradeComponents,
+  description: '默认 all。agent 包含 mynet 和 mynetd，mynet 是兼容名。Desktop 和 Lite 安装包不在此范围。',
+}
+
 const RAW_LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
   {
     type: 'function',
@@ -472,8 +479,8 @@ const RAW_LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
     type: 'function',
     function: {
       name: 'check_upgrade',
-      description: '立即向 ctl.mynet.club 检查本机组件是否有可用更新（只读探测，不替换二进制）。',
-      parameters: { type: 'object', properties: {} },
+      description: '按本机已配置渠道检查指定组件的更新。只读，不安装，不切换渠道。',
+      parameters: { type: 'object', properties: { component: upgradeComponentParam } },
     },
   },
   {
@@ -498,13 +505,13 @@ const RAW_LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
     type: 'function',
     function: {
       name: 'run_upgrade',
-      description: '执行本机安全升级（经 Ed25519 验签与 15s 看门狗回滚保护）。破坏性操作：必须先向用户确认并显式传入 confirm=true。',
+      description: 'all 优先处理 Agent，其他组件可能延后。agent_queued 仅表示排队，重连后调用 get_upgrade_status 核对版本。破坏性操作：必须先向用户确认并显式传入 confirm=true。',
       parameters: {
         type: 'object',
         properties: {
           confirm: { type: 'boolean', description: '必须为 true 以确认执行版本替换与重启' },
           channel: { type: 'string', enum: ['stable', 'beta', 'dev'], description: '可选：覆盖本次升级渠道' },
-          component: { type: 'string', enum: ['all', 'agent', 'mynet', 'gnb', 'utc'], description: '可选：目标组件（默认 all）' },
+          component: upgradeComponentParam,
         },
         required: ['confirm'],
       },
@@ -710,13 +717,16 @@ function resolveLocalMcpUrl(): string {
 
 /**
  * 尝试通过本机 `mynetd` 内置 `/mcp`（Streamable HTTP JSON-RPC 2.0）执行工具。
- * 若端点不存在、返回非 JSON-RPC 响应或发生传输异常，返回 `null` 触发回退。
+ * 升级写操作仅在明确不支持 MCP 时回退，回执不明时禁止自动重放。
  */
 async function tryCallLocalMcpTool(
   name: string,
   args: Record<string, unknown>,
 ): Promise<ToolExecutionResult | null> {
   if (!MCP_DELEGATED_LOCAL_TOOLS.has(name)) return null
+  const uncertain = () => name === 'run_upgrade' || name === 'set_upgrade_config'
+    ? { content: JSON.stringify({ error: '未收到明确回执，请先查询版本与更新状态，避免重复提交。', next_tool: 'get_upgrade_status' }) }
+    : null
   try {
     const resp = await localHttp.post(
       resolveLocalMcpUrl(),
@@ -739,7 +749,7 @@ async function tryCallLocalMcpTool(
         isError?: boolean
       }
     } | null
-    if (!body || body.jsonrpc !== '2.0') return null
+    if (!body || body.jsonrpc !== '2.0') return uncertain()
     if (body.error) {
       // -32601 (Method not found) 或未知工具回退至前端本地实现
       if (body.error.code === -32601) return null
@@ -748,7 +758,7 @@ async function tryCallLocalMcpTool(
     const textParts = (body.result?.content ?? [])
       .filter((c) => c && typeof c.text === 'string')
       .map((c) => c.text as string)
-    if (textParts.length === 0) return null
+    if (textParts.length === 0) return uncertain()
     const merged = textParts.join('\n')
     let inputForm: InteractiveInputForm | undefined
     let proposal: ActionProposalCard | undefined
@@ -922,8 +932,10 @@ async function tryCallLocalMcpTool(
       ...(inputForm ? { inputForm } : {}),
       ...(proposal ? { proposal } : {}),
     }
-  } catch {
-    return null
+  } catch (error) {
+    const status = (error as { response?: { status?: number } })?.response?.status
+    if (status === 404 || status === 405) return null
+    return uncertain()
   }
 }
 
@@ -934,6 +946,24 @@ async function tryCallLocalMcpTool(
  */
 export async function dispatchLocalAiTool(name: string, rawArgs: string): Promise<ToolExecutionResult> {
   const args = safeJsonParse(rawArgs)
+  if (name === 'check_upgrade' || name === 'run_upgrade') {
+    if (name === 'run_upgrade' && args.confirm !== true) {
+      return { content: JSON.stringify({ error: '请先获得用户确认并传入 confirm=true。' }) }
+    }
+    if ('component' in args) {
+      const component = typeof args.component === 'string' ? args.component.trim().toLowerCase() : ''
+      if (!upgradeComponents.includes(component)) {
+        return { content: JSON.stringify({ error: upgradeComponentParam.description, allowed: upgradeComponents }) }
+      }
+      args.component = component
+    }
+    if ('channel' in args) {
+      if (name === 'check_upgrade') return { content: JSON.stringify({ error: '检查使用当前配置渠道，请先查询 get_upgrade_status。' }) }
+      const channel = typeof args.channel === 'string' ? args.channel.trim().toLowerCase() : ''
+      if (!['stable', 'beta', 'dev'].includes(channel)) return { content: JSON.stringify({ error: '渠道仅支持 stable、beta、dev。' }) }
+      args.channel = channel
+    }
+  }
 
   if (MCP_DELEGATED_LOCAL_TOOLS.has(name)) {
     const delegated = await tryCallLocalMcpTool(name, args)
@@ -1302,7 +1332,8 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
 
     case 'check_upgrade': {
       try {
-        const resp = await localHttp.post('/upgrade/check', {})
+        const path = args.component ? '/upgrade/check?component=' + String(args.component) : '/upgrade/check'
+        const resp = await localHttp.post(path, {})
         return { content: truncateRedacted(resp.data?.data ?? resp.data) }
       } catch (e) {
         return { content: truncateRedacted({ error: (e as Error).message }) }
@@ -1326,19 +1357,16 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
     }
 
     case 'run_upgrade': {
-      if (args.confirm !== true) {
-        return {
-          content: JSON.stringify({
-            error: 'run_upgrade 会替换本机二进制并可能重启服务，请向用户确认后显式传入 confirm=true 再执行',
-          }),
-        }
-      }
       const body: Record<string, unknown> = {}
       if (typeof args.channel === 'string' && args.channel.trim()) body.channel = args.channel.trim()
       if (typeof args.component === 'string' && args.component.trim()) body.component = args.component.trim()
       try {
         const resp = await localHttp.post('/upgrade/run', body, { timeout: 900000 })
-        return { content: truncateRedacted({ success: true, data: resp.data?.data ?? resp.data }) }
+        const data = resp.data?.data ?? resp.data
+        const receipt = data?.last_result === 'agent_queued'
+          ? { queued: true, completed: false, next_tool: 'get_upgrade_status' }
+          : {}
+        return { content: truncateRedacted({ success: true, data, ...receipt }) }
       } catch (e) {
         return { content: truncateRedacted({ error: (e as Error).message }) }
       }
