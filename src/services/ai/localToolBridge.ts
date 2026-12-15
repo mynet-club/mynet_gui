@@ -90,6 +90,7 @@ export const LOCAL_AI_TOOL_LABELS: Record<string, string> = {
   set_upgrade_config: '修改自动更新策略',
   run_upgrade: '执行版本升级',
   get_remote_install_plan: '查询远端安装包与校验信息',
+  remote_check_health: '检查远程节点健康',
   remote_deploy_node: '远程安装 Linux 节点',
   remote_set_gateway_dns: '远程设置网关与 DNS',
   remote_deploy_openwrt: '远程安装 OpenWrt 路由器',
@@ -125,9 +126,34 @@ const RAW_LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
           target_os: { type: 'string', enum: ['linux', 'openwrt'] },
           arch: { type: 'string', description: '如 amd64 / arm64 / mipsel / x86_64 / aarch64' },
           action: { type: 'string', enum: ['install', 'upgrade', 'maintain'] },
-          channel: { type: 'string', enum: ['stable', 'beta', 'dev'] },
+          openwrt_pkg_mgr: { type: 'string', enum: ['auto', 'opkg', 'apk'], description: 'OpenWrt 设备实际使用的包管理器' },
+          channel: { type: 'string', enum: ['stable', 'beta', 'dev'], description: '省略时跟随本机升级渠道' },
         },
         required: ['target_os', 'arch'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'remote_check_health',
+      description: '只读检查远程 MyNet 节点健康状态。支持 API 直连（传 api_url，或传 node_name/node_id 自动从设备列表解析隧道虚拟 IP）与 SSH/OrbStack 免密诊断（默认附带最近 30 行错误日志）；mode=auto 时优先走 API，不可达且提供 SSH 目标时自动回退 SSH。未提供目标时传 {} 会自动弹出交互式表单。',
+      parameters: {
+        type: 'object',
+        properties: {
+          mode: { type: 'string', enum: ['auto', 'api', 'ssh'], description: '默认 auto（优先 API，不通回退 SSH）' },
+          api_url: { type: 'string', description: '可选：远端节点 API 地址（如 10.1.0.2:8096）' },
+          api_port: { type: 'integer', description: '可选：按节点名解析隧道 IP 时的 API 端口（默认 8096）' },
+          api_token: { type: 'string', description: '可选：远端 API Bearer Token' },
+          node_name: { type: 'string', description: '可选：组网节点名（自动查隧道虚拟 IP）' },
+          node_id: { type: 'string', description: '可选：组网节点 ID（自动查隧道虚拟 IP）' },
+          transport: { type: 'string', enum: ['ssh', 'orb'], description: 'SSH 诊断连接方式（默认 ssh）' },
+          target: { type: 'string', description: '可选：SSH 地址（user@host）或 OrbStack 虚拟机名' },
+          port: { type: 'integer', description: '可选：SSH 端口（默认 22）' },
+          local_user: { type: 'string', description: '可选：本机执行 ssh/orb 的非特权用户名' },
+          log_lines: { type: 'integer', description: '可选：SSH 检查附带的最近错误日志行数（默认 30，范围 0..100）' },
+          timeout_sec: { type: 'integer', description: '可选：单通道超时秒数（默认 10，范围 3..30）' },
+        },
       },
     },
   },
@@ -143,7 +169,7 @@ const RAW_LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
           target: { type: 'string', description: 'ssh 时为 user@host，orb 时为虚拟机名' },
           port: { type: 'integer' },
           local_user: { type: 'string', description: '可选：执行 ssh/orb 的本机非特权用户名（默认自动识别桌面用户以读取其 ~/.ssh 私钥）' },
-          channel: { type: 'string', enum: ['stable', 'beta', 'dev'] },
+          channel: { type: 'string', enum: ['stable', 'beta', 'dev'], description: '省略时跟随本机升级渠道' },
           node_id: { type: 'string' },
           node_name: { type: 'string' },
           enable_gateway: { type: 'boolean' },
@@ -189,7 +215,7 @@ const RAW_LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
           target: { type: 'string' },
           port: { type: 'integer' },
           local_user: { type: 'string' },
-          channel: { type: 'string', enum: ['stable', 'beta', 'dev'] },
+          channel: { type: 'string', enum: ['stable', 'beta', 'dev'], description: '省略时跟随本机升级渠道' },
           pkg_mgr: { type: 'string', enum: ['auto', 'opkg', 'apk'] },
           node_id: { type: 'string' },
           node_name: { type: 'string' },
@@ -701,6 +727,7 @@ const MCP_DELEGATED_LOCAL_TOOLS = new Set<string>([
   'set_local_utc_relay',
   'run_local_repair',
   'get_remote_install_plan',
+  'remote_check_health',
   'remote_deploy_node',
   'remote_set_gateway_dns',
   'remote_deploy_openwrt',
@@ -802,6 +829,8 @@ async function tryCallLocalMcpTool(
             content: truncateRedacted(merged),
           }
         }
+        // Pin the previewed channel for confirmation. Older daemons may omit it.
+        const channel = parsed.channel?.trim() || (typeof args.channel === 'string' ? args.channel.trim() : '')
         const pfRows: ActionProposalParamRow[] = pf
           ? Object.entries(pf)
               .filter(([, v]) => Boolean(v))
@@ -851,7 +880,7 @@ async function tryCallLocalMcpTool(
             mutating: true,
             paramsPreview: [
               { label: '目标路由器', value: String(parsed.target || args.target || '') },
-              { label: '安装渠道', value: String(parsed.channel || args.channel || 'beta') },
+              { label: '安装渠道', value: channel || '由本机服务决定' },
               { label: '包管理器', value: String(p.pkg_mgr || args.pkg_mgr || 'auto') },
               {
                 label: '节点归属',
@@ -868,7 +897,7 @@ async function tryCallLocalMcpTool(
               transport: 'ssh',
               target: parsed.target || args.target,
               ...(parsed.local_user ? { local_user: parsed.local_user } : {}),
-              channel: parsed.channel || args.channel || 'beta',
+              ...(channel ? { channel } : {}),
               pkg_mgr: p.pkg_mgr || args.pkg_mgr || 'auto',
               ...(parsed.node_id ? { node_id: parsed.node_id } : {}),
               ...(parsed.node_name ? { node_name: parsed.node_name } : {}),
@@ -879,7 +908,7 @@ async function tryCallLocalMcpTool(
             { label: '连接方式', value: String(parsed.transport || args.transport || '') },
             { label: '目标地址', value: String(parsed.target || args.target || '') },
             ...(parsed.local_user ? [{ label: '本机执行用户', value: String(parsed.local_user) }] : []),
-            { label: '安装渠道', value: String(parsed.channel || args.channel || 'beta') },
+            { label: '安装渠道', value: channel || '由本机服务决定' },
             {
               label: '节点归属',
               value: parsed.node_id
@@ -912,7 +941,7 @@ async function tryCallLocalMcpTool(
               transport: parsed.transport || args.transport,
               target: parsed.target || args.target,
               ...(parsed.local_user ? { local_user: parsed.local_user } : {}),
-              channel: parsed.channel || args.channel || 'beta',
+              ...(channel ? { channel } : {}),
               ...(parsed.node_id ? { node_id: parsed.node_id } : {}),
               ...(parsed.node_name ? { node_name: parsed.node_name } : {}),
               enable_gateway: Boolean(parsed.enable_gateway),
@@ -1395,6 +1424,9 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
         proposal,
       }
     }
+
+    case 'remote_check_health':
+      return { content: JSON.stringify({ error: '当前连接的本机 mynetd 版本暂不支持 remote_check_health（需支持 /mcp 端点）' }) }
 
     default:
       return { content: JSON.stringify({ error: `未注册的本机工具：${name}` }) }

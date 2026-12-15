@@ -16,6 +16,23 @@ afterEach(() => {
 })
 
 describe('localToolBridge', () => {
+  it.each(['remote_deploy_node', 'remote_deploy_openwrt'])(
+    'keeps the preview and confirmed channel aligned for %s',
+    async (name) => {
+      const post = vi.spyOn(localHttp, 'post')
+      for (const [resolved, requested, expected] of [
+        ['stable', 'beta', 'stable'], ['beta', undefined, 'beta'],
+        [undefined, 'dev', 'dev'], [undefined, undefined, undefined],
+      ] as const) {
+        const text = JSON.stringify({ dry_run: true, preflight_ok: true, channel: resolved })
+        post.mockResolvedValueOnce({ data: { jsonrpc: '2.0', result: { content: [{ type: 'text', text }] } } })
+        const { proposal } = await dispatchLocalAiTool(name, JSON.stringify({ channel: requested }))
+        expect(proposal?.paramsPreview).toContainEqual({ label: '安装渠道', value: expected || '由本机服务决定' })
+        expect(proposal?.payload.channel).toBe(expected)
+      }
+    },
+  )
+
   it.each(['remote_deploy_node', 'remote_deploy_openwrt', 'remote_set_gateway_dns'])(
     'uses the confirmation card contract for %s only after a successful preflight',
     async (name) => {
@@ -35,11 +52,38 @@ describe('localToolBridge', () => {
     },
   )
 
+  it('delegates remote_check_health to /mcp as read-only and surfaces interactive inputForm when needs_input=true', async () => {
+    const post = vi.spyOn(localHttp, 'post')
+    const okPayload = JSON.stringify({
+      overall_status: 'healthy',
+      channel_used: 'api',
+      api_reachable: true,
+      ssh_reachable: false,
+    })
+    post.mockResolvedValueOnce({ data: { jsonrpc: '2.0', result: { content: [{ type: 'text', text: okPayload }] } } })
+    const res1 = await dispatchLocalAiTool('remote_check_health', JSON.stringify({ node_name: 'office-gw' }))
+    expect(res1.proposal).toBeUndefined()
+    expect(res1.inputForm).toBeUndefined()
+    expect(res1.content).toContain('"overall_status":"healthy"')
+
+    const formPayload = JSON.stringify({
+      needs_input: true,
+      message: '请提供目标',
+      questions: [{ key: 'target', label: 'SSH 地址', type: 'text' }],
+    })
+    post.mockResolvedValueOnce({ data: { jsonrpc: '2.0', result: { content: [{ type: 'text', text: formPayload }] } } })
+    const res2 = await dispatchLocalAiTool('remote_check_health', '{}')
+    expect(res2.proposal).toBeUndefined()
+    expect(res2.inputForm?.toolName).toBe('remote_check_health')
+    expect(res2.inputForm?.questions).toHaveLength(1)
+  })
+
   it('exposes localapi + offline KB + slim read-only cloud summary tools without cloud write tools', () => {
     const names = LOCAL_BYO_TOOLS.map((t) => t.function.name)
     expect(names).toContain('get_onboarding_status')
     expect(names).toContain('get_local_status')
     expect(names).toContain('run_local_check')
+    expect(names).toContain('remote_check_health')
     expect(names).toContain('run_local_parity')
     expect(names).toContain('get_local_logs')
     expect(names).toContain('get_local_utc_relay_status')
