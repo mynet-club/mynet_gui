@@ -137,9 +137,9 @@
           <div>
             <div class="ex-header-title">
               <span>{{ selectedDevice.name }}</span>
-              <span class="ex-pill" :class="selectedDevice.online ? 'online' : 'offline'">
-                <span class="ex-dot" :class="{ online: selectedDevice.online }" />
-                {{ selectedDevice.online ? '在线' : '离线' }}
+              <span class="ex-pill" :class="deviceDotClass(selectedDevice) === 'waiting' ? 'warn' : deviceDotClass(selectedDevice)">
+                <span class="ex-dot" :class="{ online: deviceDotClass(selectedDevice) === 'online' }" />
+                {{ deviceStatusText(selectedDevice) }}
               </span>
               <span v-if="selectedDevice.isLocal" class="ex-pill accent">本机</span>
               <span v-else-if="selectedDevice.isFriend" class="ex-pill accent">朋友的设备</span>
@@ -164,9 +164,24 @@
         </div>
 
         <div class="ex-row">
-          <button type="button" class="ex-btn" :disabled="loading" @click="refreshAll">
+          <button
+            v-if="selectedDevice.isLocal && isLocalMode()"
+            type="button"
+            class="ex-btn"
+            :class="action === 'stop' || phase === 'stopping' ? 'danger' : 'primary'"
+            :disabled="busy || loading || !action"
+            :aria-busy="busy"
+            aria-live="polite"
+            @click="tunnel.toggle"
+          >
+            {{ button }}
+          </button>
+          <button type="button" class="ex-btn" :disabled="loading || busy" @click="refreshAll">
             {{ loading ? '刷新中...' : '刷新' }}
           </button>
+          <span v-if="selectedDevice.isLocal && tunnelError" class="text-negative" role="alert">
+            {{ tunnelError }}
+          </span>
         </div>
       </section>
 
@@ -809,6 +824,7 @@ import { errorMessage as displayError, feedback } from 'src/utils/feedback'
 import UpdateEntry from '../../components/mynet/UpdateEntry.vue'
 import { isLocalMode } from '../../config/localMode'
 
+import { createTunnelControl } from './tunnelControl'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import LocalOnboardingPage from '../local/LocalOnboardingPage.vue'
@@ -856,6 +872,9 @@ const deviceStatusMap = ref<Record<string, 'online' | 'waiting' | 'offline'>>({}
 const selectedId = ref('')
 const localNodeId = ref('')
 const localDriver = ref('')
+const tunnel = createTunnelControl(localGatewayApi, () => localNodeId.value)
+const { phase, button, action, busy, error: tunnelError } = tunnel
+let tunnelTimer: ReturnType<typeof setInterval> | undefined
 
 // Modals
 const showPairModal = ref(false)
@@ -1107,6 +1126,10 @@ function resolveCloudStatusState(item: Record<string, unknown>): 'online' | 'wai
 }
 
 function deviceDotClass(dev: ExtremeDevice): string {
+  if (dev.isLocal && isLocalMode()) {
+    if (phase.value === 'running') return 'online'
+    return phase.value === 'stopped' || phase.value === 'failed' ? 'offline' : 'waiting'
+  }
   if (dev.isLocal) return dev.online ? 'online' : 'offline'
   const st = deviceStatusMap.value[dev.id]
   if (st) return st
@@ -1114,6 +1137,7 @@ function deviceDotClass(dev: ExtremeDevice): string {
 }
 
 function deviceStatusText(dev: ExtremeDevice): string {
+  if (dev.isLocal && isLocalMode()) return tunnel.label.value
   const st = deviceDotClass(dev)
   if (st === 'online') return '在线'
   if (st === 'waiting') return '待连接'
@@ -1181,6 +1205,7 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
     localPlatform = formatPlatform(capRes.value.platform || '')
   }
 
+  tunnel.sync(nodeStatusRes.status === 'fulfilled' ? nodeStatusRes.value : undefined)
   if (nodeStatusRes.status === 'fulfilled') {
     const ns = nodeStatusRes.value
     const id = String(ns.node_id || localNodeId.value || '')
@@ -1383,6 +1408,8 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>) {
 }
 
 async function refreshAll() {
+  if (busy.value || loading.value) return
+  tunnelError.value = ''
   loading.value = true
   try {
     if (isLocalMode()) {
@@ -1919,6 +1946,11 @@ async function probeMcp() {
 
 onMounted(() => {
   refreshAll()
+  if (isLocalMode()) {
+    tunnelTimer = setInterval(() => {
+      if (!loading.value && !document.hidden && selectedDevice.value?.isLocal) tunnel.poll()
+    }, 15000)
+  }
   probeMcp()
   pollIncomingRemote()
   incomingRemoteTimer = setInterval(() => {
@@ -1927,6 +1959,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  tunnel.dispose()
+  clearInterval(tunnelTimer)
   if (countdownTimer) clearInterval(countdownTimer)
   if (incomingRemoteTimer) clearInterval(incomingRemoteTimer)
   clearOutgoingRemoteTimers()
