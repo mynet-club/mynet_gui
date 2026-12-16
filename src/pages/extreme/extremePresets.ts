@@ -9,6 +9,7 @@ export interface ExtremeDevice {
   isExitCandidate: boolean
   ownerName?: string
   routeId?: string
+  shareName?: string
 }
 
 export interface ServicePack {
@@ -54,9 +55,10 @@ export function deviceEmoji(dev: ExtremeDevice): string {
   return dev.isFriend ? '🤝' : '💻'
 }
 
-export function buildShareAddress(vip: string): string {
+export function buildShareAddress(vip: string, shareName = 'MyNetShare'): string {
   if (!vip) return '等待分配 Overlay IP'
-  return ['smb', '://', vip, '/share'].join('')
+  const cleanName = shareName.trim() || 'MyNetShare'
+  return ['smb', '://', vip, '/', cleanName].join('')
 }
 
 export function buildDesktopAddress(vip: string): string {

@@ -211,7 +211,7 @@
                     :class="{ active: shareTab === 'sharedWithMe' }"
                     role="tab"
                     :aria-selected="shareTab === 'sharedWithMe'"
-                    @click="shareTab = 'sharedWithMe'"
+                    @click="switchShareTab('sharedWithMe')"
                   >
                     共享给我的
                     <span v-if="sharedWithMePeers.length > 0" class="ex-tab-badge">
@@ -358,7 +358,7 @@
                         {{ deviceStatusText(peer) }}
                       </span>
                     </div>
-                    <div class="ex-share-peer-sub">{{ buildShareAddress(peer.vip) }}</div>
+                    <div class="ex-share-peer-sub">{{ buildShareAddress(peer.vip, peer.shareName) }}</div>
                   </div>
                 </div>
                 <div class="ex-share-peer-actions">
@@ -366,7 +366,7 @@
                     type="button"
                     class="ex-ghost-btn"
                     :disabled="!peer.vip"
-                    @click="copyText(buildShareAddress(peer.vip), '已复制分享链接')"
+                    @click="copyText(buildShareAddress(peer.vip, peer.shareName), '已复制分享链接')"
                   >
                     复制链接
                   </button>
@@ -953,6 +953,7 @@ import { pairingService, type PairingRequestItem, type PairingSettings } from '.
 import {
   parseShareErrorPayload,
   peerSessionService,
+  type AvailablePeerShare,
   type LocalShareConfig,
   type RemoteDesktopSession,
 } from '../../services/peer/peerSessionService'
@@ -1004,6 +1005,7 @@ const DEFAULT_SHARE_PATH = '~/MyNetShare'
 const SHARED_WITH_ME_PAGE_SIZE = 3
 const shareTab = ref<'mine' | 'sharedWithMe'>('mine')
 const sharedWithMePage = ref(1)
+const availablePeerShares = ref<AvailablePeerShare[]>([])
 const shareConfig = ref<LocalShareConfig>({
   enabled: false,
   allow_friends: true,
@@ -1096,8 +1098,20 @@ const sortedDevices = computed(() => {
   return [...devices.value].sort((a, b) => rank(a) - rank(b))
 })
 
-// TODO(2026-12-16): 后续接入 GET /api/v1/peer-sessions/share/available 替换为已开启共享的真实对端列表
-const sharedWithMePeers = computed(() => sortedDevices.value.filter((d) => !d.isLocal))
+const sharedWithMePeers = computed<ExtremeDevice[]>(() => {
+  return availablePeerShares.value.map((item) => ({
+    id: item.node_id,
+    name: item.node_name || `节点 ${item.node_id}`,
+    vip: item.vip || '',
+    os: formatPlatform(item.os || ''),
+    online: Boolean(item.online),
+    isLocal: false,
+    isFriend: Boolean(item.is_friend),
+    isExitCandidate: false,
+    ...(item.owner_name ? { ownerName: item.owner_name } : {}),
+    ...(item.share_name ? { shareName: item.share_name } : {}),
+  }))
+})
 const sharedWithMeTotalPages = computed(() =>
   Math.max(1, Math.ceil(sharedWithMePeers.value.length / SHARED_WITH_ME_PAGE_SIZE))
 )
@@ -1184,7 +1198,11 @@ function selectExitPeer(peerId: string) {
   exitSearchQuery.value = ''
 }
 
-const shareAddress = computed(() => buildShareAddress(selectedDevice.value?.vip || ''))
+const shareAddress = computed(() => {
+  const dev = selectedDevice.value
+  const name = dev?.isLocal ? shareConfig.value.share_name : dev?.shareName
+  return buildShareAddress(dev?.vip || '', name)
+})
 const desktopAddress = computed(() => buildDesktopAddress(selectedDevice.value?.vip || ''))
 
 const mergedDomains = computed(() => {
@@ -1429,18 +1447,43 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
 /**
  * 第二层：若已登录云端，叠加完整自有设备、朋友设备、OS/出口资格与配对请求。
  */
+async function refreshAvailablePeerShares() {
+  if (!authStore.isAuthenticated && !tokenManager.getAccessToken()) {
+    availablePeerShares.value = []
+    return
+  }
+  try {
+    availablePeerShares.value = await peerSessionService.listAvailablePeerShares(localNodeId.value || undefined)
+  } catch {
+    /* 云端共享列表瞬时失败时保留当前缓存 */
+  }
+}
+
+function switchShareTab(tab: 'mine' | 'sharedWithMe') {
+  shareTab.value = tab
+  if (tab === 'sharedWithMe') {
+    refreshAvailablePeerShares().catch(() => undefined)
+  }
+}
+
 async function mergeCloudLayer(map: Map<string, ExtremeDevice>) {
   if (!authStore.isAuthenticated && !tokenManager.getAccessToken()) {
     cloudAuthMissing.value = true
+    availablePeerShares.value = []
     return
   }
 
-  const [nodesRes, routesRes, reqRes, setRes] = await Promise.allSettled([
+  const [nodesRes, routesRes, reqRes, setRes, sharesRes] = await Promise.allSettled([
     nodeService.getNodes({ per_page: 100 }, true),
     routesService.getOverview(),
     pairingService.listRequests(),
     pairingService.getSettings(),
+    peerSessionService.listAvailablePeerShares(localNodeId.value || undefined),
   ])
+
+  if (sharesRes.status === 'fulfilled') {
+    availablePeerShares.value = sharesRes.value
+  }
 
   const anyCloudOk =
     nodesRes.status === 'fulfilled' ||
@@ -1722,6 +1765,20 @@ async function openLocalShareDir() {
   }
 }
 
+async function syncLocalShareStatusToCloud(cfg: LocalShareConfig) {
+  if (cloudAuthMissing.value || !localNodeId.value) return
+  try {
+    await peerSessionService.reportLocalShareStatus({
+      node_id: localNodeId.value,
+      running: cfg.running,
+      allow_friends: cfg.allow_friends,
+      share_name: cfg.share_name,
+    })
+  } catch {
+    /* mynetd 已异步上报，前端兜底上报失败不阻断操作 */
+  }
+}
+
 async function saveShareConfig() {
   savingShareConfig.value = true
   try {
@@ -1733,6 +1790,7 @@ async function saveShareConfig() {
     sharePathInput.value = res.path || sharePathInput.value
     shareAllowFriends.value = res.allow_friends !== false
     editingSharePath.value = false
+    syncLocalShareStatusToCloud(res).catch(() => undefined)
     notify('共享目录配置已保存', 'positive')
   } catch (err) {
     const errInfo = parseShareErrorPayload(err)
@@ -1751,6 +1809,7 @@ async function toggleShareServe() {
       action === 'start' ? localDevice.value?.vip : undefined
     )
     shareConfig.value = res
+    syncLocalShareStatusToCloud(res).catch(() => undefined)
     notify(action === 'start' ? '本机共享文件夹已开启' : '本机共享文件夹已停止', 'positive')
   } catch (err: unknown) {
     const errInfo = parseShareErrorPayload(err)
@@ -1768,13 +1827,14 @@ async function openPeerShareForDevice(target: ExtremeDevice) {
   }
   try {
     let vip = target.vip
-    let shareName = 'MyNetShare'
+    let shareName = target.shareName || 'MyNetShare'
     let username = 'mynetshare'
 
     if (!cloudAuthMissing.value && localDevice.value?.id && target.id !== localDevice.value.id) {
       const session = await peerSessionService.openShare({
         source_node_id: localDevice.value.id,
         target_node_id: target.id,
+        ...(target.shareName ? { share_name: target.shareName } : {}),
       })
       vip = session.vip || vip
       shareName = session.share_name || shareName

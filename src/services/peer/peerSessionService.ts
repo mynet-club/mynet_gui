@@ -16,6 +16,23 @@ export interface ShareSessionResponse {
   expires_in: number
 }
 
+export interface AvailablePeerShare {
+  node_id: string
+  node_name: string
+  vip: string
+  os: string
+  online: boolean
+  is_friend: boolean
+  owner_name?: string
+  share_name: string
+  protocol: string
+  port: number
+  username: string
+  running: boolean
+  allow_friends: boolean
+  updated_at?: string | null
+}
+
 export interface LocalShareConfig {
   enabled: boolean
   allow_friends: boolean
@@ -212,6 +229,29 @@ export const peerSessionService = {
       ...(payload.share_name ? { share_name: payload.share_name } : {}),
     })
     return res.data.data
+  },
+
+  async listAvailablePeerShares(sourceNodeId?: string | number): Promise<AvailablePeerShare[]> {
+    const params = sourceNodeId ? { source_node_id: Number(sourceNodeId) } : undefined
+    const res = await api.get('/peer-sessions/share/available', ...(params ? [{ params }] : []))
+    const shares = res.data?.data?.shares
+    return Array.isArray(shares) ? (shares as AvailablePeerShare[]) : []
+  },
+
+  async reportLocalShareStatus(payload: {
+    node_id: string | number
+    running: boolean
+    allow_friends?: boolean
+    share_name?: string
+    port?: number
+  }): Promise<void> {
+    await api.put('/peer-sessions/share/status', {
+      node_id: Number(payload.node_id),
+      running: payload.running,
+      ...(payload.allow_friends !== undefined ? { allow_friends: payload.allow_friends } : {}),
+      ...(payload.share_name ? { share_name: payload.share_name } : {}),
+      ...(payload.port !== undefined ? { port: payload.port } : {}),
+    })
   },
 
   async requestRemoteDesktop(payload: {

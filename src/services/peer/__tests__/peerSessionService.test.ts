@@ -135,3 +135,64 @@ it('replays legacy Ops envelopes through the HTTP client including failed 200 re
     else localHttp.defaults.adapter = original
   }
 })
+
+it('queries available peer shares and reports local share status via cloud API', async () => {
+  const { vi } = await import('vitest')
+  const { api } = await import('../../api')
+  const { buildShareAddress } = await import('../../../pages/extreme/extremePresets')
+
+  const getSpy = vi.spyOn(api, 'get').mockResolvedValueOnce({
+    data: {
+      success: true,
+      data: {
+        shares: [
+          {
+            node_id: '202',
+            node_name: 'Office Mac',
+            vip: '10.244.0.22',
+            os: 'darwin',
+            online: true,
+            is_friend: true,
+            owner_name: 'Bob',
+            share_name: 'TeamShare',
+            protocol: 'smb',
+            port: 445,
+            username: 'mynetshare',
+            running: true,
+            allow_friends: true,
+          },
+        ],
+      },
+    },
+  } as never)
+  const putSpy = vi.spyOn(api, 'put').mockResolvedValueOnce({
+    data: { success: true, data: {} },
+  } as never)
+
+  try {
+    const shares = await peerSessionService.listAvailablePeerShares('101')
+    expect(shares).toHaveLength(1)
+    expect(shares[0]?.node_id).toBe('202')
+    expect(shares[0]?.share_name).toBe('TeamShare')
+    expect(buildShareAddress(shares[0]?.vip || '', shares[0]?.share_name)).toBe(['smb', '://', '10.244.0.22/TeamShare'].join(''))
+    expect(getSpy).toHaveBeenCalledWith('/peer-sessions/share/available', {
+      params: { source_node_id: 101 },
+    })
+
+    await peerSessionService.reportLocalShareStatus({
+      node_id: '101',
+      running: true,
+      allow_friends: false,
+      share_name: 'MyNetShare',
+    })
+    expect(putSpy).toHaveBeenCalledWith('/peer-sessions/share/status', {
+      node_id: 101,
+      running: true,
+      allow_friends: false,
+      share_name: 'MyNetShare',
+    })
+  } finally {
+    getSpy.mockRestore()
+    putSpy.mockRestore()
+  }
+})
