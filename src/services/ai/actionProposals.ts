@@ -12,6 +12,7 @@ import { LocalApiError, localApi, localHttp } from '../local/localApi'
 import { runRepairAction } from '../local/repairActions'
 
 export type ActionProposalKind =
+  | 'byo_local_change'
   | 'local_repair'
   | 'local_utc_relay_toggle'
   | 'local_remote_monitor_policy'
@@ -70,7 +71,7 @@ export interface ActionProposalCard {
   paramsPreview: ActionProposalParamRow[]
   payload: Record<string, unknown>
   mutating: boolean
-  status: 'pending' | 'running' | 'done' | 'error'
+  status: 'pending' | 'running' | 'done' | 'error' | 'queued' | 'unknown' | 'cancelled'
   steps?: ActionProposalStep[]
   resultText?: string
   errorText?: string
@@ -291,6 +292,8 @@ export async function executeActionProposal(
   }
 
   switch (proposal.kind) {
+    case 'byo_local_change':
+      throw new Error('仅允许从本机助手确认此变更')
     case 'local_repair': {
       const actionId = String(proposal.payload.action_id ?? '')
       try {

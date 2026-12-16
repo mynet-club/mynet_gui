@@ -9,7 +9,6 @@
             {{ activeModelBadge }}
           </div>
         </div>
-        <q-space />
         <q-btn
           flat
           round
@@ -64,6 +63,15 @@
         </div>
       </q-banner>
 
+      <div class="row items-center q-px-sm q-py-xs q-gutter-xs">
+        <q-btn v-for="entry in shortcuts" :key="entry.name" dense flat size="sm" color="primary"
+          :label="entry.label" :disable="streaming || executingProposal" @click="quickNetwork(entry.name, {})" />
+        <q-btn v-if="capabilities.has('get_network_history')" flat dense size="sm" label="历史与定期巡检"
+          :disable="streaming || executingProposal" @click="quickNetwork('get_network_history', {})" />
+        <q-btn v-if="capabilities.has('remote_upgrade')" dense flat size="sm" color="primary" label="远端升级"
+          :disable="streaming || executingProposal" @click="quickNetwork('remote_upgrade', {})" />
+        <small v-if="capabilityNote">{{ capabilityNote }}</small>
+      </div>
       <q-scroll-area ref="scrollRef" class="col q-pa-md" @scroll="onMessagesScroll">
         <div v-if="messages.length === 0" class="empty">
           <div class="text-subtitle2 q-mb-sm">本机智能排障与配置助手</div>
@@ -144,23 +152,48 @@
             />
             <div v-else class="content">{{ message.displayContent ?? message.content }}</div>
 
+            <NetworkReportCard v-if="message.network" :name="message.network.name"
+              :initial="message.network.data" :args="message.network.args" @call="quickNetwork"
+              @updated="value => updateTask(message, value)" />
+            <q-card v-if="message.report" flat bordered class="q-pa-sm q-mt-sm" role="status">
+              <div class="text-weight-medium">{{ message.report.title }}</div>
+              <div>{{ message.report.text }}</div>
+              <q-btn v-if="message.report.retry" flat dense color="primary" label="重试检查"
+                :disable="streaming || executingProposal" @click="message.report.retry()" />
+            </q-card>
+
             <!-- 结构化 HITL 动作确认卡片（云端与本机共享组件） -->
-            <div v-if="message.role === 'assistant' && message.proposals && message.proposals.length > 0" class="proposal-list q-mt-sm">
+            <div v-if="!message.pending && message.role === 'assistant' && message.proposals && message.proposals.length > 0" class="proposal-list q-mt-sm">
               <ActionProposalCardView
                 v-for="card in message.proposals"
                 :key="card.id"
                 :card="card"
+                local-only
+                :busy="streaming || executingProposal"
+                @cancel="card.status = 'cancelled'"
+                @edit-target="quickNetwork('remote_upgrade', {})"
                 @execute="onExecuteProposal"
               />
             </div>
 
+            <template v-for="card in message.proposals" :key="card.id + '-verify'">
+              <q-btn v-if="card.payload.operation_id && ['queued','unknown','done'].includes(card.status)"
+                flat dense color="primary" label="核验操作" :disable="streaming || executingProposal"
+                @click="quickNetwork('verify_operation',{ operation_id: card.payload.operation_id })" />
+            </template>
+            <q-btn v-if="message.remaining && !hasDecision(message)" flat dense color="primary"
+              label="继续处理剩余步骤" :disable="streaming || executingProposal"
+              @click="resumeIntent(message)" />
             <!-- 交互式参数补充表单卡片（needs_input=true） -->
-            <div v-if="message.role === 'assistant' && message.inputForms && message.inputForms.length > 0" class="input-forms-list q-mt-sm">
+            <div v-if="!message.pending && message.role === 'assistant' && message.inputForms && message.inputForms.length > 0" class="input-forms-list q-mt-sm">
               <InteractiveQuestionsCard
                 v-for="(iform, fIdx) in message.inputForms"
                 :key="`${iform.toolName}-${fIdx}`"
                 :form="iform"
-                @submit="onSubmitInputForm"
+                local-form
+                :busy="streaming || executingProposal"
+                @cancel="message.inputForms = []"
+                @submit="value => onSubmitInputForm(value, message)"
               />
             </div>
 
@@ -259,6 +292,7 @@
           </div>
         </div>
       </q-scroll-area>
+      <q-btn v-if="!isNearBottom" flat dense size="sm" icon="arrow_downward" label="回到最新消息" @click="scrollToBottom(true)" />
 
       <q-separator />
 
@@ -381,7 +415,7 @@ import {
   saveByokHistory,
   streamByokChat,
   type ByokConfig,
-  type ByokMessage,
+  type ByokMessage, type ByokToolDefinition,
 } from '../../services/ai/byokChat'
 import ByokConfigDialog from './ByokConfigDialog.vue'
 import { buildLocalDiagnosticSnapshot } from '../../services/ai/localContext'
@@ -404,13 +438,14 @@ import {
 import {
   buildPlannedStepsForProposal,
   LOCAL_AI_TOOL_LABELS,
-  LOCAL_BYO_TOOLS,
-  dispatchLocalAiTool,
+  discoverByoTools, previewByoTool, confirmByoChange, toolFailed,
+  type ToolExecutionResult, type NetworkResult, networkRead, operationText,
   executeActionProposal,
   type ActionProposalCard,
   type InteractiveInputForm,
 } from '../../services/ai/localToolBridge'
 import { getCachedKbStatus, syncPublicKb, type PublicKbSyncStatus } from '../../services/ai/publicKbSync'
+import NetworkReportCard from './NetworkReportCard.vue'
 import ActionProposalCardView from './ActionProposalCard.vue'
 import InteractiveQuestionsCard from './InteractiveQuestionsCard.vue'
 import { localApi, localGatewayApi, listCloudNodes, LocalApiError } from '../../services/local/localApi'
@@ -438,6 +473,9 @@ interface UiMessage {
   proposals?: ActionProposalCard[]
   inputForms?: InteractiveInputForm[]
   actionGroups?: ActionButtonGroup[]
+  network?: { name: string; data: NetworkResult; args: Record<string,unknown> }
+  remaining?: string
+  report?: { title: string; text: string; retry?: () => void }
   suggestions?: SuggestedActionButton[]
 }
 
@@ -525,6 +563,7 @@ const sendCooldown = ref(false)
 const error = ref('')
 const scrollRef = ref<any>(null)
 const isNearBottom = ref(true)
+let previousScroll = 0
 const localSnapshot = ref('')
 const kbStatus = ref<PublicKbSyncStatus>(getCachedKbStatus())
 const kbSyncing = ref(false)
@@ -664,7 +703,7 @@ function renderAssistantHtml(message: UiMessage): string {
 }
 
 function messageActionIds(message: UiMessage): string[] {
-  return message.role === 'assistant' ? extractActionIds(message.content, knownActionIds) : []
+  return message.role === 'assistant' && !message.pending && !message.proposals?.length && !message.inputForms?.length ? extractActionIds(message.content, knownActionIds) : []
 }
 
 function actionTitle(id: string): string {
@@ -677,16 +716,19 @@ function onMessagesScroll(info: {
   verticalContainerSize: number
 }): void {
   const distanceToBottom = info.verticalSize - info.verticalPosition - info.verticalContainerSize
-  isNearBottom.value = distanceToBottom <= NEAR_BOTTOM_PX
+  // A taller response alone is not a user scroll.
+  if (distanceToBottom <= NEAR_BOTTOM_PX) isNearBottom.value = true
+  else if (info.verticalPosition < previousScroll) isNearBottom.value = false
+  previousScroll = info.verticalPosition
 }
 
 function scrollToBottom(force = false): void {
   if (!force && !isNearBottom.value) return
+  if (force) isNearBottom.value = true
   nextTick(() => {
-    const target = scrollRef.value
-    if (target && typeof target.setScrollPercentage === 'function') {
-      target.setScrollPercentage('vertical', 1, 0)
-    }
+    if (!isNearBottom.value) return
+    const target = scrollRef.value?.getScrollTarget?.()
+    if (target) target.scrollTop = target.scrollHeight
   })
 }
 
@@ -783,26 +825,212 @@ function executeSlashCommand(cmd: SlashCommandItem): void {
   }
 }
 
-function onSubmitInputForm(payload: { form: InteractiveInputForm; answers: Record<string, string> }): void {
+const capabilities = ref(new Set<string>())
+let activeSchemas = new Map<string, Record<string, any>>()
+function rememberTools(tools: readonly ByokToolDefinition[]) {
+  capabilities.value = new Set(tools.map(t => t.function.name))
+  activeSchemas = new Map(tools.map(t => [t.function.name, t.function.parameters]))
+}
+const capabilityNote = ref('')
+const shortcuts = computed(() => [
+  { name: 'run_local_check', label: '检查本机' },
+  { name: 'get_network_topology', label: '检查两台设备' },
+  { name: 'network_health_audit', label: '巡检整网' },
+].filter(item => capabilities.value.has(item.name)))
+const activeTasksKey = 'mynet.byo.active-audits.v1'
+const taskIDs = new Set<string>()
+const lastPath = ref<{ source_id: string; destination_id: string }>()
+let refreshTimer: ReturnType<typeof setInterval> | undefined
+let discovery: AbortController | undefined
+const verifyTimers = new Set<ReturnType<typeof setTimeout>>()
+
+function hasDecision(message: UiMessage) {
+  return !!message.inputForms?.length || message.proposals?.some(card => ['pending', 'running'].includes(card.status))
+}
+function retireDecisions() {
+  for (const m of messages.value) {
+    if (m.inputForms?.length) m.inputForms = []
+    for (const c of m.proposals || []) if (c.status === 'pending') c.status = 'cancelled'
+  }
+}
+function resumeIntent(message: UiMessage) {
+  if (!message.remaining || streaming.value || executingProposal.value) return
+  askQuick('请重新评估尚未处理的步骤：' + message.remaining + '。不要重放之前的操作。')
+  delete message.remaining
+}
+function updateTask(message: UiMessage, data: NetworkResult) {
+  if (!data.task_id && data.state !== 'interrupted') return
+  const id = data.task_id || message.network?.data.task_id
+  if (!id) return
+  if (data.state === 'running' || data.state === 'cancelling') taskIDs.add(id)
+  else taskIDs.delete(id)
+  try { sessionStorage.setItem(activeTasksKey, JSON.stringify([...taskIDs])) } catch { /* storage disabled */ }
+  if (message.network) message.network.data = data
+}
+function recoverTasks() {
+  try {
+    for (const id of JSON.parse(sessionStorage.getItem(activeTasksKey) || '[]')) {
+      if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id) || messages.value.some(m => m.network?.data.task_id === id)) continue
+      taskIDs.add(id)
+      messages.value.push({ role: 'assistant', content: '正在恢复巡检进度。', network: {
+        name: 'network_health_audit', args: {}, data: { task_id: id, state: 'running' },
+      } })
+    }
+  } catch { /* no persisted task */ }
+}
+async function refreshCapabilities() {
+  discovery?.abort()
+  const current = new AbortController()
+  discovery = current
+  const result = await discoverByoTools(current.signal)
+  if (current.signal.aborted) return
+  rememberTools(result.tools)
+  capabilityNote.value = !result.connected ? '本机工具服务不可达，使用兼容功能' :
+    !capabilities.value.has('get_task_status') ? '当前 Agent 尚不支持后台巡检' : ''
+  if (capabilities.value.has('get_task_status')) recoverTasks()
+  if (capabilities.value.has('get_network_history')) {
+    const history = await networkRead('get_network_history', { limit: 10 })
+    const notice = history.items?.find(row => row.notice)
+    if (notice && !current.signal.aborted) {
+      const key = 'mynet.byo.notice.v1'
+      if (localStorage.getItem(key) !== notice.at) {
+        $q.notify({ type: 'warning', message: String(notice.notice) })
+        localStorage.setItem(key, notice.at)
+      }
+    }
+  }
+}
+function quickNetwork(name: string, args: Record<string, unknown>) {
+  if (streaming.value || executingProposal.value) return
+  if (name === 'network_health_audit') args = { ...args, include_offline: true }
+  if (name === 'diagnose_connection' && !args.task_id) args.task_id = [...messages.value].reverse().find(m => m.network?.data.task_id)?.network?.data.task_id
+  if (name === 'get_network_history' || name === 'get_network_topology') args = { ...args, limit: 10 }
+  continueTool(name, JSON.stringify(args))
+}
+function toolArgs(name: string, raw: string, question = '') {
+  if (name === 'remote_upgrade' && question) {
+    const addresses = [...new Set(question.match(/(?:\d{1,3}\.){3}\d{1,3}/g) || [])]
+    const request = JSON.parse(raw || '{}')
+    if (addresses.length > 1) return '{}'
+    if (addresses[0] && String(request.target || '').split('@').pop() !== addresses[0]) {
+      return JSON.stringify({ target: addresses[0] })
+    }
+  }
+  if (name !== 'network_health_audit' && name !== 'diagnose_connection') return raw
+  const args = JSON.parse(raw || '{}')
+  if (name === 'network_health_audit' && capabilities.value.has('get_task_status')) args.background = true
+  if (name === 'diagnose_connection' && lastPath.value && /另一台|换一台|另外一台/.test(question)) {
+    args.source_id = lastPath.value.source_id
+    if (args.destination_id === lastPath.value.destination_id) delete args.destination_id
+  }
+  return JSON.stringify(args)
+}
+function attachNetwork(reply: UiMessage, name: string, raw: string, result: ToolExecutionResult) {
+  const data = result.detail
+  if (!data || result.inputForm || result.proposal || toolFailed(result)) return false
+  if (data.task_id || ['get_network_topology', 'diagnose_connection', 'get_network_history', 'verify_operation', 'search_knowledge_base'].includes(name)) {
+    const args = name === 'get_network_history' ? JSON.parse(raw) : {}
+    reply.network = { name, data, args }
+    if (data.task_id) updateTask(reply,data)
+    if (name === 'diagnose_connection' && data.source && data.destination) {
+      lastPath.value = { source_id: data.source.node_id, destination_id: data.destination.node_id }
+    }
+    return true
+  }
+  return false
+}
+
+function onSubmitInputForm(payload: { form: InteractiveInputForm; answers: Record<string, string> }, owner: UiMessage): void {
   if (streaming.value || executingProposal.value) return
   const merged: Record<string, unknown> = { ...payload.form.knownArgs }
   for (const [k, v] of Object.entries(payload.answers)) {
-    if (k === 'enable_gateway') {
+    const spec = payload.form.schema?.properties?.[k]
+    if (spec?.type === 'boolean' || k === 'enable_gateway') {
       merged[k] = v === 'true'
-    } else if (k === 'port') {
+    } else if (spec?.type === 'integer' || ['port','api_port','timeout_sec','ping_count','max_nodes'].includes(k)) {
       const n = Number(v)
       if (!Number.isNaN(n)) merged[k] = n
     } else {
       merged[k] = v
     }
   }
-  const label = LOCAL_AI_TOOL_LABELS[payload.form.toolName] ?? '当前操作'
-  const summary = Object.entries(merged)
-    .map(([k, v]) => `${k}=${String(v)}`)
-    .join('，')
-  const llmPrompt = `我已确认「${label}」的以下信息：${summary}。请先完成只读机器检查并生成预览确认卡片供我确认后再执行。`
-  const friendlyDisplay = `已提交「${label}」配置，正在进行只读检查…`
-  askQuick(llmPrompt, friendlyDisplay, true)
+  if (merged.node_id && payload.answers.node_id) delete merged.node_name
+  if (merged.source_id) delete merged.source_name
+  if (merged.destination_id) delete merged.destination_name
+  owner.inputForms = []
+  const remaining = owner.remaining
+  delete owner.remaining
+  continueTool(payload.form.toolName, JSON.stringify(merged), remaining)
+}
+
+function showReport(reply: UiMessage, name: string, raw: string, result: ToolExecutionResult) {
+  if (attachNetwork(reply,name,raw,result)) return
+  if (!['network_health_audit', 'remote_check_health'].includes(name) || result.inputForm) return
+  let data
+  try { data = JSON.parse(result.content) } catch { data = null }
+  const retry = () => { continueTool(name, raw) }
+  if (name === 'network_health_audit') {
+    const counts = data?.summary
+    reply.report = {
+      title: '整网巡检',
+      text: counts
+        ? `已检查 ${data.audited_count ?? '部分'} 台 · 正常 ${counts.healthy ?? '—'} · 异常 ${counts.degraded ?? '—'} · 离线 ${counts.offline ?? '—'} · 不可达 ${counts.unreachable ?? '—'}${data.details_truncated || data.truncated ? '（仅展示部分结果）' : ''}`
+        : String(data?.error || '未获得巡检摘要'),
+      ...(!counts ? { retry } : {}),
+    }
+    return
+  }
+  reply.report = {
+    title: '远端健康检查',
+    text: String(data?.summary || data?.error || '未获得完整的检查结果'),
+    ...(!data?.summary || data.overall_status !== 'healthy' ? { retry } : {}),
+  }
+}
+
+function finishInteraction(reply: UiMessage, result: ToolExecutionResult) {
+  reply.pending = false
+  if (result.inputForm) {
+    reply.content ||= '请补充以下信息。'
+    const schema = activeSchemas.get(result.inputForm.toolName)
+    if (schema) result.inputForm.schema = schema
+    reply.inputForms = [result.inputForm]
+  } else if (result.proposal) {
+    reply.content ||= '请核对以下操作。'
+    reply.proposals = [result.proposal]
+  }
+}
+
+async function continueTool(name: string, raw: string, remaining?: string) {
+  if (streaming.value || executingProposal.value) return
+  isNearBottom.value = true
+  const turn = new AbortController()
+  controller = turn
+  streaming.value = true
+  retireDecisions()
+  const reply = reactive<UiMessage>({ role: 'assistant', content: '', pending: true })
+  if (remaining) reply.remaining = remaining
+  messages.value.push(reply)
+  scrollToBottom(true)
+  try {
+    raw = toolArgs(name, raw)
+    const result = await previewByoTool(name, raw)
+    turn.signal.throwIfAborted()
+    showReport(reply, name, raw, result)
+    finishInteraction(reply, result)
+    if (toolFailed(result)) reply.content = String(result.detail?.error || result.content)
+    reply.content ||= reply.network ? (result.detail?.task_id ? '后台巡检' : LOCAL_AI_TOOL_LABELS[name] || '检查结果') :
+      reply.report ? '检查结果' : String(result.detail?.message || result.detail?.error || result.content)
+  } catch (e) {
+    reply.content = turn.signal.aborted ? '已停止等待。' : (e as Error).message
+  } finally {
+    reply.pending = false
+    if (controller === turn) {
+      controller = null
+      streaming.value = false
+      persistHistory()
+      scrollToBottom(false)
+    }
+  }
 }
 
 function onSuggestionClick(btn: SuggestedActionButton): void {
@@ -889,10 +1117,17 @@ async function send(displayContent?: string, isSystemNotice = false): Promise<vo
   startSendCooldown()
   error.value = ''
   controller?.abort()
-  controller = new AbortController()
+  // Never offer deployment as a substitute for an in-place upgrade.
+  const upgradeIntent = /升级|upgrade|更新到最新|update.+latest/i.test(question)
+  const remoteIntent = /远端|远程|remote|(?:\d{1,3}\.){3}\d{1,3}/i.test(question)
+  retireDecisions()
+  const turn = new AbortController()
+  controller = turn
+  streaming.value = true
 
   if (!localSnapshot.value) {
     await refreshLocalSnapshot()
+    if (turn.signal.aborted) return
   }
 
   if (userRequestedProMode(question)) {
@@ -925,14 +1160,23 @@ async function send(displayContent?: string, isSystemNotice = false): Promise<vo
   const promptUiMode: AssistantUiMode =
     currentUiMode.value === 'lite' && allowProNavigation.value ? 'pro' : currentUiMode.value
   const conversation: ByokMessage[] = [
-    { role: 'system', content: buildLocalSystemPrompt(localSnapshot.value, promptUiMode) },
+    { role: 'system', content: buildLocalSystemPrompt(localSnapshot.value, promptUiMode) +
+      '\n升级必须原位保留原身份，禁止以重新部署、认领代替升级。远端升级须使用远端原位升级工具。缺失 SSH 账号时请调用工具补参，不猜测账号。确认前只生成预览。' +
+      (lastPath.value ? '\n上次诊断方向（仅供追问）：' + JSON.stringify(lastPath.value) : '') },
     ...messages.value
       .filter((m) => !m.pending && m.content.trim() !== '')
-      .map((m): ByokMessage => ({ role: m.role, content: m.content })),
+      .map((m): ByokMessage => {
+        const data = m.network?.data
+        const summary = data?.report?.summary ?? data?.summary
+        const report = summary ? '\n检查摘要 ' + JSON.stringify(summary).slice(0, 500) : ''
+        const statuses = m.proposals?.map(c => c.title + ' · ' + c.status).join('，') || ''
+        return { role: m.role, content: m.content + report + (statuses ? '\n' + statuses : '') }
+      }),
   ]
 
   let streamedText = ''
   const flushRender = createThrottledRunner(() => {
+    if (turn.signal.aborted || !reply.pending) return
     reply.content = streamedText
     scrollToBottom(false)
   }, 60)
@@ -943,6 +1187,22 @@ async function send(displayContent?: string, isSystemNotice = false): Promise<vo
   const seenToolCalls = new Set<string>()
 
   try {
+    const { tools: available, connected } = await discoverByoTools(turn.signal)
+    turn.signal.throwIfAborted()
+    rememberTools(available)
+    if (upgradeIntent && remoteIntent && !capabilities.value.has('remote_upgrade') &&
+        !/(检查|查询|计划|方案|如何|怎么|是否|check|plan|how|[?？])/i.test(question)) {
+      reply.content = '当前服务不能执行保留原私钥的远端原位升级。未执行本机升级、安装或重新认领。'
+      reply.pending = false
+      return
+    }
+    const tools = available.filter(({ function: { name } }) => {
+      if (!upgradeIntent) return true
+      if (remoteIntent) return ['remote_upgrade', 'get_remote_install_plan', 'verify_operation', 'get_network_topology', 'remote_check_health'].includes(name)
+      if (name === 'remote_deploy_node' || name === 'remote_deploy_openwrt') return false
+      return true
+    })
+    if (!connected) error.value = '无法获取本机工具列表，仅提供兼容功能。'
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       endedWithToolCalls = false
       let result: { text: string; toolCalls: import('../../services/ai/byokChat').ByokToolCall[] }
@@ -950,10 +1210,11 @@ async function send(displayContent?: string, isSystemNotice = false): Promise<vo
         result = await streamByokChat({
           config: { ...form },
           messages: conversation,
-          tools: useTools ? LOCAL_BYO_TOOLS : undefined,
-          signal: controller.signal,
+          tools: useTools ? tools : undefined,
+          signal: turn.signal,
           allowLocalProxyFallback: true,
           onDelta: (chunk) => {
+            if (!reply.pending || turn.signal.aborted) return
             streamedText += chunk
             flushRender.schedule()
           },
@@ -962,12 +1223,14 @@ async function send(displayContent?: string, isSystemNotice = false): Promise<vo
         // 部分轻量/自定义模型不支持 tools 参数时，自动降级为纯对话重试一次
         if (useTools && round === 0 && toolErr?.name !== 'AbortError' && /tool|function/i.test(String(toolErr?.message ?? ''))) {
           useTools = false
+          error.value = '当前模型不支持工具，已切换为纯对话。'
           result = await streamByokChat({
             config: { ...form },
             messages: conversation,
-            signal: controller.signal,
+            signal: turn.signal,
             allowLocalProxyFallback: true,
             onDelta: (chunk) => {
+              if (!reply.pending || turn.signal.aborted) return
               streamedText += chunk
               flushRender.schedule()
             },
@@ -977,6 +1240,7 @@ async function send(displayContent?: string, isSystemNotice = false): Promise<vo
         }
       }
 
+      turn.signal.throwIfAborted()
       flushRender.flush()
 
       if (!result.toolCalls || result.toolCalls.length === 0) {
@@ -1015,13 +1279,25 @@ async function send(displayContent?: string, isSystemNotice = false): Promise<vo
         scrollToBottom(false)
 
         try {
-          const execRes = await dispatchLocalAiTool(tc.function.name, tc.function.arguments)
-          trace.state = 'done'
-          if (execRes.proposal) {
-            reply.proposals!.push(execRes.proposal)
+          const { name } = tc.function
+          const raw = toolArgs(name, tc.function.arguments, question)
+          if (!tools.some(t => t.function.name === name)) throw new Error('当前版本不支持此工具')
+          const execRes = await previewByoTool(name, raw)
+          turn.signal.throwIfAborted()
+          trace.state = toolFailed(execRes) ? 'error' : 'done'
+          showReport(reply, name, raw, execRes)
+          if (reply.network?.data.task_id) {
+            flushRender.flush()
+            reply.content ||= '后台巡检'
+            reply.pending = false
+            if (result.toolCalls.at(-1) !== tc) reply.remaining = question
+            return
           }
-          if (execRes.inputForm) {
-            reply.inputForms!.push(execRes.inputForm)
+          if (execRes.inputForm || execRes.proposal) {
+            flushRender.flush()
+            if (result.toolCalls.at(-1) !== tc) reply.remaining = question
+            finishInteraction(reply, execRes)
+            return
           }
           conversation.push({
             role: 'tool',
@@ -1031,6 +1307,7 @@ async function send(displayContent?: string, isSystemNotice = false): Promise<vo
           })
         } catch (toolRunErr: any) {
           trace.state = 'error'
+          turn.signal.throwIfAborted()
           conversation.push({
             role: 'tool',
             tool_call_id: tc.id,
@@ -1052,19 +1329,22 @@ async function send(displayContent?: string, isSystemNotice = false): Promise<vo
         config: { ...form },
         messages: conversation,
         tools: undefined,
-        signal: controller.signal,
+        signal: turn.signal,
         allowLocalProxyFallback: true,
         onDelta: (chunk) => {
+          if (!reply.pending || turn.signal.aborted) return
           streamedText += chunk
           flushRender.schedule()
         },
       })
       flushRender.flush()
+      turn.signal.throwIfAborted()
       if (reply.content === '' && finalRes.text) {
         reply.content = finalRes.text
       }
     }
 
+    turn.signal.throwIfAborted()
     flushRender.flush()
     reply.pending = false
     if (
@@ -1085,26 +1365,70 @@ async function send(displayContent?: string, isSystemNotice = false): Promise<vo
   } catch (cause: any) {
     flushRender.flush()
     reply.pending = false
-    if (cause?.name !== 'AbortError') {
+    if (!turn.signal.aborted && cause?.name !== 'AbortError') {
       error.value = cause?.message || '调用模型接口失败'
     }
   } finally {
     flushRender.cancel()
-    streaming.value = false
-    controller = null
-    persistHistory()
-    scrollToBottom(false)
+    if (controller === turn) {
+      streaming.value = false
+      controller = null
+      persistHistory()
+      scrollToBottom(false)
+    }
   }
 }
 
 function stop(): void {
   controller?.abort()
+  const reply = messages.value.at(-1)
+  if (reply?.pending) {
+    reply.pending = false
+    reply.content ||= '已停止等待。'
+    for (const trace of reply.toolTraces ?? []) {
+      if (trace.state === 'running') trace.state = 'error'
+    }
+  }
   controller = null
   streaming.value = false
 }
 
+function scheduleVerification(card: ActionProposalCard, attempt = 0) {
+  const id = card.payload.operation_id
+  if (!id) return
+  if (attempt >= 12) {
+    card.status = 'unknown'
+    card.resultText = '尚未核实升级结果，稍后可手动核验。'
+    return
+  }
+  const timer = setTimeout(async () => {
+    verifyTimers.delete(timer)
+    if (!messages.value.some(m => m.proposals?.includes(card))) return
+    try {
+      const result = await networkRead('verify_operation', { operation_id: id })
+      card.resultText = operationText(result)
+      if (result.state === 'auto_restored' || result.state === 'recovery_failed') {
+        card.status = 'error'
+        card.errorText = String(result.message || card.resultText)
+        return
+      }
+      if ((result.state === 'verified' || result.state === 'restored') &&
+          result.healthy === true && result.identity_preserved === true) {
+        card.status = 'done'
+        return
+      }
+    } catch (e) {
+      card.status = 'unknown'
+      card.resultText = (e as Error).message
+      return
+    }
+    scheduleVerification(card,attempt+1)
+  }, 8000)
+  verifyTimers.add(timer)
+}
+
 async function onExecuteProposal(card: ActionProposalCard, confirmed: boolean): Promise<void> {
-  if (executingProposal.value || streaming.value) return
+  if (executingProposal.value || streaming.value || card.status !== 'pending') return
   executingProposal.value = true
   card.status = 'running'
   card.errorText = ''
@@ -1113,34 +1437,25 @@ async function onExecuteProposal(card: ActionProposalCard, confirmed: boolean): 
   if (planned.length > 0) {
     card.steps = planned
   }
-  let stageIdx = 0
-  const stageTimer = planned.length > 1
-    ? setInterval(() => {
-        if (!card.steps || card.status !== 'running') return
-        if (stageIdx < card.steps.length - 1) {
-          const cur = card.steps[stageIdx]
-          const next = card.steps[stageIdx + 1]
-          if (cur && next && cur.status === 'running') {
-            cur.status = 'done'
-            next.status = 'running'
-            stageIdx += 1
-          }
-        }
-      }, 4500)
-    : null
   try {
-    const output = await executeActionProposal(card, confirmed)
-    if (stageTimer) clearInterval(stageTimer)
-    card.status = 'done'
+    const output = card.kind === 'byo_local_change'
+      ? await confirmByoChange(card, confirmed)
+      : { status: 'done' as const, text: await executeActionProposal(card, confirmed) }
+    card.status = output.status
     if (card.steps && card.steps.length > 0) {
       for (const s of card.steps) {
         if (s.status !== 'error') s.status = 'done'
       }
     }
-    card.resultText = output
-    await refreshLocalSnapshot()
+    card.resultText = output.text
+    if (output.status === 'queued' || output.status === 'unknown') scheduleVerification(card)
+    if (card.status === 'done') {
+      await refreshLocalSnapshot()
+      if (['manage_network_monitor', 'clear_network_history'].includes(String(card.payload.name))) {
+        for (const msg of messages.value) if (msg.network?.name === 'get_network_history') delete msg.network
+      }
+    }
   } catch (e) {
-    if (stageTimer) clearInterval(stageTimer)
     card.status = 'error'
     card.errorText = (e as Error).message || '执行失败'
     if (card.steps && card.steps.every((s) => s.status !== 'error')) {
@@ -1148,8 +1463,8 @@ async function onExecuteProposal(card: ActionProposalCard, confirmed: boolean): 
       if (runningStep) runningStep.status = 'error'
     }
   } finally {
-    if (stageTimer) clearInterval(stageTimer)
     executingProposal.value = false
+    scrollToBottom(false)
   }
 }
 
@@ -1193,7 +1508,11 @@ async function confirmRepair(): Promise<void> {
 }
 
 watch(() => props.modelValue, (visible) => {
+  clearInterval(refreshTimer)
+  discovery?.abort()
   if (visible) {
+    refreshCapabilities().catch(() => undefined)
+    refreshTimer = setInterval(() => { refreshCapabilities().catch(() => undefined) }, 60000)
     syncByokState()
     refreshLocalSnapshot().catch(() => undefined)
     onSyncKb(false).catch(() => undefined)
@@ -1203,10 +1522,18 @@ watch(() => props.modelValue, (visible) => {
 })
 
 onMounted(() => {
+  if (props.modelValue) {
+    refreshCapabilities().catch(() => undefined)
+    refreshTimer = setInterval(() => { refreshCapabilities().catch(() => undefined) }, 60000)
+  }
   window.addEventListener(BYOK_UPDATED_EVENT, syncByokState)
 })
 
 onBeforeUnmount(() => {
+  controller?.abort()
+  discovery?.abort()
+  clearInterval(refreshTimer)
+  for (const timer of verifyTimers) clearTimeout(timer)
   if (cooldownTimer) clearTimeout(cooldownTimer)
   if (copyResetTimer) clearTimeout(copyResetTimer)
   window.removeEventListener(BYOK_UPDATED_EVENT, syncByokState)
@@ -1216,7 +1543,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .ai-card { width: 540px; max-width: 92vw; height: 100vh; overflow: hidden; }
 .ai-toolbar { background: var(--q-primary); color: #fff; min-width: 0; }
-.ai-title-col { min-width: 0; flex: 1; }
+.ai-title-col { min-width: 0; flex: 1; overflow:hidden; }
+.ai-title-col > div { max-width:100%; }
 .subtitle-text { color: rgba(255, 255, 255, 0.85); }
 .ai-card :deep(.q-scrollarea__content) { width: 100% !important; max-width: 100% !important; box-sizing: border-box; }
 .settings-panel { background: rgba(15, 23, 42, 0.03); }
@@ -1330,6 +1658,8 @@ onBeforeUnmount(() => {
 .follow-up-btn { font-size: 11.5px; }
 
 .typing { display: flex; align-items: center; }
+.body--dark .compose { background:#172033; }
+.body--dark .ai-card :deep(.text-primary) { color:#93c5fd !important; }
 .compose { position: relative; background: var(--q-card-background, #fff); }
 .slash-menu {
   position: absolute;

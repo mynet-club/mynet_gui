@@ -191,10 +191,40 @@
         <section class="ex-card">
           <div class="ex-card-head">
             <div>
-              <div class="ex-card-title">共享文件夹</div>
-              <div class="ex-hint">仅绑定组网虚拟 IP 提供 SMB 访问，同时开放给本地 MCP 文件工具</div>
+              <div class="ex-card-title-row">
+                <div class="ex-card-title">共享文件夹</div>
+                <div class="ex-card-tabs" role="tablist">
+                  <button
+                    type="button"
+                    class="ex-card-tab"
+                    :class="{ active: shareTab === 'mine' }"
+                    role="tab"
+                    :aria-selected="shareTab === 'mine'"
+                    @click="shareTab = 'mine'"
+                  >
+                    <span class="ex-dot" :class="shareConfig.running ? 'online' : 'offline'" />
+                    我共享的
+                  </button>
+                  <button
+                    type="button"
+                    class="ex-card-tab"
+                    :class="{ active: shareTab === 'sharedWithMe' }"
+                    role="tab"
+                    :aria-selected="shareTab === 'sharedWithMe'"
+                    @click="shareTab = 'sharedWithMe'"
+                  >
+                    共享给我的
+                    <span v-if="sharedWithMePeers.length > 0" class="ex-tab-badge">
+                      {{ sharedWithMePeers.length }}
+                    </span>
+                  </button>
+                </div>
+              </div>
+              <div class="ex-hint">
+                {{ shareTab === 'mine' ? '仅通过组网虚拟 IP 提供共享访问，同时开放给本地 MCP 文件工具' : '通过加密内网一键挂载自有设备或已授权好友的共享目录' }}
+              </div>
             </div>
-            <div class="ex-row">
+            <div v-if="shareTab === 'mine'" class="ex-row">
               <span class="ex-pill" :class="shareConfig.running ? 'online' : shareConfig.enabled ? 'warn' : 'offline'">
                 {{ shareConfig.running ? '共享运行中' : shareConfig.enabled ? '已配置' : '未开启' }}
               </span>
@@ -210,85 +240,171 @@
             </div>
           </div>
 
-          <div v-if="shareConfig.guidance" class="ex-banner-warn">
+          <div v-if="shareTab === 'mine' && shareConfig.guidance" class="ex-banner-warn">
             <span>{{ shareConfig.guidance }}</span>
           </div>
 
-          <div v-if="!editingSharePath" class="ex-row" style="gap: 8px">
-            <div
-              class="ex-input ex-mono"
-              style="flex: 1; display: flex; align-items: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #334155; background: #f8fafc"
-              :title="shareConfig.path || sharePathInput || '~/MyNet 共享'"
-            >
-              {{ shareConfig.path || sharePathInput || '~/MyNet 共享' }}
+          <!-- Tab 1：我共享的（单一紧凑区块） -->
+          <div v-if="shareTab === 'mine'" class="ex-share-panel">
+            <div v-if="!editingSharePath" class="ex-share-row">
+              <div class="ex-share-row-left">
+                <span class="ex-share-label">共享目录</span>
+                <span
+                  class="ex-share-path"
+                  :title="shareConfig.path || sharePathInput || DEFAULT_SHARE_PATH"
+                >
+                  {{ shareConfig.path || sharePathInput || DEFAULT_SHARE_PATH }}
+                </span>
+              </div>
+              <div class="ex-share-actions">
+                <button
+                  type="button"
+                  class="ex-ghost-btn"
+                  :disabled="openingShareDir"
+                  @click="openLocalShareDir"
+                >
+                  {{ openingShareDir ? '打开中...' : '打开' }}
+                </button>
+                <span class="ex-share-sep" />
+                <button
+                  type="button"
+                  class="ex-ghost-btn"
+                  @click="startEditSharePath"
+                >
+                  更换
+                </button>
+              </div>
             </div>
-            <button
-              type="button"
-              class="ex-btn"
-              :disabled="openingShareDir"
-              @click="openLocalShareDir"
-            >
-              {{ openingShareDir ? '打开中...' : '打开目录' }}
-            </button>
-            <button
-              type="button"
-              class="ex-btn"
-              @click="startEditSharePath"
-            >
-              更换共享目录
-            </button>
-          </div>
 
-          <div v-else class="ex-row" style="gap: 8px">
-            <input
-              v-model="sharePathInput"
-              class="ex-input"
-              style="flex: 1"
-              placeholder="~/MyNet 共享"
-              @keyup.enter="saveShareConfig"
-            />
-            <button
-              type="button"
-              class="ex-btn primary"
-              :disabled="savingShareConfig"
-              @click="saveShareConfig"
-            >
-              {{ savingShareConfig ? '保存中...' : '确定' }}
-            </button>
-            <button
-              type="button"
-              class="ex-btn"
-              :disabled="savingShareConfig"
-              @click="cancelEditSharePath"
-            >
-              取消
-            </button>
-          </div>
+            <div v-else class="ex-share-row" style="gap: 8px">
+              <span class="ex-share-label">共享目录</span>
+              <input
+                v-model="sharePathInput"
+                class="ex-input"
+                style="flex: 1; padding: 6px 10px"
+                :placeholder="DEFAULT_SHARE_PATH"
+                @keyup.enter="saveShareConfig"
+              />
+              <button
+                type="button"
+                class="ex-btn primary"
+                style="padding: 5px 12px; font-size: 12.5px"
+                :disabled="savingShareConfig"
+                @click="saveShareConfig"
+              >
+                {{ savingShareConfig ? '保存中...' : '确定' }}
+              </button>
+              <button
+                type="button"
+                class="ex-btn"
+                style="padding: 5px 10px; font-size: 12.5px"
+                :disabled="savingShareConfig"
+                @click="cancelEditSharePath"
+              >
+                取消
+              </button>
+            </div>
 
-          <div class="ex-action-row">
-            <div>
-              <div style="font-weight: 600; font-size: 13px">
-                {{ shareConfig.share_name || 'MyNetShare' }}
-                <label style="margin-left: 10px; font-weight: 400; font-size: 12px; color: #647084; cursor: pointer">
+            <div class="ex-share-row">
+              <div class="ex-share-row-left">
+                <span class="ex-share-label">分享链接</span>
+                <span class="ex-share-url" :class="{ inactive: !shareConfig.running }">
+                  {{ shareConfig.running ? shareAddress : '开启共享后生成分享链接' }}
+                </span>
+              </div>
+              <div class="ex-share-right">
+                <label class="ex-share-friend-toggle">
                   <input
                     v-model="shareAllowFriends"
                     type="checkbox"
-                    style="margin-right: 4px"
                     @change="saveShareConfig"
                   />
                   允许已配对好友访问
                 </label>
+                <button
+                  type="button"
+                  class="ex-btn"
+                  style="padding: 5px 11px; font-size: 12.5px"
+                  :disabled="!shareConfig.running || !selectedDevice.vip"
+                  @click="copyText(shareAddress, '已复制分享链接')"
+                >
+                  复制链接
+                </button>
               </div>
-              <div class="ex-mono">{{ shareAddress }}</div>
             </div>
-            <button
-              type="button"
-              class="ex-btn"
-              :disabled="!selectedDevice.vip"
-              @click="copyText(shareAddress, '已复制本机共享地址')"
-            >
-              复制 SMB 地址
-            </button>
+          </div>
+
+          <!-- Tab 2：共享给我的（每页最多 3 个 + 分页，无滚动条） -->
+          <div v-else class="ex-share-panel">
+            <div v-if="sharedWithMePeers.length === 0" class="ex-share-empty">
+              暂无其他已关联设备的共享目录
+            </div>
+            <template v-else>
+              <div
+                v-for="peer in pagedSharedWithMePeers"
+                :key="peer.id"
+                class="ex-share-peer-item"
+                :class="{ offline: deviceDotClass(peer) !== 'online' }"
+              >
+                <div class="ex-share-peer-meta">
+                  <div class="ex-share-peer-icon">{{ deviceEmoji(peer) }}</div>
+                  <div class="ex-share-peer-info">
+                    <div class="ex-share-peer-name-row">
+                      <span class="ex-share-peer-name">{{ peer.name }}</span>
+                      <span class="ex-exit-tag" :class="peer.isFriend ? 'friend' : 'own'">
+                        {{ peer.isFriend ? (peer.ownerName ? `来自 ${peer.ownerName}` : '好友设备') : '自有设备' }}
+                      </span>
+                      <span class="ex-pill" :class="deviceDotClass(peer) === 'online' ? 'online' : 'offline'">
+                        {{ deviceStatusText(peer) }}
+                      </span>
+                    </div>
+                    <div class="ex-share-peer-sub">{{ buildShareAddress(peer.vip) }}</div>
+                  </div>
+                </div>
+                <div class="ex-share-peer-actions">
+                  <button
+                    type="button"
+                    class="ex-ghost-btn"
+                    :disabled="!peer.vip"
+                    @click="copyText(buildShareAddress(peer.vip), '已复制分享链接')"
+                  >
+                    复制链接
+                  </button>
+                  <button
+                    type="button"
+                    class="ex-btn primary"
+                    style="padding: 5px 11px; font-size: 12.5px"
+                    :disabled="!peer.vip || deviceDotClass(peer) !== 'online' || openingSharePeerId === peer.id"
+                    @click="openPeerShareForDevice(peer)"
+                  >
+                    {{ openingSharePeerId === peer.id ? '挂载中...' : '打开文件夹' }}
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="sharedWithMePeers.length > SHARED_WITH_ME_PAGE_SIZE" class="ex-share-pager">
+                <span>共 {{ sharedWithMePeers.length }} 台设备 · 每页 {{ SHARED_WITH_ME_PAGE_SIZE }} 个</span>
+                <div class="ex-share-pager-controls">
+                  <button
+                    type="button"
+                    class="ex-pager-btn"
+                    :disabled="sharedWithMePage <= 1"
+                    @click="sharedWithMePage -= 1"
+                  >
+                    ‹ 上一页
+                  </button>
+                  <span class="ex-pager-num">{{ sharedWithMePage }} / {{ sharedWithMeTotalPages }}</span>
+                  <button
+                    type="button"
+                    class="ex-pager-btn"
+                    :disabled="sharedWithMePage >= sharedWithMeTotalPages"
+                    @click="sharedWithMePage += 1"
+                  >
+                    下一页 ›
+                  </button>
+                </div>
+              </div>
+            </template>
           </div>
         </section>
 
@@ -884,19 +1000,24 @@ const showExitModal = ref(false)
 const exitSearchQuery = ref('')
 
 // M3 Local & Peer Share state
+const DEFAULT_SHARE_PATH = '~/MyNetShare'
+const SHARED_WITH_ME_PAGE_SIZE = 3
+const shareTab = ref<'mine' | 'sharedWithMe'>('mine')
+const sharedWithMePage = ref(1)
 const shareConfig = ref<LocalShareConfig>({
   enabled: false,
   allow_friends: true,
-  path: '~/MyNet 共享',
+  path: DEFAULT_SHARE_PATH,
   share_name: 'MyNetShare',
   username: 'mynetshare',
   running: false,
 })
-const sharePathInput = ref('~/MyNet 共享')
+const sharePathInput = ref(DEFAULT_SHARE_PATH)
 const shareAllowFriends = ref(true)
 const savingShareConfig = ref(false)
 const togglingShare = ref(false)
 const openingShare = ref(false)
+const openingSharePeerId = ref('')
 
 // M4 Remote Desktop state
 const requestingRemote = ref(false)
@@ -973,6 +1094,20 @@ const sortedDevices = computed(() => {
     return 3
   }
   return [...devices.value].sort((a, b) => rank(a) - rank(b))
+})
+
+// TODO(2026-12-16): 后续接入 GET /api/v1/peer-sessions/share/available 替换为已开启共享的真实对端列表
+const sharedWithMePeers = computed(() => sortedDevices.value.filter((d) => !d.isLocal))
+const sharedWithMeTotalPages = computed(() =>
+  Math.max(1, Math.ceil(sharedWithMePeers.value.length / SHARED_WITH_ME_PAGE_SIZE))
+)
+const pagedSharedWithMePeers = computed(() => {
+  const safePage = Math.min(Math.max(1, sharedWithMePage.value), sharedWithMeTotalPages.value)
+  const start = (safePage - 1) * SHARED_WITH_ME_PAGE_SIZE
+  return sharedWithMePeers.value.slice(start, start + SHARED_WITH_ME_PAGE_SIZE)
+})
+watch(sharedWithMeTotalPages, (total) => {
+  if (sharedWithMePage.value > total) sharedWithMePage.value = total
 })
 const localDevice = computed(
   () => sortedDevices.value.find((d) => d.isLocal) || null
@@ -1284,7 +1419,7 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
 
   if (shareRes.status === 'fulfilled' && shareRes.value) {
     shareConfig.value = shareRes.value
-    sharePathInput.value = shareRes.value.path || '~/MyNet 共享'
+    sharePathInput.value = shareRes.value.path || DEFAULT_SHARE_PATH
     shareAllowFriends.value = shareRes.value.allow_friends !== false
   }
 
@@ -1536,7 +1671,7 @@ const editingSharePath = ref(false)
 const openingShareDir = ref(false)
 
 function startEditSharePath() {
-  sharePathInput.value = shareConfig.value.path || sharePathInput.value || '~/MyNet 共享'
+  sharePathInput.value = shareConfig.value.path || sharePathInput.value || DEFAULT_SHARE_PATH
   editingSharePath.value = true
 }
 
@@ -1591,7 +1726,7 @@ async function saveShareConfig() {
   savingShareConfig.value = true
   try {
     const res = await peerSessionService.updateLocalShareConfig({
-      path: sharePathInput.value.trim() || '~/MyNet 共享',
+      path: sharePathInput.value.trim() || DEFAULT_SHARE_PATH,
       allow_friends: shareAllowFriends.value,
     })
     shareConfig.value = res
@@ -1625,18 +1760,21 @@ async function toggleShareServe() {
   }
 }
 
-async function openPeerShare() {
-  if (!selectedDevice.value?.vip) return
-  openingShare.value = true
+async function openPeerShareForDevice(target: ExtremeDevice) {
+  if (!target.vip) return
+  openingSharePeerId.value = target.id
+  if (selectedDevice.value?.id === target.id) {
+    openingShare.value = true
+  }
   try {
-    let vip = selectedDevice.value.vip
+    let vip = target.vip
     let shareName = 'MyNetShare'
     let username = 'mynetshare'
 
-    if (!cloudAuthMissing.value && localDevice.value?.id && selectedDevice.value.id !== localDevice.value.id) {
+    if (!cloudAuthMissing.value && localDevice.value?.id && target.id !== localDevice.value.id) {
       const session = await peerSessionService.openShare({
         source_node_id: localDevice.value.id,
-        target_node_id: selectedDevice.value.id,
+        target_node_id: target.id,
       })
       vip = session.vip || vip
       shareName = session.share_name || shareName
@@ -1651,14 +1789,22 @@ async function openPeerShare() {
     if (mountRes.mounted) {
       notify('已拉起系统文件管理器连接共享目录', 'positive')
     } else {
-      notify(mountRes.guidance || '未能拉起系统文件管理器，请手动使用 SMB 地址连接', 'negative')
+      notify(mountRes.guidance || '未能拉起系统文件管理器，请手动使用分享链接连接', 'negative')
     }
   } catch (err) {
     const errInfo = parseShareErrorPayload(err)
-    notify(errInfo.message || '原生挂载未就绪，请复制 SMB 地址手动连接', 'negative')
+    notify(errInfo.message || '原生挂载未就绪，请复制分享链接手动连接', 'negative')
   } finally {
+    if (openingSharePeerId.value === target.id) {
+      openingSharePeerId.value = ''
+    }
     openingShare.value = false
   }
+}
+
+async function openPeerShare() {
+  if (!selectedDevice.value) return
+  await openPeerShareForDevice(selectedDevice.value)
 }
 
 async function launchNativeRemote(session: RemoteDesktopSession) {

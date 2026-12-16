@@ -10,7 +10,7 @@
         />
         <div class="text-subtitle2 col">{{ card.title }}</div>
         <q-badge
-          v-if="isDanger && card.status !== 'done'"
+          v-if="isDanger && card.status === 'pending'"
           color="negative"
           outline
           label="高危操作"
@@ -18,7 +18,7 @@
         />
         <q-badge
           :color="card.status === 'done' ? 'positive' : card.status === 'error' ? 'negative' : 'warning'"
-          :label="card.status === 'done' ? '已执行' : card.status === 'error' ? '失败' : card.status === 'running' ? '执行中' : '待确认'"
+          :label="statusLabels[card.status]"
         />
       </div>
 
@@ -34,13 +34,13 @@
       </div>
 
       <q-checkbox
-        v-if="card.mutating && card.status !== 'done'"
+        v-if="card.mutating && (card.status === 'pending' || (!localOnly && card.status === 'error'))"
         v-model="checked"
         dense
         size="sm"
         class="q-mt-xs"
         :color="isDanger ? 'negative' : 'primary'"
-        :label="isDanger ? '我已知晓这是高危不可逆操作，确认执行' : '我已核对参数与影响，确认执行'"
+        :label="isDanger ? '我已核对目标，了解变更影响并同意执行' : '我已核对参数与影响，确认执行'"
       />
 
       <div v-if="card.steps && card.steps.length > 0" class="proposal-steps q-mt-xs">
@@ -89,14 +89,18 @@
           label="复制结果"
           @click="copyResult"
         />
+        <q-btn v-if="localOnly && card.status === 'pending' && card.payload.name === 'remote_upgrade'"
+          flat dense label="修改目标" :disable="busy" @click="emit('editTarget')" />
+        <q-btn v-if="localOnly && card.status === 'pending'" flat dense
+          label="取消" :disable="busy" @click="emit('cancel')" />
         <q-btn
-          v-if="card.status !== 'done'"
+          v-if="card.status === 'pending' || card.status === 'running' || (!localOnly && card.status === 'error')"
           unelevated
           dense
           size="sm"
           :color="isDanger ? 'negative' : 'primary'"
           :loading="card.status === 'running'"
-          :disable="card.mutating && !checked"
+          :disable="busy || (card.mutating && !checked)"
           :label="isDanger ? '确认高危执行' : '确认执行'"
           @click="emit('execute', card, card.mutating ? checked : true)"
         />
@@ -112,14 +116,22 @@ import { DANGER_PROPOSAL_KINDS, type ActionProposalCard } from '../../services/a
 
 const props = defineProps<{
   card: ActionProposalCard
+  busy?: boolean
+  localOnly?: boolean
 }>()
 
 const emit = defineEmits<{
+  cancel: []
+  editTarget: []
   execute: [card: ActionProposalCard, confirmed: boolean]
 }>()
 
 const $q = useQuasar()
 const checked = ref(false)
+const statusLabels: Record<ActionProposalCard['status'], string> = {
+  pending: '待确认', running: '执行中', done: '已执行', error: '失败',
+  queued: '已排队，待核验', unknown: '结果未知', cancelled: '已取消',
+}
 
 const isDanger = computed(() => (
   props.card.riskLevel === 'danger' || DANGER_PROPOSAL_KINDS.has(props.card.kind)
@@ -147,4 +159,7 @@ async function copyResult(): Promise<void> {
 .proposal-step { display: flex; align-items: center; line-height: 1.45; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .raw { margin: 4px 0 0; padding: 8px; border-radius: 6px; background: #0f172a; color: #e2e8f0; overflow-x: auto; font-size: 12px; max-height: 220px; }
+.body--dark .proposal-card .text-grey-7 { color:#cbd5e1 !important; }
+.body--dark .proposal-card .text-negative { color:#fda4af !important; }
+.body--dark .proposal-card :deep(.q-badge.bg-warning) { color:#332600; }
 </style>

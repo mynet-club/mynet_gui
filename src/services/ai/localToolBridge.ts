@@ -57,9 +57,13 @@ export interface InteractiveInputForm {
   message?: string | undefined
   questions: InteractiveQuestion[]
   knownArgs: Record<string, unknown>
+  schema?: Record<string, any>
 }
 
 export interface ToolExecutionResult {
+  // Detailed observations remain local, only content enters the model conversation.
+  detail?: NetworkResult
+  isError?: boolean
   /** 回填给模型的脱敏 JSON 字符串 */
   content: string
   /** 若该工具属于需要 HITL 确认的高危提案，附带生成的确认卡片 */
@@ -70,7 +74,25 @@ export interface ToolExecutionResult {
 
 const MUTATING_REPAIR_ACTION_IDS = REPAIR_ACTIONS.filter((a) => a.mutating).map((a) => a.id)
 
+const networkLabels: Record<string, string> = {
+  get_task_status: '查看巡检进度', get_task_result: '查看巡检明细', cancel_task: '取消巡检',
+  get_network_topology: '查看网络拓扑', diagnose_connection: '诊断设备连接',
+  get_network_history: '查看巡检历史', manage_network_monitor: '定期巡检设置',
+  clear_network_history: '清理巡检历史', search_knowledge_base: '查询排障知识',
+  remote_upgrade: '远端原位升级', verify_operation: '核验变更结果', rollback_operation: '恢复变更',
+}
+export interface NetworkResult {
+  [key: string]: any
+  task_id?: string
+  operation_id?: string
+  state?: string
+  items?: Record<string, any>[]
+  next_offset?: number
+}
+const networkWrites = new Set(['remote_upgrade', 'rollback_operation', 'manage_network_monitor', 'clear_network_history'])
+
 export const LOCAL_AI_TOOL_LABELS: Record<string, string> = {
+  ...networkLabels,
   get_onboarding_status: '检查新手上手进度',
   auth_status: '检查云端登录状态',
   get_local_status: '查看本机节点与隧道状态',
@@ -148,7 +170,6 @@ const RAW_LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
           mode: { type: 'string', enum: ['auto', 'api', 'ssh'], description: '默认 auto（优先 API，不通回退 SSH）' },
           api_url: { type: 'string', description: '可选：远端节点 API 地址（如 10.1.0.2:8096）' },
           api_port: { type: 'integer', description: '可选：按节点名解析隧道 IP 时的 API 端口（默认 8096）' },
-          api_token: { type: 'string', description: '可选：远端 API Bearer Token' },
           node_name: { type: 'string', description: '可选：组网节点名（自动查隧道虚拟 IP）' },
           node_id: { type: 'string', description: '可选：组网节点 ID（自动查隧道虚拟 IP）' },
           transport: { type: 'string', enum: ['ssh', 'orb'], description: 'SSH 诊断连接方式（默认 ssh）' },
@@ -624,7 +645,7 @@ const RAW_LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
     type: 'function',
     function: {
       name: 'run_upgrade',
-      description: 'all 优先处理 Agent，其他组件可能延后。agent_queued 仅表示排队，重连后调用 get_upgrade_status 核对版本。破坏性操作：必须先向用户确认并显式传入 confirm=true。',
+      description: '仅限本机升级，严禁用本机升级或重新部署代替远端升级。all 优先处理 Agent，其他组件可能延后。agent_queued 仅表示排队，重连后调用 get_upgrade_status 核对版本。破坏性操作：必须先向用户确认并显式传入 confirm=true。',
       parameters: {
         type: 'object',
         properties: {
@@ -798,6 +819,7 @@ async function fetchAuthenticatedCloudNodes(): Promise<Record<string, unknown>[]
  * 自动回退至下方既有 localapi 直连分支，确保向后兼容。
  */
 const MCP_DELEGATED_LOCAL_TOOLS = new Set<string>([
+  ...Object.keys(networkLabels),
   'auth_status',
   'get_local_status',
   'run_local_check',
@@ -848,7 +870,9 @@ async function tryCallLocalMcpTool(
   args: Record<string, unknown>,
 ): Promise<ToolExecutionResult | null> {
   if (!MCP_DELEGATED_LOCAL_TOOLS.has(name)) return null
-  const uncertain = () => name === 'run_upgrade' || name === 'set_upgrade_config'
+  const uncertain = () => Object.hasOwn(networkLabels, name)
+    ? { isError: true, content: JSON.stringify({ error: '未收到完整回执，请查询状态并避免重复提交。', state: 'unknown' }) }
+    : name === 'run_upgrade' || name === 'set_upgrade_config'
     ? { content: JSON.stringify({ error: '未收到明确回执，请先查询版本与更新状态，避免重复提交。', next_tool: 'get_upgrade_status' }) }
     : null
   try {
@@ -863,7 +887,7 @@ async function tryCallLocalMcpTool(
           arguments: args,
         },
       },
-      { baseURL: '', timeout: 30000 },
+      { baseURL: '', timeout: name === 'remote_upgrade' && args.confirm ? 320000 : 60000 },
     )
     const body = resp.data as {
       jsonrpc?: string
@@ -884,6 +908,8 @@ async function tryCallLocalMcpTool(
       .map((c) => c.text as string)
     if (textParts.length === 0) return uncertain()
     const merged = textParts.join('\n')
+    const detail = redactJsonValue(safeJsonParse(merged)) as NetworkResult
+    if (body.result?.isError) return { isError: true, content: truncateRedacted(merged) }
     let inputForm: InteractiveInputForm | undefined
     let proposal: ActionProposalCard | undefined
     try {
@@ -910,6 +936,27 @@ async function tryCallLocalMcpTool(
           message: typeof parsed.message === 'string' ? parsed.message : undefined,
           questions: parsed.questions,
           knownArgs: { ...args },
+        }
+      } else if (parsed?.dry_run === true && (networkWrites.has(name) || (name === 'apply_network_tuning' && detail.operation_id))) {
+        const info = [
+          ['目标', detail.target || '本机'], ['端口', detail.port], ['平台', detail.platform],
+          ['节点', detail.node_id], ['公钥指纹前缀', detail.fingerprint], ['渠道', detail.channel],
+          ['当前版本', detail.version], ['目标版本', detail.target_version],
+          ['变更', detail.commands_preview?.join('，')], ['恢复', detail.backup_plan],
+          ['记录数', detail.count], ['定期巡检', detail.policy ? (detail.policy.enabled ? '启用' : '暂停') : undefined],
+          ['间隔（分钟）', detail.policy?.interval_minutes],
+          ['静默时间', detail.policy ? (detail.policy.quiet_start === detail.policy.quiet_end ? '关闭' : `${detail.policy.quiet_start}:00 至 ${detail.policy.quiet_end}:00`) : undefined],
+        ]
+        const bound = name === 'remote_upgrade' || name === 'rollback_operation'
+          ? { operation_id: detail.operation_id }
+          : name === 'manage_network_monitor' ? detail.policy : { ...args, operation_id: detail.operation_id }
+        if ((name === 'remote_upgrade' || name === 'rollback_operation') && !detail.operation_id) throw new Error('缺少操作号')
+        proposal = {
+          id: makeProposalId(), kind: 'byo_local_change', title: LOCAL_AI_TOOL_LABELS[name] || name,
+          summary: String(detail.message || detail.title || '核对以下设置'), mutating: true, status: 'pending',
+          riskLevel: 'danger', impact: name === 'remote_upgrade' ? '短暂断连后需核验版本及原节点身份。' : '仅在确认后修改。',
+          paramsPreview: info.filter(row => row[1] != null).map(row => ({ label: String(row[0]), value: String(row[1]) })),
+          payload: { name, args: bound, operation_id: detail.operation_id },
         }
       } else if (
         (name === 'apply_network_tuning' || name === 'contribute_kb_case') &&
@@ -970,6 +1017,7 @@ async function tryCallLocalMcpTool(
             mutating: true,
             paramsPreview: [
               { label: '经验标题', value: String(p.title || args.title || '') },
+              ...(detail.redacted_markdown ? [{ label: '脱敏预览', value: String(detail.redacted_markdown) }] : []),
               ...(Array.isArray(p.tags) && p.tags.length > 0 ? [{ label: '标签', value: p.tags.join(', ') }] : []),
               ...(Array.isArray(p.redaction_notes) && p.redaction_notes.length > 0
                 ? [{ label: '脱敏校验', value: p.redaction_notes.join('；') }]
@@ -1121,8 +1169,33 @@ async function tryCallLocalMcpTool(
     } catch {
       /* non-JSON text result */
     }
+    let content = truncateRedacted(merged, name === 'network_health_audit' ? 8000 : 3500)
+    if (['network_health_audit', 'remote_check_health'].includes(name) && content.endsWith('…（已截断）')) {
+      const data = safeJsonParse(merged)
+      const summary: Record<string, unknown> = { details_truncated: true }
+      for (const key of ['error', 'summary', 'overall_status', 'audited_count', 'total_discovered',
+        'anomalies_count', 'truncated', 'checked_at', 'channel_used', 'hints', 'suggested_actions', 'anomalies']) {
+        if (key in data && JSON.stringify({ ...summary, [key]: data[key] }).length < 3400) summary[key] = data[key]
+      }
+      if (!summary.summary && !summary.error) summary.error = '未获得完整检查摘要，请缩小检查范围。'
+      content = truncateRedacted(summary)
+    }
+    if (proposal && detail.dry_run) {
+      content = JSON.stringify({ dry_run: true, awaiting_confirmation: true })
+    }
+    if (Object.hasOwn(networkLabels, name) && content.endsWith('…（已截断）')) {
+      const { items, articles, ...brief } = detail
+      content = JSON.stringify({ count: detail.count, state: detail.state, summary: detail.summary, next_offset: detail.next_offset, details_truncated: true })
+      for (const item of (items || articles || [])) {
+        const list = (brief.items ||= []) as unknown[]
+        list.push(item)
+        const text = JSON.stringify({ ...brief, details_truncated: true })
+        if (text.length > 3500) break
+        content = text
+      }
+    }
     return {
-      content: truncateRedacted(merged, name === 'network_health_audit' ? 8000 : 3500),
+      content, detail,
       ...(inputForm ? { inputForm } : {}),
       ...(proposal ? { proposal } : {}),
     }
@@ -1601,4 +1674,140 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
     default:
       return { content: JSON.stringify({ error: `未注册的本机工具：${name}` }) }
   }
+}
+
+// Only expose tools understood by this client. Older agents retain local read paths.
+const localReads = new Set(['auth_status', 'get_local_status', 'run_local_check', 'run_local_parity',
+  'get_local_logs', 'get_local_utc_relay_status', 'get_local_remote_monitor_policy',
+  'get_local_acceleration_status', 'check_upgrade', 'get_upgrade_status'])
+
+export async function discoverByoTools(signal: AbortSignal) {
+  const available = new Map<string, { inputSchema?: Record<string, any>; description?: string }>()
+  let connected = false
+  try {
+    const res = await localHttp.post(resolveLocalMcpUrl(), {
+      jsonrpc: '2.0', id: `byo-list-${mcpRequestSeq++}`, method: 'tools/list',
+    }, { baseURL: '', timeout: 3000, signal })
+    const tools = res.data?.result?.tools
+    if (Array.isArray(tools)) {
+      for (const tool of tools) if (typeof tool?.name === 'string') available.set(tool.name, tool)
+      connected = true
+    }
+  } catch {
+    signal.throwIfAborted()
+  }
+  const tools = LOCAL_BYO_TOOLS.filter(({ function: { name } }) =>
+    !MCP_DELEGATED_LOCAL_TOOLS.has(name) || localReads.has(name) || available.has(name))
+  for (const [name, def] of available) {
+    if (!Object.hasOwn(networkLabels, name) || !def.inputSchema || name === 'cancel_task') continue
+    tools.push({ type: 'function', function: {
+      name, description: def.description || networkLabels[name] || name, parameters: def.inputSchema,
+    } })
+  }
+  const definitions = tools.map(tool => {
+    const name = tool.function.name
+    const schema = available.get(name)?.inputSchema
+    if (!schema?.properties || !MCP_DELEGATED_LOCAL_TOOLS.has(name)) return tool
+    const properties = { ...schema.properties }
+    delete properties.api_token
+    delete properties.confirm
+    const required = Array.isArray(schema.required) ? schema.required.filter(k => k in properties) : []
+    return { ...tool, function: { ...tool.function, parameters: { ...schema, properties, required } } }
+  })
+  return { tools: definitions, connected }
+}
+
+const previewTools = new Set(['remote_deploy_node', 'remote_deploy_openwrt', 'remote_set_gateway_dns',
+  'apply_network_tuning', 'contribute_kb_case'])
+const directWrites = new Set(['run_local_repair', 'set_local_acceleration', 'set_local_utc_relay',
+  'set_upgrade_config', 'run_upgrade', 'mynet_write_share_file', 'set_gateway_proxy'])
+
+export async function previewByoTool(name: string, raw: string): Promise<ToolExecutionResult> {
+  const args = JSON.parse(raw || '{}')
+  if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('工具参数格式错误')
+  if (name === 'contribute_kb_case') args.anonymize_network = true
+  if (Object.hasOwn(args, 'api_token')) throw new Error('不接受通过对话提供的凭据')
+  if (name === 'cancel_task') throw new Error('请在巡检卡片上取消任务')
+  if (previewTools.has(name) || networkWrites.has(name)) args.confirm = false
+  if (name === 'remote_upgrade') delete args.operation_id
+  if (directWrites.has(name) || (name === 'mynet_manage_exit_domains' && args.action !== 'list')) {
+    if (name === 'run_upgrade' && Object.keys(args).some(k => !['component', 'channel', 'confirm'].includes(k))) {
+      throw new Error('本机升级不能用于远端设备')
+    }
+    delete args.confirm
+    return {
+      content: '{"pending":true}',
+      proposal: {
+        id: makeProposalId(), kind: 'byo_local_change', title: LOCAL_AI_TOOL_LABELS[name] || name,
+        summary: '仅在当前本机执行，请核对目标和参数。', impact: '可能更改本机配置、文件或中断当前服务。',
+        riskLevel: 'danger', mutating: true, status: 'pending',
+        paramsPreview: [{ label: '目标', value: '当前本机' }, { label: '参数', value: truncateRedacted(args) }],
+        payload: { name, args },
+      },
+    }
+  }
+  return dispatchLocalAiTool(name, JSON.stringify(args))
+}
+
+export function toolFailed(result: ToolExecutionResult) {
+  const data = safeJsonParse(result.content)
+  return !!(result.isError || data.error || data.ok === false || data.success === false || data.preflight_ok === false)
+}
+
+export async function confirmByoChange(card: ActionProposalCard, confirmed: boolean) {
+  const { name, args } = card.payload
+  if (!confirmed || card.kind !== 'byo_local_change' || typeof name !== 'string' ||
+      (!directWrites.has(name) && !networkWrites.has(name) && name !== 'apply_network_tuning' && name !== 'mynet_manage_exit_domains') || !args || typeof args !== 'object') {
+    throw new Error('本机操作未确认或无效')
+  }
+  const result = await dispatchLocalAiTool(name, JSON.stringify({ ...args, confirm: true }))
+  const receipt = safeJsonParse(result.content)
+  if (networkWrites.has(name) || name === 'apply_network_tuning') {
+    if (receipt.state === 'unknown') return { status: 'unknown', text: '回执不明，请核验，勿重复提交。' } as const
+    if (toolFailed(result)) throw new Error(String(receipt.error || '执行失败'))
+    if (receipt.state === 'queued' || receipt.state === 'rolling_back') {
+      return { status: 'queued', text: '已提交，正在等待服务恢复并核验。' } as const
+    }
+    if (receipt.success !== true) return { status: 'unknown', text: '未收到明确的执行回执。' } as const
+    return { status: 'done', text: operationText(receipt) } as const
+  }
+  if (name === 'run_upgrade' || name === 'set_upgrade_config') {
+    if (receipt.queued === true) {
+      return { status: 'queued', text: '已提交升级，重连后请核对版本。' } as const
+    }
+    if (receipt.next_tool === 'get_upgrade_status' || (!toolFailed(result) && receipt.success !== true)) {
+      return { status: 'unknown', text: '未收到明确回执，请查询更新状态，避免重复提交。' } as const
+    }
+  }
+  if (toolFailed(result)) throw new Error(result.content)
+  return { status: 'done', text: result.content } as const
+}
+
+export function operationText(data: NetworkResult): string {
+  const effects: Record<string, string> = { improved: '观测指标改善', no_improvement: '未见改善', insufficient_evidence: '采样不足，无法判断效果' }
+  if (data.effect) return `${effects[data.effect]} · 延迟 ${data.before_ms} → ${data.after_ms} ms · 丢包 ${data.before_loss}% → ${data.after_loss}%\n${data.method}`
+  return String(data.message || (data.success ? '操作已完成' : data.error || '未取得结果'))
+}
+
+export async function networkRead(name: string, args: Record<string, unknown>): Promise<NetworkResult> {
+  if (!Object.hasOwn(networkLabels, name) || networkWrites.has(name)) throw new Error('不支持的查询')
+  const r = await dispatchLocalAiTool(name, JSON.stringify(args))
+  const data = r.detail ?? safeJsonParse(r.content)
+  if (toolFailed(r)) throw new Error(String(data.error || '查询失败'))
+  return data
+}
+
+export function formFieldError(form: InteractiveInputForm, field: string, value: string): string {
+  const spec = form.schema?.properties?.[field]
+  if (!spec || !value) return ''
+  if (spec.type === 'integer') {
+    const n = Number(value)
+    if (!Number.isSafeInteger(n) || n < (spec.minimum ?? -Infinity) || n > (spec.maximum ?? Infinity)) {
+      return '请输入范围内的整数'
+    }
+  }
+  if (spec.type === 'boolean' && !['true', 'false'].includes(value)) return '请选择是或否'
+  if (Array.isArray(spec.enum) && !spec.enum.some((item: unknown) => String(item) === value)) return '请选择可用选项'
+  if (value.length < (spec.minLength ?? 0) || value.length > (spec.maxLength ?? Infinity)) return '输入长度不符合要求'
+  return ''
 }

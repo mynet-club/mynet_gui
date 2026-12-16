@@ -66,6 +66,7 @@
         已提交
       </span>
       <q-space />
+      <q-btn v-if="!submitted && localForm" flat dense label="取消" :disable="busy" @click="emit('cancel')" />
       <q-btn
         v-if="!submitted"
         dense
@@ -73,7 +74,7 @@
         color="primary"
         icon="send"
         label="提交并继续"
-        :disable="!canSubmit"
+        :disable="busy || !canSubmit"
         @click="onSubmit"
       />
     </div>
@@ -82,13 +83,16 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
-import type { InteractiveInputForm, InteractiveQuestion } from '../../services/ai/localToolBridge'
+import { formFieldError, type InteractiveInputForm, type InteractiveQuestion } from '../../services/ai/localToolBridge'
 
 const props = defineProps<{
   form: InteractiveInputForm
+  busy?: boolean
+  localForm?: boolean
 }>()
 
 const emit = defineEmits<{
+  cancel: []
   submit: [payload: { form: InteractiveInputForm; answers: Record<string, string> }]
 }>()
 
@@ -120,6 +124,8 @@ function isSshTransport(): boolean {
 function fieldError(q: InteractiveQuestion): string {
   const val = (values[q.field] ?? '').trim()
   if (!val) return ''
+  if (q.input_type === 'select' && q.options?.length && !q.options.some(o => o.value === val)) return '请从列表中选择'
+  if (['port', 'api_port'].includes(q.field) && (!/^\d+$/.test(val) || Number(val) < 1 || Number(val) > 65535)) return '端口范围为 1 至 65535'
   if (q.field === 'target') {
     if (isSshTransport() && !SAFE_SSH_TARGET_RE.test(val)) {
       return 'SSH 连接必须明确登录账号与 IP/主机名，格式：账号@IP（如 arthur@192.168.0.16）'
@@ -128,7 +134,7 @@ function fieldError(q: InteractiveQuestion): string {
       return '仅允许字母、数字及 ._@:-，严禁空格、分号、引号或密码/私钥'
     }
   }
-  if (q.field === 'node_name' && !SAFE_NODE_NAME_RE.test(val)) {
+  if (q.field === 'node_name' && props.form.toolName !== 'remote_check_health' && !SAFE_NODE_NAME_RE.test(val)) {
     return '须为 3..64 位，仅允许中文、字母、数字及 ._-'
   }
   if ((q.field === 'node_id' || q.field === 'exit_node_id') && !SAFE_NODE_ID_RE.test(val)) {
@@ -137,10 +143,11 @@ function fieldError(q: InteractiveQuestion): string {
   if ((q.field === 'gateway_ip' || q.field === 'dns_ip') && !SAFE_IPV4_RE.test(val)) {
     return '请输入合法的 IPv4 地址'
   }
-  return ''
+  return formFieldError(props.form, q.field, val)
 }
 
 const canSubmit = computed(() => {
+  if (props.form.toolName === 'remote_check_health' && !['node_id','node_name','target','api_url'].some(key => values[key]?.trim() || props.form.knownArgs[key])) return false
   const hasNodeIdSelected = Boolean((values.node_id ?? '').trim())
   for (const q of props.form.questions) {
     const val = (values[q.field] ?? '').trim()
@@ -153,7 +160,7 @@ const canSubmit = computed(() => {
 })
 
 function onSubmit(): void {
-  if (!canSubmit.value || submitted.value) return
+  if (props.busy || !canSubmit.value || submitted.value) return
   const answers: Record<string, string> = {}
   for (const q of props.form.questions) {
     const val = (values[q.field] ?? '').trim()
@@ -257,4 +264,8 @@ function onSubmit(): void {
   color: #16a34a;
   font-weight: 600;
 }
+.body--dark .iq-card {background:#172033;color:#f1f5f9;border-color:#475569}
+.body--dark .iq-field__label,.body--dark .iq-hint,.body--dark .iq-card__title {color:#cbd5e1}
+.body--dark .iq-opt {background:#1e293b;color:#e2e8f0;border-color:#64748b}
+.body--dark .iq-opt--active {color:#bfdbfe;background:#1e3a5f;border-color:#93c5fd}
 </style>
