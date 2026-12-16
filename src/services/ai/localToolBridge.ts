@@ -91,6 +91,7 @@ export const LOCAL_AI_TOOL_LABELS: Record<string, string> = {
   run_upgrade: '执行版本升级',
   get_remote_install_plan: '查询远端安装包与校验信息',
   remote_check_health: '检查远程节点健康',
+  network_health_audit: '批量巡检整网节点与延迟矩阵',
   diagnose_network_tuning: '排查网络与调优建议',
   apply_network_tuning: '执行网络调优与修复',
   contribute_kb_case: '沉淀排障经验到知识库',
@@ -156,6 +157,28 @@ const RAW_LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
           local_user: { type: 'string', description: '可选：本机执行 ssh/orb 的非特权用户名' },
           log_lines: { type: 'integer', description: '可选：SSH 检查附带的最近错误日志行数（默认 30，范围 0..100）' },
           timeout_sec: { type: 'integer', description: '可选：单通道超时秒数（默认 10，范围 3..30）' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'network_health_audit',
+      description: '只读批量巡检整网或多个 MyNet 节点的健康状态（在线/离线/降级、版本、P2P/中继角色、旁路网关/DNS/UTC 异常）并生成延迟/丢包矩阵（默认本机→各节点，可选节点→节点互通矩阵），自动汇总异常并关联知识库 chunk 引用与排障建议。全程只读、有界并发、单节点失败不拖垮整批。',
+      parameters: {
+        type: 'object',
+        properties: {
+          node_ids: { type: 'array', items: { type: 'string' }, description: '可选：指定巡检的节点 ID 列表（留空则默认巡检全部在线节点）' },
+          node_names: { type: 'array', items: { type: 'string' }, description: '可选：指定巡检的节点名称列表（不区分大小写）' },
+          include_offline: { type: 'boolean', description: '可选：未显式指定节点时是否包含离线节点（默认 false）' },
+          include_peer_matrix: { type: 'boolean', description: '可选：是否附加节点→节点互通延迟/丢包矩阵（默认 false；需在 ssh_targets 提供对应节点 SSH 地址）' },
+          ssh_targets: { type: 'object', additionalProperties: { type: 'string' }, description: '可选：节点 ID 或节点名到 SSH 目标（user@host）的映射，仅用于 API 不可达时的只读回退及可选节点间 ping 探针' },
+          api_port: { type: 'integer', description: '可选：远端节点本机 API 端口（默认 8096）' },
+          ping_count: { type: 'integer', description: '可选：每条链路采样次数（默认 3，范围 1..5）' },
+          concurrency: { type: 'integer', description: '可选：并发巡检上限（默认 4，范围 1..8）' },
+          timeout_sec: { type: 'integer', description: '可选：单节点探测超时秒数（默认 6，范围 2..15）' },
+          max_nodes: { type: 'integer', description: '可选：单次巡检最多覆盖节点数（默认 20，范围 1..50）' },
         },
       },
     },
@@ -797,6 +820,7 @@ const MCP_DELEGATED_LOCAL_TOOLS = new Set<string>([
   'run_local_repair',
   'get_remote_install_plan',
   'remote_check_health',
+  'network_health_audit',
   'diagnose_network_tuning',
   'apply_network_tuning',
   'contribute_kb_case',
@@ -1098,7 +1122,7 @@ async function tryCallLocalMcpTool(
       /* non-JSON text result */
     }
     return {
-      content: truncateRedacted(merged),
+      content: truncateRedacted(merged, name === 'network_health_audit' ? 8000 : 3500),
       ...(inputForm ? { inputForm } : {}),
       ...(proposal ? { proposal } : {}),
     }
@@ -1568,6 +1592,7 @@ export async function dispatchLocalAiTool(name: string, rawArgs: string): Promis
     }
 
     case 'remote_check_health':
+    case 'network_health_audit':
     case 'diagnose_network_tuning':
     case 'apply_network_tuning':
     case 'contribute_kb_case':

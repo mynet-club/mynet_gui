@@ -78,6 +78,36 @@ describe('localToolBridge', () => {
     expect(res2.inputForm?.questions).toHaveLength(1)
   })
 
+  it('delegates network_health_audit read-only without confirmation card and falls back cleanly on 404', async () => {
+    const post = vi.spyOn(localHttp, 'post')
+    const auditPayload = JSON.stringify({
+      audited_count: 2,
+      summary: { healthy: 1, degraded: 1, offline: 0, unreachable: 0 },
+      nodes: [
+        { node_id: 'n1', node_name: 'gw-a', status: 'healthy', tunnel_role: 'p2p', api_reachable: true, api_latency_ms: 8 },
+        { node_id: 'n2', node_name: 'gw-b', status: 'degraded', tunnel_role: 'relay', api_reachable: false, api_latency_ms: 'N/A' },
+      ],
+      latency_matrix: {
+        local_to_nodes: [
+          { node_id: 'n1', loss_pct: 0, avg_ms: 12.3 },
+          { node_id: 'n2', loss_pct: 33.3, avg_ms: 165.0 },
+        ],
+      },
+      anomalies: [{ node_id: 'n2', code: 'relay_mode', kb_chunk_ids: ['tc-step-c-adjacency'] }],
+    })
+    post.mockResolvedValueOnce({ data: { jsonrpc: '2.0', result: { content: [{ type: 'text', text: auditPayload }] } } })
+    const okRes = await dispatchLocalAiTool('network_health_audit', '{}')
+    expect(okRes.proposal).toBeUndefined()
+    expect(okRes.inputForm).toBeUndefined()
+    expect(okRes.content).toContain('"audited_count":2')
+    expect(okRes.content).toContain('"tc-step-c-adjacency"')
+
+    post.mockRejectedValueOnce({ response: { status: 404 } })
+    const fallbackRes = await dispatchLocalAiTool('network_health_audit', '{}')
+    expect(fallbackRes.proposal).toBeUndefined()
+    expect(JSON.parse(fallbackRes.content).error).toContain('network_health_audit')
+  })
+
   it('delegates diagnose_network_tuning read-only and converts apply_network_tuning / contribute_kb_case dry-run to HITL cards', async () => {
     const post = vi.spyOn(localHttp, 'post')
     const diagPayload = JSON.stringify({
@@ -139,6 +169,7 @@ describe('localToolBridge', () => {
     expect(names).toContain('get_local_status')
     expect(names).toContain('run_local_check')
     expect(names).toContain('remote_check_health')
+    expect(names).toContain('network_health_audit')
     expect(names).toContain('run_local_parity')
     expect(names).toContain('get_local_logs')
     expect(names).toContain('get_local_utc_relay_status')
