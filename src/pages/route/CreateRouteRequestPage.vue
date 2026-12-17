@@ -223,12 +223,6 @@
                 >
                   连接已满
                 </span>
-                <span
-                  v-else-if="node.hintLabel"
-                  class="mini-pill mini-pill--warn"
-                >
-                  {{ node.hintLabel }}
-                </span>
               </div>
               <div class="node-option__tags">
                 <span class="mini-pill" :class="node.online ? 'mini-pill--ok' : 'mini-pill--muted'">
@@ -245,6 +239,9 @@
                   {{ node.secondaryText }}
                 </span>
               </div>
+              <div v-if="pairHints.get(node.id)" class="text-caption">
+                {{ pairHints.get(node.id) }}
+              </div>
             </div>
           </label>
         </div>
@@ -256,7 +253,7 @@
           <div>
             <div class="selector-panel__title">3. 选择我的设备（可多选）</div>
             <div class="selector-panel__sub">
-              将与右侧已选好友设备两两组合生成申请
+              与已选好友设备逐一配对，已有连接或申请的组合会跳过
             </div>
           </div>
           <div v-if="selectableMyNodes.length > 0" class="row items-center q-gutter-xs">
@@ -335,6 +332,13 @@
     </div>
 
     <!-- 第 4 区：组合预览与提交 -->
+    <q-banner v-if="pairLoadFailed" class="bg-orange-1 q-mt-md">
+      无法获取连接状态，请重试后再提交。
+      <q-btn flat label="重试" @click="loadExistingConnections" />
+    </q-banner>
+    <q-banner v-else-if="missingConnectedPairs" class="bg-orange-1 q-mt-md">
+      当前服务端仅返回待审批申请。已连接的组合将在提交时由服务端检查。
+    </q-banner>
     <div class="submit-panel q-mt-md">
       <div class="submit-panel__head">
         <div>
@@ -342,9 +346,9 @@
           <div class="selector-panel__sub">
             已选 <strong>{{ selectedMyNodeIds.length }}</strong> 台我的设备 ×
             <strong>{{ selectedFriendNodeIds.length }}</strong> 台好友设备，
-            其中 <strong class="text-primary">{{ actionablePairs.length }}</strong> 组可新发起申请
+            其中 <strong class="text-primary">{{ actionablePairs.length }}</strong> 组{{ missingConnectedPairs ? '待服务端核对' : '可新发起申请' }}
             <span v-if="skippedPairs.length > 0">
-              （自动跳过 {{ skippedPairs.length }} 组不可用 / 待审批）
+              （跳过 {{ skippedPairs.length }} 组，原因见下方）
             </span>
           </div>
         </div>
@@ -396,7 +400,7 @@
           <q-icon :name="pair.skipReason ? 'block' : 'sync_alt'" size="14px" />
           <span>{{ pair.sourceNodeName }} → {{ pair.targetNodeName }}</span>
           <span v-if="!pair.skipReason" class="pair-chip__drv">
-            {{ formatDriverLabel(pair.vpnType) }}
+            {{ missingConnectedPairs ? '待核对' : '可申请' }} · {{ formatDriverLabel(pair.vpnType) }}
           </span>
           <span v-else class="pair-chip__reason">({{ pair.skipReason }})</span>
         </div>
@@ -456,6 +460,7 @@ import { nodeService } from '../../services/node/nodeService'
 import { routesService, type BatchRouteRequestResult } from '../../services/route/routesService'
 import { normalizeNodeStatus } from '../../utils/nodeStatus'
 import { NODE_STATUS } from '../../types/node'
+import { indexPairs, pairSummary, type PairState } from './friendPairs'
 import type { Friend } from '../../types'
 
 type DriverType = 'gnb' | 'wireguard'
@@ -469,7 +474,6 @@ interface NormalizedNode {
   secondaryText: string
   selectable: boolean
   atCapacity: boolean
-  hintLabel: string | null
 }
 
 const MAX_BATCH_SIZE = 50
@@ -515,7 +519,12 @@ const requestMessage = ref('')
 const lastSubmitResult = ref<BatchRouteRequestResult | null>(null)
 
 // 已存在的活跃路由或待审批申请：key = `${sourceId}:${targetId}` -> 状态说明
-const existingPairStatus = ref<Record<string, { label: string; isReversePending?: boolean }>>({})
+const existingPairStatus = ref(new Map<string, PairState>())
+const pairLoadFailed = ref(false)
+const missingConnectedPairs = ref(false)
+const pairHints = computed(() => new Map(friendNodes.value.map(node => [
+  node.id, pairSummary(existingPairStatus.value, selectedMyNodeIds.value, node.id)
+])))
 
 // 防并发竞态序号
 let friendNodesReqSeq = 0
@@ -636,8 +645,7 @@ const normalizeMyNode = (raw: any): NormalizedNode => {
     vpnTypes: parseDrivers(raw.vpn_type ?? raw.driver_type),
     secondaryText: ip,
     selectable,
-    atCapacity: false,
-    hintLabel: null
+    atCapacity: false
   }
 }
 
@@ -652,12 +660,8 @@ const normalizeFriendNode = (raw: any): NormalizedNode => {
   const maxConn = Number(raw.max_connections ?? 0)
   const atCapacity = maxConn > 0 && currentConn >= maxConn
 
-  // 后端 can_connect 在「你已有任一设备连向它」或「有待审批」时也会为 false，
-  // 因此不能因为 can_connect=false 就禁用整台好友设备（你可能想用自己的另一台设备连它），仅对满载禁用并给温和提示。
-  const hintLabel = !atCapacity && raw.can_connect === false ? '已有连接/申请' : null
-
-  const secondaryParts: string[] = []
-  if (raw.location && raw.location !== 'Unknown') secondaryParts.push(String(raw.location))
+  const ip = formatVirtualIp(raw.vpn_ip ?? raw.virtual_ip ?? raw.node_ip)
+  const secondaryParts = [ip || (raw.vpn_ip === null ? '未分配' : '暂无数据')]
   if (maxConn > 0) secondaryParts.push(`连接 ${currentConn}/${maxConn}`)
 
   return {
@@ -668,8 +672,7 @@ const normalizeFriendNode = (raw: any): NormalizedNode => {
     vpnTypes: parseDrivers(raw.vpn_type ?? raw.driver_type),
     secondaryText: secondaryParts.join(' · '),
     selectable: !atCapacity,
-    atCapacity,
-    hintLabel
+    atCapacity
   }
 }
 
@@ -736,14 +739,15 @@ const candidatePairs = computed(() => {
 
       const sharedDrivers = src.vpnTypes.filter((drv) => dst.vpnTypes.includes(drv))
       const key = `${sourceId}:${targetId}`
-      const reverseKey = `${targetId}:${sourceId}`
-      const existing = existingPairStatus.value[key] || existingPairStatus.value[reverseKey] || null
+      const existing = existingPairStatus.value.get(key)
 
       let skipReason: string | null = null
       let isReversePending = false
-      if (existing) {
-        skipReason = existing.label
-        isReversePending = Boolean(existing.isReversePending)
+      if (pairLoadFailed.value) {
+        skipReason = '连接状态未知'
+      } else if (existing) {
+        skipReason = existing
+        isReversePending = existing === '待我审批'
       } else if (sharedDrivers.length === 0) {
         skipReason = `驱动不兼容 (${src.vpnTypes.map(formatDriverLabel).join('/')} ≠ ${dst.vpnTypes.map(formatDriverLabel).join('/')})`
       }
@@ -769,28 +773,12 @@ const hasReversePendingPair = computed(() => candidatePairs.value.some((p) => p.
 
 const loadExistingConnections = async () => {
   try {
-    const overview = await routesService.getOverview()
-    const map: Record<string, { label: string; isReversePending?: boolean }> = {}
-
-    // 兼容可能返回的 routes 数组（当前 /route/data 主要返回 requests.pending / requests.sent）
-    for (const r of (overview as any)?.routes || []) {
-      const s = String(r.node_id ?? r.source_node_id ?? '')
-      const t = String(r.target_node_id ?? '')
-      if (s && t) map[`${s}:${t}`] = { label: '已连接' }
-    }
-    for (const req of overview?.requests?.sent || []) {
-      const s = String(req.source_node_id ?? '')
-      const t = String(req.target_node_id ?? '')
-      if (s && t) map[`${s}:${t}`] = { label: '已申请待对方审批' }
-    }
-    for (const req of overview?.requests?.pending || []) {
-      const s = String(req.source_node_id ?? '')
-      const t = String(req.target_node_id ?? '')
-      if (s && t) map[`${s}:${t}`] = { label: '对方已申请(待你审批)', isReversePending: true }
-    }
-    existingPairStatus.value = map
+    const overview = await routesService.getOverview(true)
+    missingConnectedPairs.value = !Array.isArray(overview.connected_pairs)
+    existingPairStatus.value = indexPairs(overview)
+    pairLoadFailed.value = false
   } catch {
-    existingPairStatus.value = {}
+    pairLoadFailed.value = true
   }
 }
 
@@ -1159,12 +1147,10 @@ onMounted(async () => {
 }
 
 .node-option__name {
+  overflow-wrap: anywhere;
   font-size: 13px;
   font-weight: 600;
   color: var(--cloud-text, #0f172a);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .node-option__tags {
@@ -1222,6 +1208,8 @@ onMounted(async () => {
 }
 
 .pair-chip {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   display: inline-flex;
   align-items: center;
   gap: 5px;

@@ -102,11 +102,6 @@ export function useAuth() {
       zoneResolveError.value = '未识别到该域名对应的网络区，请检查输入'
       return false
     } catch (err: any) {
-      if (err?.response?.status === 404) {
-        window.localStorage?.setItem('login_gateway', gatewayHost)
-        showManualZoneInput.value = false
-        return true
-      }
       zoneResolveError.value = displayError(err, feedback('zone'))
       return false
     } finally {
@@ -263,20 +258,13 @@ export function useAuth() {
           } else {
             const gatewayHost = normalizeGatewayHost(rawInput)
             resolvedGatewayHost = gatewayHost
-            window.localStorage?.setItem('login_gateway', gatewayHost)
-            try {
-              const ctx = await apiService.getZoneContext(gatewayHost)
-              if (ctx?.resolved && ctx?.tenant_id) {
-                zoneContext.value = ctx
-                resolvedTenantId = String(ctx.tenant_id)
-              }
-            } catch (ctxErr: any) {
-              // 本地旧后端未注册 /system/zone-context（404）时降级直接透传 X-Original-Host 登录
-              if (ctxErr?.response?.status !== 404) {
-                throw ctxErr
-              }
-              debug.warn('🔧 [useAuth] /system/zone-context 404, falling back to direct login with X-Original-Host')
+            const ctx = await apiService.getZoneContext(gatewayHost)
+            if (!ctx?.resolved || !ctx.tenant_id) {
+              throw new Error('未识别到网关对应的网络区，请检查入口域名')
             }
+            window.localStorage?.setItem('login_gateway', gatewayHost)
+            zoneContext.value = ctx
+            resolvedTenantId = String(ctx.tenant_id)
           }
         }
       } else if (zoneContext.value?.tenant_id) {
@@ -284,6 +272,7 @@ export function useAuth() {
         resolvedGatewayHost = zoneContext.value.gateway_host || ''
       }
 
+      if (!resolvedTenantId) throw new Error('请先识别网络区再登录')
       await authStore.login({
         email: loginForm.email,
         password: loginForm.password,

@@ -96,8 +96,9 @@
               @click="onApplyZone"
             />
           </div>
+          <GatewayProxyGuide :gateway-origin="zoneContext?.gateway_origin" :zone-name="zoneContext?.name" />
           <div v-if="!zoneResolveError" class="text-caption text-grey-6 q-mt-xs">
-            默认网络区 {{ zoneContext?.default_gateway?.host || 'gw.mynet.club' }}；输入企业/私有网络区域名后点击「识别」
+            平台默认入口 {{ zoneContext?.default_gateway?.host || 'gw.mynet.club' }}。输入网络区域名后点击「识别」
           </div>
         </div>
 
@@ -156,6 +157,7 @@
 </template>
 
 <script setup lang="ts">
+import GatewayProxyGuide from 'src/components/mynet/GatewayProxyGuide.vue'
 // 图标跟着 publicPath 走 —— 收进 /gui/ 后写死 /icons/ 会 404
 const iconUrl = (import.meta.env.BASE_URL || '/') + 'icons/icon.png'
 import { useAuth } from '../../composables/useAuth'

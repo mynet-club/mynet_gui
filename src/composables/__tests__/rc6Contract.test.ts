@@ -47,6 +47,20 @@ describe('RC6 composable contracts (Q05/Q06/Q07)', () => {
     vi.clearAllMocks()
   })
 
+  it('刷新已有记录时再次请求，保留当前方向并更新收到的申请', async () => {
+    const routes = useRoutes()
+    mockGetOverview.mockResolvedValueOnce({ requests: { pending: [], sent: [{ id: 1 }] } })
+    await routes.fetchPendingConnections('outgoing')
+    mockGetOverview.mockResolvedValueOnce({
+      statistics: { pending_routes: 0 },
+      requests: { pending: [{ id: 2 }], sent: [{ id: 1 }] }
+    })
+    await routes.fetchPendingConnections()
+    expect(mockGetOverview).toHaveBeenCalledTimes(2)
+    expect(routes.incomingConnections.value).toEqual([{ id: 2 }])
+    expect(routes.pendingConnections.value).toEqual([{ id: 1 }])
+  })
+
   it('Q05: maps statistics.total_routes to overview.total_routes and handles absent routes field', async () => {
     mockGetOverview.mockResolvedValueOnce({
       statistics: {

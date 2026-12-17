@@ -60,13 +60,27 @@
           :class="{ 'is-active': activeTab === 'requests' }"
           @click="switchTab('requests')"
         >
-          <div class="cloud-friends__kpi-label">待处理申请</div>
+          <div class="cloud-friends__kpi-label">待处理好友申请</div>
           <div class="cloud-friends__kpi-val ui-mono">{{ receivedRequests.length }}</div>
           <div class="cloud-friends__muted">
-            {{ sentRequests.length > 0 ? `已发出 ${sentRequests.length} 条待确认` : '收到的申请可在此审批' }}
+            {{ sentRequests.length > 0 ? `已发出 ${sentRequests.length} 条待确认` : '这里仅统计添加好友的申请' }}
           </div>
         </div>
       </div>
+
+      <router-link to="/cloud/routes/pending" class="ui-card connection-inbox q-mb-md">
+        <q-icon name="sync_alt" size="20px" />
+        <strong>设备连接申请</strong>
+        <span v-if="connectionError">加载失败，点击查看</span>
+        <span v-else-if="!connectionsReady">加载中…</span>
+        <span v-else>
+          待我审批 {{ incomingConnections.length }} · 我已发出 {{ outgoingConnections.length }}
+        </span>
+        <q-space />
+        <strong v-if="incomingConnections.length">去审批</strong>
+        <span v-else>查看申请</span>
+        <q-icon name="chevron_right" size="18px" />
+      </router-link>
 
       <!-- 主导航分段器 -->
       <div class="cloud-friends__bar">
@@ -232,7 +246,7 @@
         <div class="ui-table-toolbar">
           <div class="ui-segmented">
             <button type="button" :class="{ 'is-active': requestSubTab === 'received' }" @click="requestSubTab = 'received'">
-              收到的申请 ({{ receivedRequests.length }})
+              收到的好友申请 ({{ receivedRequests.length }})
             </button>
             <button type="button" :class="{ 'is-active': requestSubTab === 'sent' }" @click="requestSubTab = 'sent'">
               我发出的 ({{ sentRequests.length }})
@@ -526,7 +540,7 @@
                     {{ node.name || node.node_name || `节点 #${node.node_id || node.id}` }}
                   </td>
                   <td class="ui-mono cloud-friends__muted">
-                    {{ node.vpn_ip || node.ip_address || '未分配' }}
+                    {{ node.vpn_ip || (node.vpn_ip === null ? '未分配' : '暂无数据') }}
                   </td>
                   <td>
                     <span class="ui-pill" :class="isNodeOnline(node) ? 'ui-pill--ok' : 'ui-pill--muted'">
@@ -571,12 +585,13 @@
 <script setup lang="ts">
 import { notifyError } from 'src/composables/useNotify'
 import { feedback } from 'src/utils/feedback'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
 import AppPageHeader from '../../components/ui/AppPageHeader.vue'
 import AppNoticeBanner from '../../components/ui/AppNoticeBanner.vue'
 import AppConfirmDialog from '../../components/ui/AppConfirmDialog.vue'
+import { useRoutes } from '../../composables/useRoutes'
 import { useSocial } from '../../composables/useSocial'
 import { useInviteCode } from '../../composables/useInviteCode'
 import { useAuthStore } from '../../stores/auth'
@@ -745,7 +760,8 @@ const formatDateTime = (raw?: string): string => {
 }
 
 const isNodeOnline = (node: any): boolean =>
-  normalizeNodeStatus(node?.node_status, node?.status) === NODE_STATUS.ONLINE
+  String(node.status).toLowerCase() === 'online' ||
+  normalizeNodeStatus(node.node_status, node.status) === NODE_STATUS.ONLINE
 
 const switchTab = (tab: SocialTab) => {
   activeTab.value = tab
@@ -764,8 +780,21 @@ const resetFilters = () => {
   statusFilter.value = 'all'
 }
 
+const { incomingConnections, outgoingConnections, fetchPendingConnections, loading: loadingConnections } = useRoutes()
+const connectionsReady = ref(false)
+const connectionError = ref(false)
+
+const refreshConnections = async () => {
+  connectionError.value = !(await fetchPendingConnections())
+  connectionsReady.value = true
+}
+
+const refreshVisibleConnections = () => {
+  if (!document.hidden && !loadingConnections.value) void refreshConnections()
+}
+
 const refreshAll = async () => {
-  await fetchOverview()
+  await Promise.all([fetchOverview(), refreshConnections()])
   if (activeTab.value === 'add' && currentTenant.value) {
     await fetchMyCode()
   }
@@ -884,17 +913,24 @@ const quickCopyInviteCode = async () => {
 watch(
   () => currentTenant.value?.tenant_id,
   () => {
+    connectionsReady.value = false
+    void refreshConnections()
     if (activeTab.value === 'add' && currentTenant.value) {
       fetchMyCode()
     }
   }
 )
 
-onMounted(async () => {
-  await fetchOverview()
-  if (activeTab.value === 'add' && currentTenant.value) {
-    fetchMyCode()
-  }
+let connectionTimer: number
+onMounted(() => {
+  void refreshAll()
+  document.addEventListener('visibilitychange', refreshVisibleConnections)
+  connectionTimer = window.setInterval(refreshVisibleConnections, 30000)
+})
+
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', refreshVisibleConnections)
+  window.clearInterval(connectionTimer)
 })
 </script>
 
@@ -933,6 +969,16 @@ onMounted(async () => {
   font-size: 24px;
   font-weight: 700;
   color: var(--ui-text-primary);
+}
+
+.connection-inbox {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 16px;
+  color: var(--q-primary);
+  text-decoration: none;
 }
 
 .cloud-friends__bar {

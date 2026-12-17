@@ -143,9 +143,20 @@ export const useAuthStore = defineStore('auth', () => {
       // 本机模式统一走 mynetd /wizard/login，只签发一次会话且浏览器零持有长效 token
       if (isLocalMode()) {
         const { localHttp } = await import('../services/local/localApi')
+        // 登录面板已识别的网络区优先。极致版未传 ID 时，先按本机网关解析。
+        let tenantId = credentials.zone?.trim()
+        if (!tenantId) {
+          const response = await localHttp.get('/wizard/zone-context')
+          const zone = response.data?.data ?? response.data
+          if (zone?.resolved && zone.tenant_id) tenantId = String(zone.tenant_id)
+        }
+        if (!tenantId || !/^[1-9]\d*$/.test(tenantId)) {
+          throw new Error('未识别到网关对应的网络区，请检查入口域名或联系管理员')
+        }
         const res = await localHttp.post('/wizard/login', {
           email: credentials.email.trim(),
-          password: credentials.password
+          password: credentials.password,
+          tenant_id: tenantId
         })
         const body = res.data as {
           success?: boolean

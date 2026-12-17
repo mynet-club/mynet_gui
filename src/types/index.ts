@@ -49,6 +49,7 @@ export interface TenantServiceSwitches {
 }
 
 export interface ZoneContext {
+  gateway_origin?: string | null
   resolved: boolean
   tenant_id: string | null
   name: string | null
@@ -418,6 +419,7 @@ export interface RouteStats {
 }
 
 export interface RouteDataResponse {
+  connected_pairs?: Array<{ node_id: string | number; target_node_id: string | number }>
   routes?: Route[]
   statistics: RouteStats
   requests: {

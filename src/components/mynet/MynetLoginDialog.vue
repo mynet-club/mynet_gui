@@ -43,6 +43,7 @@
               @click="onSaveGateway"
             />
           </div>
+          <GatewayProxyGuide :gateway-origin="proxyZone?.gateway_origin" :zone-name="proxyZone?.name" />
           <div v-if="gatewayError" class="text-caption text-negative q-mt-xs">{{ gatewayError }}</div>
         </div>
       </q-card-section>
@@ -66,6 +67,7 @@
 </template>
 
 <script setup lang="ts">
+import GatewayProxyGuide from 'src/components/mynet/GatewayProxyGuide.vue'
 import { errorMessage as displayError } from 'src/utils/feedback'
 import { ref, watch } from 'vue'
 import { useExperienceStore } from '../../stores/experience'
@@ -84,6 +86,7 @@ const email = ref('')
 const password = ref('')
 const busy = ref(false)
 const error = ref('')
+const proxyZone = ref<ZoneContext | null>(null)
 const zoneLabel = ref('')
 const gatewayHost = ref('')
 const gatewayInput = ref('')
@@ -92,6 +95,7 @@ const savingGateway = ref(false)
 const gatewayError = ref('')
 
 async function loadGatewayZone() {
+  proxyZone.value = null
   try {
     const gw = await localApi.getGatewayConfig()
     gatewayHost.value = gw.host || gw.default_host || 'gw.mynet.club'
@@ -105,6 +109,7 @@ async function loadGatewayZone() {
     const res = await localHttp.get('/wizard/zone-context')
     const ctx = ((res as any)?.data?.data ?? (res as any)?.data ?? res) as ZoneContext | undefined
     if (ctx?.resolved) {
+      proxyZone.value = ctx
       const name = ctx.name || (ctx.is_default_gateway ? '默认网络区' : '网络区')
       zoneLabel.value = ctx.gateway_host ? `${name}（${ctx.gateway_host}）` : name
     } else {

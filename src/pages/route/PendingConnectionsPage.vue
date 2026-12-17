@@ -13,7 +13,7 @@
               :class="{ 'is-active': currentType === 'incoming' }"
               @click="handleTypeChange('incoming')"
             >
-              {{ $t('routes.pendingConnections.incoming') }}
+              {{ $t('routes.pendingConnections.incoming') }} ({{ incomingConnections.length }})
             </button>
             <button
               type="button"
@@ -21,7 +21,7 @@
               :class="{ 'is-active': currentType === 'outgoing' }"
               @click="handleTypeChange('outgoing')"
             >
-              {{ $t('routes.pendingConnections.outgoing') }}
+              {{ $t('routes.pendingConnections.outgoing') }} ({{ outgoingConnections.length }})
             </button>
           </div>
           <router-link to="/cloud/routes" class="ui-btn ui-btn--ghost ui-btn--sm">
@@ -94,14 +94,14 @@
                       <button
                         type="button"
                         class="ui-btn ui-btn--primary ui-btn--sm"
-                        @click="handleApprove(connection.id)"
+                        @click="approveConnection(connection.id)"
                       >
                         {{ $t('routes.pendingConnections.approve') }}
                       </button>
                       <button
                         type="button"
                         class="ui-btn ui-btn--danger-ghost ui-btn--sm"
-                        @click="handleReject(connection.id)"
+                        @click="rejectConnection(connection.id)"
                       >
                         {{ $t('routes.pendingConnections.reject') }}
                       </button>
@@ -137,7 +137,7 @@
             </div>
             <div class="pc-kv">
               <span>状态</span>
-              <strong>{{ detailsDialog.connection.status }}</strong>
+              <strong>{{ $t(`routes.connectionStatus.${detailsDialog.connection.status}`) }}</strong>
             </div>
             <div class="pc-kv">
               <span>申请时间</span>
@@ -159,58 +159,27 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { useRoutes } from '../../composables/useRoutes'
-import { useNotify } from '../../composables/useNotify'
 import AppPageHeader from '../../components/ui/AppPageHeader.vue'
 import type { PendingConnection } from '../../types'
 
-const { t } = useI18n()
-const notify = useNotify()
-
 const {
   loading,
-  pendingConnections,
+  pendingConnections: currentConnections,
+  incomingConnections,
+  currentConnectionType: currentType,
   outgoingConnections,
   fetchPendingConnections,
   approveConnection,
   rejectConnection,
-  handleConnectionTypeChange
+  handleConnectionTypeChange: handleTypeChange
 } = useRoutes()
 
-const currentType = ref<'incoming' | 'outgoing'>('incoming')
 const detailsDialog = ref({
   show: false,
   connection: null as PendingConnection | null
 })
-
-const currentConnections = computed(() =>
-  currentType.value === 'incoming' ? pendingConnections.value : outgoingConnections.value
-)
-
-const handleTypeChange = (type: 'incoming' | 'outgoing') => {
-  currentType.value = type
-  handleConnectionTypeChange(type)
-}
-
-const handleApprove = async (connectionId: string | number) => {
-  try {
-    await approveConnection(connectionId)
-    notify.success(t('routes.pendingConnections.approveSuccess'))
-  } catch {
-    notify.error(t('routes.pendingConnections.approveError'))
-  }
-}
-
-const handleReject = async (connectionId: string | number) => {
-  try {
-    await rejectConnection(connectionId)
-    notify.success(t('routes.pendingConnections.rejectSuccess'))
-  } catch {
-    notify.error(t('routes.pendingConnections.rejectError'))
-  }
-}
 
 const handleViewDetails = (connection: PendingConnection) => {
   detailsDialog.value = { show: true, connection }

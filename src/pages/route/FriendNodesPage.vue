@@ -60,7 +60,7 @@
         <div class="guide-step">
           <span class="guide-step__num">3</span>
           <div>
-            <strong>状态与容量提示</strong>：已有路由或待审批的设备会标为「已有连接/申请」；连接数达到上限的设备需等对方释放连接后再申请。
+            <strong>状态与容量提示</strong>：选择双方设备后可逐对查看连接和审批状态；连接数达到上限的设备需等对方释放连接后再申请。
           </div>
         </div>
       </div>
@@ -105,7 +105,7 @@
           <q-icon name="add_link" size="20px" />
         </div>
         <div>
-          <div class="fn-kpi-label">可发起新连接</div>
+          <div class="fn-kpi-label">连接未满</div>
           <div class="fn-kpi-val-row">
             <span class="fn-kpi-val">{{ connectableCount }}</span>
             <span class="fn-kpi-sub">来自 {{ friendsWithNodesCount }} 位好友</span>
@@ -153,7 +153,7 @@
           :options="[
             { label: '全部', value: 'all' },
             { label: '仅在线', value: 'online' },
-            { label: '可连接', value: 'available' }
+            { label: '连接未满', value: 'available' }
           ]"
         />
       </div>
@@ -272,9 +272,7 @@
               连接 {{ node.currentConnections }}/{{ node.maxConnections }}
             </span>
             <span v-if="node.atCapacity" class="mini-pill mini-pill--danger">连接已满</span>
-            <span v-else-if="!node.canConnect" class="mini-pill mini-pill--warn">
-              已有连接/申请
-            </span>
+            <span class="ui-mono">{{ node.ip }}</span>
           </div>
         </div>
 
@@ -286,7 +284,7 @@
             no-caps
             color="primary"
             icon="hub"
-            :label="node.atCapacity ? '连接已满' : node.canConnect ? '发起连接' : '用其他设备连接'"
+            :label="node.atCapacity ? '连接已满' : '发起连接'"
             :disable="node.atCapacity"
             class="q-px-sm"
             @click="goCreateConnection(node)"
@@ -397,7 +395,7 @@ interface FriendNodeItem {
   currentConnections: number
   maxConnections: number
   atCapacity: boolean
-  canConnect: boolean
+  ip: string
   ownerId: string
   ownerDisplay: string
   ownerAvatar: string
@@ -444,7 +442,7 @@ const detailDialog = ref<{
 
 const onlineCount = computed(() => allNodes.value.filter((n) => n.online).length)
 const connectableCount = computed(() =>
-  allNodes.value.filter((n) => n.canConnect && !n.atCapacity).length
+  allNodes.value.filter((n) => !n.atCapacity).length
 )
 const friendsWithNodesCount = computed(() =>
   new Set(allNodes.value.map((n) => n.ownerId).filter(Boolean)).size
@@ -468,7 +466,7 @@ const filteredNodes = computed(() => {
       return false
     }
     if (statusFilter.value === 'online' && !n.online) return false
-    if (statusFilter.value === 'available' && (!n.canConnect || n.atCapacity)) return false
+    if (statusFilter.value === 'available' && n.atCapacity) return false
 
     if (!kw) return true
     return (
@@ -579,7 +577,7 @@ async function loadFriendNodes(): Promise<void> {
           currentConnections,
           maxConnections,
           atCapacity,
-          canConnect: Boolean(raw.can_connect ?? true),
+          ip: raw.vpn_ip || (raw.vpn_ip === null ? '未分配' : '暂无数据'),
           ownerId,
           ownerDisplay,
           ownerAvatar: String(raw.owner_avatar || groupAvatar)
@@ -590,7 +588,7 @@ async function loadFriendNodes(): Promise<void> {
     // 在线且可连接的排在前面
     list.sort((a, b) => {
       if (a.online !== b.online) return a.online ? -1 : 1
-      if (a.canConnect !== b.canConnect) return a.canConnect ? -1 : 1
+      if (a.atCapacity !== b.atCapacity) return a.atCapacity ? 1 : -1
       return a.name.localeCompare(b.name)
     })
 

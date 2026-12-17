@@ -123,22 +123,9 @@ export function useRoutes() {
   }
 
   // 获取待处理连接列表
-  const fetchPendingConnections = async (type: 'incoming' | 'outgoing' = 'incoming') => {
-    try {
-      loading.value = true
-      currentConnectionType.value = type
-      
-      // 如果还没有数据，先获取overview数据
-      if (pendingConnections.value.length === 0 && outgoingConnections.value.length === 0) {
-        await fetchOverview()
-      }
-      
-    } catch (error) {
-      debug.error('获取待处理连接失败:', error)
-      notify.error(t('routes.fetchPendingConnectionsError'))
-    } finally {
-      loading.value = false
-    }
+  const fetchPendingConnections = (type = currentConnectionType.value) => {
+    currentConnectionType.value = type
+    return fetchOverview()
   }
 
   // 获取好友节点列表
@@ -304,8 +291,7 @@ export function useRoutes() {
 
   // 处理连接类型变化
   const handleConnectionTypeChange = (type: 'incoming' | 'outgoing') => {
-    currentConnectionType.value = type
-    fetchPendingConnections(type)
+    return fetchPendingConnections(type)
   }
 
   // 获取路由详情

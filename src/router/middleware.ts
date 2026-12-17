@@ -91,14 +91,15 @@ export function setupRouteGuards(router: Router, auth: RouteAuthState) {
   })
 
   // 路由错误处理
-  router.onError((error) => {
+  router.onError((error, to) => {
     debug.error('路由错误:', error)
+    // 更新内嵌 GUI 后，旧窗口仍会请求上一版的懒加载文件。兼容 WebKit、Vite 和 Chromium。
+    if (!/Loading (?:CSS )?chunk|Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS/i.test(error.message)) return
 
-    // 处理动态导入失败
-    if (error.message?.includes('Loading chunk')) {
-      // 只在加载失败时刷新页面，不在认证错误时刷新
-      debug.warn('🔧 [Router] Chunk loading failed, will reload page')
-      window.location.reload()
+    const target = new URL(router.resolve(to.fullPath).href, window.location.origin)
+    // 直接打开目标页会重新取入口文件。已在目标页时停止，避免加载失败导致循环刷新。
+    if (target.origin === window.location.origin && target.href !== window.location.href) {
+      window.location.assign(target.href)
     }
   })
 }

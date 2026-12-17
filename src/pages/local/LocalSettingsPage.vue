@@ -48,7 +48,7 @@
         v-if="isGatewayLockedByEnv"
         tone="warn"
         message="当前网关由启动环境锁定，页面暂不可修改"
-        :detail="`运行中的 mynetd 正由环境变量 MYNET_GATEWAYS（${gwConfig.host || gwConfig.gateway}）接管；移除该环境变量后即可在页面直接保存生效。`"
+        :detail="`运行中的 mynetd 正由环境变量 MYNET_GATEWAYS（${gwConfig.host || gwConfig.gateway}）接管；移除该环境变量并重启服务后即可修改。`"
       />
 
       <AppSettingGroup
@@ -93,6 +93,8 @@
             </button>
           </template>
         </AppSettingRow>
+
+        <GatewayProxyGuide :gateway-origin="proxyZone?.gateway_origin" :zone-name="proxyZone?.name" class="q-px-lg q-pb-md" />
 
         <AppSettingRow label="当前识别网络区">
           <span v-if="gwZoneLoading" class="local-settings__muted">识别中…</span>
@@ -262,6 +264,7 @@
 </template>
 
 <script setup lang="ts">
+import GatewayProxyGuide from 'src/components/mynet/GatewayProxyGuide.vue'
 import { errorMessage } from '../../utils/feedback'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
@@ -299,6 +302,7 @@ const gwJustSaved = ref(false)
 const gwMsg = ref('')
 const gwOk = ref(true)
 const gwZoneLoading = ref(false)
+const proxyZone = ref<ZoneContext | null>(null)
 const gwZoneLabel = ref('')
 let savedTimer: number | undefined
 
@@ -330,12 +334,14 @@ const gatewaySourceLabel = computed(() => {
 })
 
 async function loadGatewayZoneContext() {
+  proxyZone.value = null
   gwZoneLoading.value = true
   try {
     const { localHttp } = await import('../../services/local/localApi')
     const res = await localHttp.get('/wizard/zone-context')
     const ctx = ((res as any)?.data?.data ?? (res as any)?.data ?? res) as ZoneContext | undefined
     if (ctx?.resolved) {
+      proxyZone.value = ctx
       const name = ctx.name || (ctx.is_default_gateway ? '默认网络区' : '网络区')
       gwZoneLabel.value = ctx.gateway_host ? `${name}（${ctx.gateway_host}）` : name
     } else {
@@ -370,11 +376,11 @@ async function onSaveGateway() {
     gwConfig.value = data
     gatewayInput.value = data.host || val
     gwOk.value = true
-    gwMsg.value = '网关域名已保存并生效'
+    gwMsg.value = '网关已保存，已有节点长连接需重启 mynetd 后切换'
     gwJustSaved.value = true
     if (savedTimer) window.clearTimeout(savedTimer)
     savedTimer = window.setTimeout(() => { gwJustSaved.value = false }, 2500)
-    $q.notify({ type: 'positive', message: '网关域名已保存并生效', timeout: 2200 })
+    $q.notify({ type: 'positive', message: '网关已保存，已有节点长连接需重启 mynetd 后切换', timeout: 2200 })
     await loadGatewayZoneContext()
   } catch (e) {
     gwOk.value = false

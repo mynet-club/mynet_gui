@@ -30,8 +30,8 @@ export interface BatchRouteRequestResult {
 
 export const routesService = {
   // 获取路由数据概览
-  async getOverview(): Promise<RouteDataResponse> {
-    const response = await api.get('/route/data')
+  async getOverview(includePairs = false): Promise<RouteDataResponse> {
+    const response = await api.get(includePairs ? '/route/data?include_pairs=1' : '/route/data')
     return response.data.data
   },
 

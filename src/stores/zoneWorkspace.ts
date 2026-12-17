@@ -83,7 +83,8 @@ export const useZoneWorkspaceStore = defineStore('zoneWorkspace', () => {
         const routesList = raw?.data?.routes ?? raw?.routes ?? []
         const pendingList = raw?.data?.requests?.pending ?? raw?.requests?.pending ?? []
         activeRoutes.value = stats?.active_routes ?? routesList.length ?? 0
-        pendingRoutes.value = stats?.pending_routes ?? pendingList.length ?? 0
+        // pending_routes 统计路由表，收件箱只统计发给我的设备连接申请。
+        pendingRoutes.value = pendingList.length
       }
 
       if (utcRes.status === 'fulfilled') {

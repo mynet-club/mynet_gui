@@ -84,13 +84,15 @@ describe('useAuthStore unified local session', () => {
       }
     })
 
+    localHttpGet.mockResolvedValueOnce({ data: { data: { resolved: true, tenant_id: '9001' } } })
     const auth = useAuthStore()
     await auth.login({ email: 'demo@example.invalid', password: 'not-a-real-password' })
 
     expect(localHttpPost).toHaveBeenCalledTimes(1)
     expect(localHttpPost).toHaveBeenCalledWith('/wizard/login', {
       email: 'demo@example.invalid',
-      password: 'not-a-real-password'
+      password: 'not-a-real-password',
+      tenant_id: '9001'
     })
     expect(apiLogin).not.toHaveBeenCalled()
     expect(auth.isAuthenticated).toBe(true)
@@ -98,6 +100,19 @@ describe('useAuthStore unified local session', () => {
     expect(auth.token).toBeNull()
     expect(storage.get('auth_token')).toBeUndefined()
     expect(storage.get('refresh_token')).toBeUndefined()
+  })
+
+  it('keeps a selected tenant instead of falling back to the relay host', async () => {
+    localHttpPost.mockRejectedValueOnce(new Error('test stop'))
+    await expect(useAuthStore().login({ email: 'a@example.invalid', password: 'test-only', zone: '1000000000000123' })).rejects.toThrow()
+    expect(localHttpGet).not.toHaveBeenCalled()
+    expect(localHttpPost).toHaveBeenCalledWith('/wizard/login', expect.objectContaining({ tenant_id: '1000000000000123' }))
+  })
+
+  it('does not send credentials for an unknown gateway', async () => {
+    localHttpGet.mockResolvedValueOnce({ data: { data: { resolved: false } } })
+    await expect(useAuthStore().login({ email: 'a@example.invalid', password: 'test-only' })).rejects.toThrow()
+    expect(localHttpPost).not.toHaveBeenCalled()
   })
 
   it('clears previous tenant and user state when switching accounts or logging out in local mode', async () => {

@@ -117,3 +117,25 @@ describe('single route guard', () => {
     expect(router.currentRoute.value.path).toBe('/local/home')
   })
 })
+
+describe('更新 GUI 后切换视图', () => {
+  it.each([
+    ['Importing a module script failed.', '/gui/cloud/dashboard', true],
+    ['Failed to fetch dynamically imported module: /gui/assets/old.js', '/gui/local/home', true],
+    ['Unable to preload CSS for /gui/assets/old.css', '/gui/local/home', true],
+    ['Importing a module script failed.', '/gui/lite', false],
+    ['Unauthorized', '/gui/cloud/dashboard', false]
+  ] as const)('%s from %s', async (message, from, recover) => {
+    const origin = 'http://127.0.0.1:8096'
+    const assign = vi.fn()
+    vi.stubGlobal('window', { location: { origin, href: origin + from, assign } })
+    const router = createRouter({
+      history: createMemoryHistory('/gui/'),
+      routes: [{ path: '/lite', component: () => Promise.reject(new Error(message)) }]
+    })
+    setupRouteGuards(router, { isAuthenticated: true, token: 'session' })
+    await expect(router.push('/lite')).rejects.toThrow(message)
+    if (recover) expect(assign).toHaveBeenCalledWith(origin + '/gui/lite')
+    else expect(assign).not.toHaveBeenCalled()
+  })
+})
