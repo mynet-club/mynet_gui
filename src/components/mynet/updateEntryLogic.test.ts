@@ -70,21 +70,22 @@ describe('UpdateEntry unified logic', () => {
       },
       desktop: { ...baseDesktop, manifest_aligned: true },
       agentTarget: '',
-      agentMessage: '当前渠道暂无可用更新',
-      desktopMessage: '已是最新版本',
+      agentMessage: '当前已是最新版本',
+      desktopMessage: '当前已是最新版本',
       checking: false,
       installing: false,
     })
 
     expect(view.manifestLoaded).toBe(true)
     expect(view.manifestAligned).toBe(true)
+    expect(view.hasComponentUpdates).toBe(false)
     expect(view.components).toHaveLength(8)
-    expect(view.components.every((c) => c.aligned === true)).toBe(true)
-    expect(view.statusMessage).toContain('全部组件已是最新')
+    expect(view.components.every((c) => c.aligned === true && c.statusText === '最新')).toBe(true)
+    expect(view.statusMessage).toBe('当前已是最新版本')
   })
 
-  it('surfaces forced alignment blocker when manifest_aligned is false', () => {
-    const misaligned = fullAlignedComponents.map((c) =>
+  it('always provides a direct update button when any component needs update (even without agentTarget or installer_url)', () => {
+    const outdated = fullAlignedComponents.map((c) =>
       c.name === 'tips_kb'
         ? { ...c, aligned: false, actual_version: 'v20261210.1', reason: 'sha256 mismatch' }
         : c
@@ -97,16 +98,13 @@ describe('UpdateEntry unified logic', () => {
         manifest_loaded: true,
         manifest_aligned: false,
         misaligned_components: ['tips_kb'],
-        manifest_components: misaligned,
-        target_product_version: 'v0.5.0-rc.13',
+        manifest_components: outdated,
       },
       desktop: {
         ...baseDesktop,
         phase: 'misaligned',
         manifest_aligned: false,
         misaligned_components: ['tips_kb'],
-        available_version: '0.5.0-rc.13',
-        installer_url: '/d/mynet_darwin_arm64_v0.5.0-rc.13.pkg',
       },
       agentTarget: '',
       agentMessage: '',
@@ -116,14 +114,18 @@ describe('UpdateEntry unified logic', () => {
     })
 
     expect(view.manifestAligned).toBe(false)
+    expect(view.hasComponentUpdates).toBe(true)
     expect(view.misalignedComponents).toEqual(['tips_kb'])
     expect(view.canInstall).toBe(true)
-    expect(view.actionLabel).toBe('立即拉齐更新')
+    expect(view.actionLabel).toBe('立即更新')
     expect(view.statusMessage).toContain('离线知识库 (KB)')
-    expect(view.warningMessage).toContain('强制拉齐保护')
+    expect(view.statusMessage).not.toContain('拉齐')
+    expect(view.warningMessage).not.toContain('拉齐')
+    const kbRow = view.components.find((c) => c.key === 'tips_kb')
+    expect(kbRow?.statusText).toBe('有更新')
   })
 
-  it('retains Agent update entry in Lite / browser mode', () => {
+  it('retains Agent and component update entry in Lite / browser mode', () => {
     const view = buildUnifiedUpdateView({
       isDesktop: false,
       agent: { ...baseAgent, channel: 'beta', available_version: '0.5.0-rc.13', last_result: 'update_available' },
@@ -138,12 +140,35 @@ describe('UpdateEntry unified logic', () => {
     expect(view.isDesktop).toBe(false)
     expect(view.channel).toBe('beta')
     expect(view.canInstall).toBe(true)
-    expect(view.actionLabel).toBe('更新 Agent')
+    expect(view.actionLabel).toBe('立即更新')
     expect(view.components).toHaveLength(1)
     expect(view.components[0]?.name).toBe('MyNet Agent')
   })
 
-  it('prefers full-package installer directly in Desktop mode without half-upgrading Agent first', async () => {
+  it('runs component update and reloads when only hasComponentUpdates is true', async () => {
+    const runAgent = vi.fn(async () => ({ ok: true, message: 'done' }))
+    const runDesktop = vi.fn(async () => undefined)
+    const refreshKb = vi.fn(async () => undefined)
+    const reload = vi.fn()
+
+    const res = await orchestrateUnifiedUpdate({
+      hasAgentUpdate: false,
+      hasDesktopUpdate: false,
+      hasComponentUpdates: true,
+      runAgentUpdate: runAgent,
+      runDesktopUpdate: runDesktop,
+      refreshPublicKb: refreshKb,
+      reloadPage: reload,
+    })
+
+    expect(res.ok).toBe(true)
+    expect(runAgent).toHaveBeenCalledTimes(1)
+    expect(runDesktop).not.toHaveBeenCalled()
+    expect(refreshKb).toHaveBeenCalledTimes(1)
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('prefers full-package installer directly in Desktop mode when installer_url is present', async () => {
     const runAgent = vi.fn(async () => ({ ok: true, message: 'committed' }))
     const runDesktop = vi.fn(async () => undefined)
     const refreshKb = vi.fn(async () => undefined)

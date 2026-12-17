@@ -56,6 +56,7 @@ export interface UnifiedUpdateView {
   channel: string
   hasAgentUpdate: boolean
   hasDesktopUpdate: boolean
+  hasComponentUpdates: boolean
   manifestLoaded: boolean
   manifestAligned: boolean
   misalignedComponents: string[]
@@ -109,8 +110,8 @@ function buildComponentRows(params: {
       const statusText = !c.required
         ? '可选'
         : aligned
-          ? '已对齐'
-          : c.reason || '未对齐'
+          ? '最新'
+          : '有更新'
       return {
         key: c.name,
         name: formatComponentLabel(c.name),
@@ -163,8 +164,9 @@ export function buildUnifiedUpdateView(params: {
 }): UnifiedUpdateView {
   const { isDesktop, agent, desktop, agentTarget, agentMessage, desktopMessage, checking, installing } = params
   const channel = resolveUpdateChannel(agent)
-  const hasAgentUpdate = Boolean(agentTarget) && !agent?.pending_rollback && !agent?.pinned_version
-  const hasDesktopUpdate = isDesktop && Boolean(desktop?.ready_to_restart || desktop?.installer_url)
+  const blocked = Boolean(agent?.pending_rollback || agent?.pinned_version)
+  const hasAgentUpdate = Boolean(agentTarget) && !blocked
+  const hasDesktopUpdate = isDesktop && Boolean(desktop?.ready_to_restart || desktop?.installer_url) && !blocked
 
   const manifestLoaded = Boolean(
     agent?.manifest_loaded || (Array.isArray(agent?.manifest_components) && agent.manifest_components.length > 0)
@@ -190,6 +192,8 @@ export function buildUnifiedUpdateView(params: {
     !(manifestLoaded && agent?.manifest_aligned === false) &&
     misalignedComponents.length === 0
 
+  const hasComponentUpdates = !manifestAligned && !blocked
+
   const components = buildComponentRows({
     isDesktop,
     agent,
@@ -199,25 +203,28 @@ export function buildUnifiedUpdateView(params: {
   })
 
   if (!isDesktop) {
-    const misalignedSummary = misalignedComponents.map(formatComponentLabel).join('、')
-    const statusMessage = !manifestAligned && !checking
-      ? `检测到组件版本未对齐${misalignedSummary ? `（${misalignedSummary}）` : ''}，请更新 Agent 以拉齐版本。`
-      : agentMessage || '正在检查服务版本…'
-    const warningMessage = !manifestAligned
-      ? '为避免服务与离线知识库/核心组件版本不一致，建议立即更新拉齐。'
-      : hasAgentUpdate
-        ? '更新会重启本机服务，网络连接可能短暂中断。'
+    const outdatedSummary = misalignedComponents.map(formatComponentLabel).join('、')
+    const statusMessage = checking
+      ? '正在检查更新…'
+      : hasComponentUpdates
+        ? `发现组件更新${outdatedSummary ? `（${outdatedSummary}）` : ''}，点击下方按钮完成更新。`
+        : agentMessage || '当前已是最新版本'
+    const warningMessage = hasAgentUpdate
+      ? '更新将自动重启后台服务，网络连接可能短暂中断。'
+      : hasComponentUpdates
+        ? '点击后将自动更新所需组件，必要时会自动重启后台服务。'
         : ''
     return {
       isDesktop: false,
       channel,
       hasAgentUpdate,
       hasDesktopUpdate: false,
+      hasComponentUpdates,
       manifestLoaded,
       manifestAligned,
       misalignedComponents,
-      canInstall: hasAgentUpdate && !checking && !installing,
-      actionLabel: !manifestAligned ? '立即拉齐 Agent' : '更新 Agent',
+      canInstall: (hasAgentUpdate || hasComponentUpdates) && !checking && !installing,
+      actionLabel: '立即更新',
       statusMessage,
       warningMessage,
       components,
@@ -226,62 +233,61 @@ export function buildUnifiedUpdateView(params: {
 
   let statusMessage = ''
   if (checking) {
-    statusMessage = '正在检查桌面端与全组件版本映射…'
+    statusMessage = '正在检查更新…'
   } else if (agent?.pending_rollback) {
     statusMessage = '上次更新仍待确认，请稍后再检查。'
   } else if (agent?.pinned_version) {
     statusMessage = `已锁定版本（${agent.pinned_version}），暂停更新。`
-  } else if (!manifestAligned) {
+  } else if (hasComponentUpdates) {
     const names = misalignedComponents.map(formatComponentLabel).join('、')
     const targetVer = desktop?.available_version || agent?.target_product_version || agentTarget
     statusMessage = targetVer
-      ? `检测到组件版本未对齐${names ? `（${names}）` : ''}，请立即整包更新至 ${targetVer} 以拉齐所有组件。`
-      : `检测到组件版本未对齐${names ? `（${names}）` : ''}，请点击重新检查或安装整包以拉齐版本。`
+      ? `发现新版本 ${targetVer}${names ? `（含组件更新：${names}）` : ''}，点击下方按钮即可更新。`
+      : `发现组件更新${names ? `（${names}）` : ''}，点击下方按钮即可更新。`
   } else if (hasAgentUpdate && hasDesktopUpdate) {
     const ver = desktop?.available_version || agentTarget
-    statusMessage = `发现新版本 ${ver}，将通过统一入口拉齐全部组件。`
+    statusMessage = `发现新版本 ${ver}，点击下方按钮完成更新。`
   } else if (hasAgentUpdate) {
-    statusMessage = `发现新版本 ${agentTarget}，点击下方按钮立即更新。`
+    statusMessage = `发现新版本 ${agentTarget}，点击下方按钮完成更新。`
   } else if (hasDesktopUpdate) {
-    statusMessage = desktop?.installer_url
-      ? `发现新版整包安装器 ${desktop.available_version || ''}`.trim()
-      : `发现新版本 ${desktop?.available_version || ''}，点击立即更新并重启生效。`.trim()
+    statusMessage = `发现新版本 ${desktop?.available_version || ''}，点击下方按钮完成更新并重启。`.trim()
   } else if (agentMessage.startsWith('检查失败') || desktopMessage.startsWith('检查失败')) {
     statusMessage = agentMessage.startsWith('检查失败') ? agentMessage : desktopMessage
   } else if (desktop?.last_error) {
     statusMessage = desktop.last_error
   } else if (desktopMessage || agentMessage) {
     statusMessage = desktop?.phase === 'up_to_date' && !agentTarget
-      ? '全部组件已是最新且版本已对齐'
+      ? '当前已是最新版本'
       : desktopMessage || agentMessage
   } else {
     statusMessage = '点击重新检查以获取最新版本信息'
   }
 
   let actionLabel = '立即更新'
-  if (!manifestAligned && (hasDesktopUpdate || hasAgentUpdate)) {
-    actionLabel = '立即拉齐更新'
-  } else if (hasDesktopUpdate && !hasAgentUpdate) {
-    actionLabel = desktop?.installer_url ? '下载并安装整包' : '安装并重启'
+  if (hasDesktopUpdate && !hasAgentUpdate && !hasComponentUpdates && !desktop?.installer_url) {
+    actionLabel = '更新并重启'
   }
 
-  const warningMessage = !manifestAligned
-    ? '当前检测到半套版本状态，已启用强制拉齐保护；请使用整包安装更新桌面壳、本机服务、嵌入页面与知识库。'
-    : hasDesktopUpdate && desktop?.installer_url
-      ? '整包安装会统一更新桌面壳、本机服务、嵌入页面、组网内核与离线知识库，网络连接可能短暂中断。'
+  const warningMessage = hasDesktopUpdate && desktop?.installer_url
+    ? '将下载并运行新版安装包，更新完成后自动重启桌面端与后台服务。'
+    : hasDesktopUpdate
+      ? '更新完成后将自动重启桌面端（若包含后台服务更新，会先重启后台服务）。'
       : hasAgentUpdate
-        ? '更新会先升级并重启本机服务，网络连接可能短暂中断，随后自动完成桌面端更新。'
-        : ''
+        ? '更新将自动重启后台服务，网络连接可能短暂中断。'
+        : hasComponentUpdates
+          ? '将自动更新所需组件，完成后自动重启后台服务或刷新界面。'
+          : ''
 
   return {
     isDesktop: true,
     channel,
     hasAgentUpdate,
     hasDesktopUpdate,
+    hasComponentUpdates,
     manifestLoaded,
     manifestAligned,
     misalignedComponents,
-    canInstall: (hasAgentUpdate || hasDesktopUpdate) && !checking && !installing,
+    canInstall: (hasAgentUpdate || hasDesktopUpdate || hasComponentUpdates) && !checking && !installing,
     actionLabel,
     statusMessage,
     warningMessage,
@@ -292,6 +298,7 @@ export function buildUnifiedUpdateView(params: {
 export interface OrchestrateDeps {
   hasAgentUpdate: boolean
   hasDesktopUpdate: boolean
+  hasComponentUpdates?: boolean
   preferFullInstaller?: boolean
   runAgentUpdate: () => Promise<{ ok: boolean; message: string }>
   runDesktopUpdate: () => Promise<void>
@@ -302,10 +309,10 @@ export interface OrchestrateDeps {
 /**
  * 编排桌面端统一更新：
  * 1) 若存在 Desktop 整包安装器（preferFullInstaller=true，如 macOS .pkg / Windows .exe），
- *    直接交由整包安装器一次性拉齐壳体+服务+内核+KB，避免先升服务再升壳产生半套；
- * 2) 否则若存在 Agent 更新，先执行 Agent 更新并等待 committed 确认；
- *    Agent 失败/回滚时立即中止，保护不触发 Desktop 壳体更新；
- * 3) 更新确认完成后强制刷新公共知识库缓存（syncPublicKb({ force: true })），再触发壳体更新或刷新页面。
+ *    直接交由整包安装器一次性完成更新并重启；
+ * 2) 否则若存在后台服务或组件更新，先执行后台更新并等待完成/重启确认；
+ *    失败或回滚时中止后续步骤；
+ * 3) 若存在桌面端更新则安装并重启前台桌面端；否则刷新界面生效。
  */
 export async function orchestrateUnifiedUpdate(deps: OrchestrateDeps): Promise<{ ok: boolean; message: string }> {
   if (deps.hasDesktopUpdate && deps.preferFullInstaller) {
@@ -313,10 +320,11 @@ export async function orchestrateUnifiedUpdate(deps: OrchestrateDeps): Promise<{
     if (deps.refreshPublicKb) {
       await deps.refreshPublicKb().catch(() => undefined)
     }
-    return { ok: true, message: '整包更新已触发' }
+    return { ok: true, message: '已启动更新安装程序' }
   }
 
-  if (deps.hasAgentUpdate) {
+  const needBackendUpdate = Boolean(deps.hasAgentUpdate || deps.hasComponentUpdates)
+  if (needBackendUpdate) {
     const agentRes = await deps.runAgentUpdate()
     if (!agentRes.ok) {
       return agentRes
@@ -327,11 +335,11 @@ export async function orchestrateUnifiedUpdate(deps: OrchestrateDeps): Promise<{
   }
   if (deps.hasDesktopUpdate) {
     await deps.runDesktopUpdate()
-    return { ok: true, message: '桌面端更新已触发' }
+    return { ok: true, message: '正在重启桌面端以完成更新…' }
   }
-  if (deps.hasAgentUpdate) {
+  if (needBackendUpdate) {
     deps.reloadPage()
-    return { ok: true, message: '更新完成，正在重新载入…' }
+    return { ok: true, message: '更新完成，正在刷新界面…' }
   }
   return { ok: false, message: '当前没有可安装的更新' }
 }
