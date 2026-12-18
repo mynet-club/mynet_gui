@@ -46,10 +46,16 @@ export interface RepairAction {
   mutating: boolean
 }
 
+function repairActionId(id: string): string {
+  const def = resolveRepairActionDefinition(id)
+  if (!def) throw new Error('未分类的修复动作 ' + id)
+  return def.action_id
+}
+
 export const REPAIR_ACTIONS: readonly RepairAction[] = [
   {
     id: 'check',
-    actionId: resolveRepairActionDefinition('check')?.action_id,
+    actionId: repairActionId('check'),
     title: '运行健康检查',
     description: '检查配置、驱动与系统路由是否一致（mynet check）',
     impact: '只读，不修改任何配置',
@@ -58,7 +64,7 @@ export const REPAIR_ACTIONS: readonly RepairAction[] = [
   },
   {
     id: 'parity',
-    actionId: resolveRepairActionDefinition('parity')?.action_id,
+    actionId: repairActionId('parity'),
     title: '检查对端一致性',
     description: '对比 node.conf 与对端约定（zip / crypto / passcode）',
     impact: '只读，不修改任何配置',
@@ -67,7 +73,7 @@ export const REPAIR_ACTIONS: readonly RepairAction[] = [
   },
   {
     id: 'status',
-    actionId: resolveRepairActionDefinition('status')?.action_id,
+    actionId: repairActionId('status'),
     title: '刷新节点状态',
     description: '重新读取本机节点运行态（mynet status --json）',
     impact: '只读，不修改任何配置',
@@ -76,7 +82,7 @@ export const REPAIR_ACTIONS: readonly RepairAction[] = [
   },
   {
     id: 'apply-config',
-    actionId: resolveRepairActionDefinition('apply-config')?.action_id,
+    actionId: repairActionId('apply-config'),
     title: '应用当前配置',
     description: '把当前节点配置渲染为驱动原生配置（mynet apply）',
     impact: '会重写驱动原生配置；隧道可能需要重启后生效',
@@ -85,7 +91,7 @@ export const REPAIR_ACTIONS: readonly RepairAction[] = [
   },
   {
     id: 'refresh-routes',
-    actionId: resolveRepairActionDefinition('refresh-routes')?.action_id,
+    actionId: repairActionId('refresh-routes'),
     title: '刷新路由',
     description: '重新下发路由（mynet refresh-routes）',
     impact: '会改动系统路由表；已建立连接的会话可能短暂中断',
@@ -94,7 +100,7 @@ export const REPAIR_ACTIONS: readonly RepairAction[] = [
   },
   {
     id: 'restart-gnb',
-    actionId: resolveRepairActionDefinition('restart-gnb')?.action_id,
+    actionId: repairActionId('restart-gnb'),
     title: '重启 gnb 隧道',
     description: '重启 gnb 驱动进程（mynet service restart gnb）',
     impact: '隧道会短暂中断；正在传输的会话（SSH/HTTP）会断开重连',
@@ -103,7 +109,7 @@ export const REPAIR_ACTIONS: readonly RepairAction[] = [
   },
   {
     id: 'restart-wireguard',
-    actionId: resolveRepairActionDefinition('restart-wireguard')?.action_id,
+    actionId: repairActionId('restart-wireguard'),
     title: '重启 wireguard 隧道',
     description: '重启 wireguard 驱动（mynet service restart wireguard）',
     impact: '隧道会短暂中断；正在传输的会话会断开重连',

@@ -206,7 +206,7 @@ export function extractProposalFromToolResult(result: unknown): ActionProposalCa
     : record
 
   const kind = String(raw.kind ?? '') as ActionProposalKind
-  if (!VALID_KINDS.has(kind)) return null
+  if (kind === 'byo_local_change' || !VALID_KINDS.has(kind)) return null
   const actionDef = resolveProposalKindAction(kind)
   if (!actionDef) return null
   if (raw.action_id !== undefined && String(raw.action_id).trim() !== actionDef.action_id) return null

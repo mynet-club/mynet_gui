@@ -323,3 +323,40 @@ describe('AS03 real-path integration, unknown rejection, and preserved guards', 
     expect(names).not.toContain('rogue_tool')
   })
 })
+
+describe('AS03 registry dispatch boundaries', () => {
+  it('rejects ambiguous monitor arguments', () => {
+    for (const name of ['manage_network_monitor', 'network.monitor.configure']) {
+      expect(resolveLegacyToolAction(name, { enabled: 'false' })).toBeNull()
+    }
+  })
+
+  it('previews remote writes without forwarding model confirmation', async () => {
+    const post = vi.spyOn(localHttp, 'post').mockResolvedValue({
+      data: { jsonrpc: '2.0', result: { content: [{ type: 'text', text: '{"dry_run":true,"operation_id":"new-preview"}' }] } },
+    } as never)
+    for (const name of ['remote_upgrade', 'remote.upgrade.run']) {
+      await previewByoTool(name, '{"confirm":true,"operation_id":"stale"}')
+      const body = post.mock.calls.at(-1)?.[1] as { params: { name: string; arguments: Record<string, unknown> } }
+      expect(body.params.name).toBe('remote_upgrade')
+      expect(body.params.arguments.confirm).toBe(false)
+      expect(body.params.arguments).not.toHaveProperty('operation_id')
+    }
+  })
+
+  it('does not grant MCP-only cloud tools to the BYO bridge', async () => {
+    const post = vi.spyOn(localHttp, 'post').mockRejectedValue(new Error('must not call'))
+    for (const name of ['node_create', 'node_issue_claim_token']) {
+      await expect(previewByoTool(name, '{"confirm":true}')).rejects.toThrow()
+    }
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('rejects a card whose action id and legacy adapter disagree', async () => {
+    const post = vi.spyOn(localHttp, 'post').mockRejectedValue(new Error('must not call'))
+    const { proposal } = await previewByoTool('local.accel.toggle', '{"enabled":false}')
+    proposal!.payload.action_id = 'local.upgrade.run'
+    await expect(confirmByoChange(proposal!, true)).rejects.toThrow()
+    expect(post).not.toHaveBeenCalled()
+  })
+})

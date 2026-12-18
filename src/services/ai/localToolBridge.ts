@@ -102,11 +102,7 @@ export interface NetworkResult {
   next_offset?: number
 }
 
-const networkWrites = new Set<string>(
-  ACTION_REGISTRY.actions
-    .filter((a) => a.scope === 'network' && a.access === 'write')
-    .flatMap((a) => a.legacy_mappings.mcp_tools ?? []),
-)
+const networkWrites = new Set(['remote_upgrade', 'rollback_operation', 'manage_network_monitor', 'clear_network_history'])
 
 export const LOCAL_AI_TOOL_LABELS: Record<string, string> = Object.fromEntries(
   ACTION_REGISTRY.actions.flatMap((a) => [
@@ -801,12 +797,46 @@ async function fetchAuthenticatedCloudNodes(): Promise<Record<string, unknown>[]
  * 优先走 `POST /mcp` 单一事实源；当连接旧版 mynetd（无 /mcp 端点）或网络不可达时，
  * 自动回退至下方既有 localapi 直连分支，确保向后兼容。
  */
-const MCP_DELEGATED_LOCAL_TOOLS = new Set<string>(
-  ACTION_REGISTRY.actions.flatMap((a) => [
-    ...(a.legacy_mappings.mcp_tools ?? []),
-    ...(a.legacy_mappings.mcp_branches ?? []).map((b) => b.tool),
-  ]),
-)
+const MCP_DELEGATED_LOCAL_TOOLS = new Set<string>([
+  ...Object.keys(networkLabels),
+  'auth_status',
+  'get_local_status',
+  'run_local_check',
+  'run_local_parity',
+  'get_local_logs',
+  'get_local_utc_relay_status',
+  'get_local_remote_monitor_policy',
+  'get_local_acceleration_status',
+  'mynet_list_devices',
+  'mynet_manage_exit_domains',
+  'mynet_list_share_files',
+  'mynet_read_share_file',
+  'mynet_write_share_file',
+  'get_upgrade_status',
+  'check_upgrade',
+  'set_upgrade_config',
+  'run_upgrade',
+  'set_local_acceleration',
+  'set_local_utc_relay',
+  'run_local_repair',
+  'get_remote_install_plan',
+  'remote_check_health',
+  'network_health_audit',
+  'diagnose_network_tuning',
+  'apply_network_tuning',
+  'contribute_kb_case',
+  'remote_deploy_node',
+  'remote_set_gateway_dns',
+  'remote_deploy_openwrt',
+  'get_gateway_proxy',
+  'set_gateway_proxy',
+])
+
+// MCP discovery does not grant new execution rights to the BYO client.
+const byoToolNames = new Set([
+  ...LOCAL_BYO_TOOLS.map(tool => tool.function.name),
+  ...MCP_DELEGATED_LOCAL_TOOLS,
+])
 
 let mcpRequestSeq = 1
 
@@ -1169,7 +1199,7 @@ async function tryCallLocalMcpTool(
 export async function dispatchLocalAiTool(name: string, rawArgs: string): Promise<ToolExecutionResult> {
   const parsedArgs = safeJsonParse(rawArgs)
   const resolved = resolveLegacyToolAction(name, parsedArgs)
-  if (!resolved) {
+  if (!resolved || !byoToolNames.has(resolved.toolName)) {
     return {
       isError: true,
       content: JSON.stringify({
@@ -1651,6 +1681,7 @@ const localReads = new Set(['auth_status', 'get_local_status', 'run_local_check'
 
 export async function discoverByoTools(signal: AbortSignal) {
   const available = new Map<string, { inputSchema?: Record<string, any>; description?: string }>()
+  const blocked = new Set<string>()
   let connected = false
   try {
     const res = await localHttp.post(resolveLocalMcpUrl(), {
@@ -1658,7 +1689,12 @@ export async function discoverByoTools(signal: AbortSignal) {
     }, { baseURL: '', timeout: 3000, signal })
     const tools = res.data?.result?.tools
     if (Array.isArray(tools)) {
-      for (const tool of tools) if (typeof tool?.name === 'string') available.set(tool.name, tool)
+      const projection = projectMcpToolsFromRegistry(tools)
+      for (const rejected of projection.rejected) blocked.add(rejected.name)
+      for (const tool of projection.tools) {
+        if (available.has(tool.name)) blocked.add(tool.name)
+        available.set(tool.name, tool)
+      }
       connected = true
     }
   } catch {
@@ -1672,10 +1708,8 @@ export async function discoverByoTools(signal: AbortSignal) {
       name, description: def.description || networkLabels[name] || name, parameters: def.inputSchema,
     } })
   }
-  const projected = projectMcpToolsFromRegistry(tools)
-  const validatedNames = new Set(projected.tools.map((t) => t.name))
   const definitions = tools
-    .filter((tool) => validatedNames.has(tool.function.name))
+    .filter(tool => !blocked.has(tool.function.name) && Object.hasOwn(LOCAL_AI_TOOL_LABELS, tool.function.name))
     .map(tool => {
       const name = tool.function.name
       const schema = available.get(name)?.inputSchema
@@ -1689,31 +1723,22 @@ export async function discoverByoTools(signal: AbortSignal) {
   return { tools: definitions, connected }
 }
 
-const previewTools = new Set<string>(
-  ACTION_REGISTRY.actions
-    .filter(
-      (a) =>
-        a.confirmation_policy === 'explicit_danger' &&
-        (a.adapters.preflight.endsWith('.preflight') || a.action_id === 'help.kb.contribute'),
-    )
-    .flatMap((a) => a.legacy_mappings.mcp_tools ?? []),
-)
-const directWrites = new Set<string>(
-  ACTION_REGISTRY.actions
-    .filter((a) => a.scope === 'local' && a.access === 'write')
-    .flatMap((a) => a.legacy_mappings.mcp_tools ?? []),
-)
+const previewTools = new Set(['remote_deploy_node', 'remote_deploy_openwrt', 'remote_set_gateway_dns',
+  'apply_network_tuning', 'contribute_kb_case'])
+const directWrites = new Set(['run_local_repair', 'set_local_acceleration', 'set_local_utc_relay',
+  'set_upgrade_config', 'run_upgrade', 'mynet_write_share_file', 'set_gateway_proxy'])
 
 export async function previewByoTool(name: string, raw: string): Promise<ToolExecutionResult> {
   const parsedArgs = JSON.parse(raw || '{}')
   if (!parsedArgs || typeof parsedArgs !== 'object' || Array.isArray(parsedArgs)) throw new Error('工具参数格式错误')
   const resolved = resolveLegacyToolAction(name, parsedArgs as Record<string, unknown>)
-  if (!resolved) throw new Error(`未知动作或工具：${name}`)
+  if (!resolved || !byoToolNames.has(resolved.toolName)) throw new Error(`未知动作或工具：${name}`)
   const resolvedName = resolved.toolName
   const args = resolved.args
   if (resolvedName === 'contribute_kb_case') args.anonymize_network = true
   if (Object.hasOwn(args, 'api_token')) throw new Error('不接受通过对话提供的凭据')
   if (resolvedName === 'cancel_task') throw new Error('请在巡检卡片上取消任务')
+  if (resolved.isMutating) delete args.confirm
   if (previewTools.has(resolvedName) || networkWrites.has(resolvedName)) args.confirm = false
   if (resolvedName === 'remote_upgrade') delete args.operation_id
   if (directWrites.has(resolvedName) || (resolvedName === 'mynet_manage_exit_domains' && args.action !== 'list')) {
@@ -1746,7 +1771,8 @@ export async function confirmByoChange(card: ActionProposalCard, confirmed: bool
     ? resolveLegacyToolAction(name, args as Record<string, unknown>)
     : null
   if (!confirmed || card.kind !== 'byo_local_change' || typeof name !== 'string' || !resolved || !resolved.isMutating ||
-      (!directWrites.has(resolved.toolName) && !networkWrites.has(resolved.toolName) && resolved.toolName !== 'apply_network_tuning' && resolved.toolName !== 'mynet_manage_exit_domains') || !args || typeof args !== 'object') {
+      (card.payload.action_id !== undefined && card.payload.action_id !== resolved.action.action_id) ||
+      (resolved.toolName === 'cancel_task' || !directWrites.has(resolved.toolName) && !networkWrites.has(resolved.toolName) && resolved.toolName !== 'apply_network_tuning' && resolved.toolName !== 'mynet_manage_exit_domains') || !args || typeof args !== 'object') {
     throw new Error('本机操作未确认或无效')
   }
   const resolvedName = resolved.toolName
