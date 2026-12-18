@@ -128,6 +128,7 @@ import {
   type SuggestedActionButton,
 } from '../../services/ai/slashCommands'
 import {
+  releaseCloudAssistant,
   useCloudAssistantController,
   type AssistantUiMessage,
 } from '../../services/ai/assistantSessionController'
@@ -373,6 +374,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   unbindView()
+  releaseCloudAssistant(resolvedSessionKey, session)
 })
 </script>
 

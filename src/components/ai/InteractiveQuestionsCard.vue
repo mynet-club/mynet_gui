@@ -81,6 +81,11 @@
   </div>
 </template>
 
+<script lang="ts">
+// Drafts follow the in-memory form across layout changes, never the tool name.
+const drafts = new WeakMap<object, Record<string, string>>()
+</script>
+
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { formFieldError, type InteractiveInputForm, type InteractiveQuestion } from '../../services/ai/localToolBridge'
@@ -97,9 +102,11 @@ const emit = defineEmits<{
 }>()
 
 const submitted = ref(false)
-const values = reactive<Record<string, string>>({})
+const values = drafts.get(props.form) ?? reactive<Record<string, string>>({})
+drafts.set(props.form, values)
 
 for (const q of props.form.questions) {
+  if (values[q.field] !== undefined) continue
   if (q.default !== undefined && q.default !== '') {
     values[q.field] = q.default
   } else if (q.required && q.options && q.options[0]) {

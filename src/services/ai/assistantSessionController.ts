@@ -270,6 +270,12 @@ export const CLOUD_TOOL_LABELS: Record<string, string> = {
   knowledge_search: '查阅资料',
 }
 
+const detachedView: AssistantViewHooks = {
+  getUiMode: () => 'pro',
+  getRoutePath: () => '/',
+  pushRoute: () => undefined,
+}
+
 export function createByokAssistantController() {
   const base = createBaseAssistantSession(loadByokHistory())
   const form = reactive<ByokConfig>({ ...loadByokConfig() })
@@ -316,11 +322,7 @@ export function createByokAssistantController() {
   let snapshotInFlight: Promise<void> | null = null
   let kbSyncInFlight: Promise<void> | null = null
 
-  let activeHooks: AssistantViewHooks = {
-    getUiMode: () => 'pro',
-    getRoutePath: () => '/',
-    pushRoute: () => undefined,
-  }
+  let activeHooks = detachedView
   let mountedViews = 0
   let byokEventBound = false
 
@@ -349,6 +351,7 @@ export function createByokAssistantController() {
       byokEventBound = true
     }
     return () => {
+      if (activeHooks === hooks) activeHooks = detachedView
       mountedViews = Math.max(0, mountedViews - 1)
       if (mountedViews === 0) {
         if (refreshTimer) {
@@ -1278,16 +1281,12 @@ export function createCloudAssistantController() {
   const sources = ref<Array<Record<string, unknown>>>([])
 
   let controller: AbortController | null = null
-  let activeHooks: AssistantViewHooks = {
-    getUiMode: () => 'pro',
-    getRoutePath: () => '/',
-    pushRoute: () => undefined,
-  }
+  let activeHooks = detachedView
 
   function bindView(hooks: AssistantViewHooks): () => void {
     activeHooks = hooks
     return () => {
-      // Preserve in-flight requests and session state across layout transitions.
+      if (activeHooks === hooks) activeHooks = detachedView
     }
   }
 
@@ -1611,6 +1610,13 @@ export function useCloudAssistantController(sessionKey = 'cloud'): CloudAssistan
     cloudControllers.set(sessionKey, instance)
   }
   return instance
+}
+
+// The cloud drawer belongs to its signed-in layout, not the next login.
+export function releaseCloudAssistant(key: string, session: CloudAssistantController): void {
+  if (cloudControllers.get(key) !== session) return
+  session.destroy()
+  cloudControllers.delete(key)
 }
 
 export function useAssistantDrawer(lane: AssistantDrawerLane = 'byo'): Ref<boolean> {

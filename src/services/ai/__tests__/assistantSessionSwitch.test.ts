@@ -104,11 +104,13 @@ vi.mock('../userAiChat', () => ({
 }))
 
 import {
+  releaseCloudAssistant,
   resetAssistantSessionControllers,
   useAssistantDrawer,
   useByokAssistantController,
   useCloudAssistantController,
 } from '../assistantSessionController'
+import InteractiveQuestionsCard from '../../../components/ai/InteractiveQuestionsCard.vue'
 import LocalByokAiAssistant from '../../../components/ai/LocalByokAiAssistant.vue'
 import UserAiAssistant from '../../../components/ai/UserAiAssistant.vue'
 
@@ -165,6 +167,26 @@ describe('AS06 shared assistant session controller & lite/pro layout switch', ()
   afterEach(() => {
     resetAssistantSessionControllers()
     vi.unstubAllGlobals()
+  })
+
+  it('preserves typed answers only for the same unfinished form on remount', () => {
+    const form = { toolName: 'remote_upgrade', knownArgs: {}, questions: [{ field: 'target', default: 'default' }] }
+    const mount = (input: typeof form) => (InteractiveQuestionsCard as any).setup(
+      { form: input, localForm: true }, { expose: vi.fn(), emit: vi.fn() },
+    )
+    mount(form).values.target = 'device-a'
+    expect(mount(form).values.target).toBe('device-a')
+    expect(mount({ ...form }).values.target).toBe('default')
+  })
+
+  it('does not reopen a previous cloud conversation after leaving the signed-in layout', () => {
+    const previous = useCloudAssistantController()
+    previous.open.value = true
+    previous.draft.value = 'private'
+    releaseCloudAssistant('cloud', previous)
+    const next = useCloudAssistantController()
+    expect(next.open.value).toBe(false)
+    expect(next.draft.value).toBe('')
   })
 
   it('preserves drawer open state, messages, draft, incomplete steps, and background task across lite <-> pro switch without duplicate requests', async () => {
