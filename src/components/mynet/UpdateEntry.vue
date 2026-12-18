@@ -45,6 +45,10 @@
           </div>
         </template>
         <q-linear-progress v-if="installing" indeterminate class="q-mt-sm" />
+        <div v-if="liteCommand" class="q-mt-sm">
+          <p>本机升级需要高权限确认，请在本机终端执行下方命令：</p>
+          <code class="upgrade-command">{{ liteCommand }}</code>
+        </div>
         <div v-if="view.transactionMessage" class="q-mt-sm text-caption">
           <strong>最近状态：</strong>{{ view.transactionMessage }}
         </div>
@@ -126,6 +130,7 @@ import { localHttp } from '../../services/local/localApi'
 import { syncPublicKb } from '../../services/ai/publicKbSync'
 import {
   buildUnifiedUpdateView,
+  buildV2RunPayload,
   canConfirmLocalUpgrade,
   formatUpgradeSpace,
   isLocalUpgradePlan,
@@ -276,6 +281,67 @@ async function check() {
 function open() { visible.value = true; check() }
 
 async function runAgentUpgrade(): Promise<{ ok: boolean; message: string }> {
+  if (isLocalUpgradePlan(litePlan.value)) {
+    const requestID = `desktop-${Date.now()}-${litePlan.value.plan_id.slice(0, 12)}`
+    const payload = buildV2RunPayload(litePlan.value, requestID)
+    if (!payload) {
+      agentMessage.value = '更新计划已过期或不可执行，请重新检查。'
+      return { ok: false, message: agentMessage.value }
+    }
+    agentMessage.value = '正在提交更新计划…'
+    try {
+      const { data } = await localHttp.post('/upgrade/run', payload, { timeout: 900000 })
+      const tx = data?.data as LocalUpgradeTransaction | undefined
+      if (tx?.phase) {
+        transaction.value = tx
+        if (tx.phase === 'COMMITTED') {
+          agentMessage.value = '更新完成，正在刷新…'
+          await syncPublicKb({ force: true }).catch(() => undefined)
+          await reportDesktopHello()
+          return { ok: true, message: agentMessage.value }
+        }
+        if (['ROLLED_BACK', 'FAILED'].includes(tx.phase)) {
+          agentMessage.value = `${localTransactionMessage(tx)}${tx.reason ? ` · ${tx.reason}` : ''}`
+          return { ok: false, message: agentMessage.value }
+        }
+        agentMessage.value = '后台服务正在应用更新，等待确认…'
+        for (let i = 0; i < 65; i++) {
+          await delay(2000)
+          let polled: LocalUpgradeTransaction | undefined
+          try {
+            const resp = await localHttp.get('/upgrade/status', { timeout: 4000 })
+            polled = resp.data?.data as LocalUpgradeTransaction | undefined
+          } catch { continue }
+          if (!polled?.phase) continue
+          transaction.value = polled
+          if (polled.phase === 'COMMITTED') {
+            agentMessage.value = '更新完成，正在刷新…'
+            await syncPublicKb({ force: true }).catch(() => undefined)
+            await reportDesktopHello()
+            return { ok: true, message: agentMessage.value }
+          }
+          if (['ROLLED_BACK', 'FAILED'].includes(polled.phase)) {
+            agentMessage.value = `${localTransactionMessage(polled)}${polled.reason ? ` · ${polled.reason}` : ''}`
+            return { ok: false, message: agentMessage.value }
+          }
+        }
+        agentMessage.value = '尚未确认更新结果，请稍后重新检查。'
+        return { ok: false, message: agentMessage.value }
+      }
+      agentMessage.value = '更新请求已提交，请稍后重新检查。'
+      return { ok: false, message: agentMessage.value }
+    } catch (e) {
+      const httpStatus = (e as { response?: { status?: number } })?.response?.status
+      if (httpStatus === 403) {
+        liteCommand.value = localUpgradeCommand(litePlan.value, requestID)
+        agentMessage.value = '本机升级需要高权限确认，请在终端执行下方命令。'
+        return { ok: false, message: agentMessage.value }
+      }
+      agentMessage.value = '更新未确认 · ' + errorText(e)
+      return { ok: false, message: agentMessage.value }
+    }
+  }
+
   const component = target.value ? 'all' : view.value.hasComponentUpdates ? 'align' : ''
   if (!component) return { ok: true, message: '' }
   agentMessage.value = '正在下载并安装更新…'

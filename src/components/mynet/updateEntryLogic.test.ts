@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   buildUnifiedUpdateView,
+  buildV2RunPayload,
   canConfirmLocalUpgrade,
   formatUpgradeSpace,
   isLocalUpgradePlan,
@@ -348,10 +349,39 @@ describe('Lite v2 update plan', () => {
       desktopMessage: '',
       checking: false,
       installing: false,
+      now: planTime,
     })
     expect(upgradeView.canInstall).toBe(true)
     expect(upgradeView.downloadSize).toBe(2048)
     expect(upgradeView.restartServices).toEqual(['mynet_gnb'])
     expect(upgradeView.transactionMessage).toContain('恢复到上一版本')
+  })
+
+  it('rejects expired v2 plan in unified view and builds exact Go ExecuteRequest payload when valid', () => {
+    const expiredView = buildUnifiedUpdateView({
+      isDesktop: true,
+      agent: baseAgent,
+      desktop: baseDesktop,
+      localPlan: pinnedPlan,
+      agentTarget: '',
+      agentMessage: '',
+      desktopMessage: '',
+      checking: false,
+      installing: false,
+      now: Date.parse(pinnedPlan.expires_at) + 1000,
+    })
+    expect(expiredView.canInstall).toBe(false)
+    expect(expiredView.statusMessage).toContain('已过期')
+
+    expect(buildV2RunPayload(pinnedPlan, 'desktop-1', Date.parse(pinnedPlan.expires_at) + 1000)).toBeNull()
+    expect(buildV2RunPayload({ ...pinnedPlan, strategy: 'blocked' }, 'desktop-1', planTime)).toBeNull()
+    expect(buildV2RunPayload({ ...pinnedPlan, requested_package: 'mynet-gui' }, 'desktop-1', planTime)).toEqual({
+      plan_id: pinnedPlan.plan_id,
+      generation: 'test-generation',
+      idempotency_key: 'desktop-1',
+      channel: 'beta',
+      package: 'mynet-gui',
+      confirmed: true,
+    })
   })
 })

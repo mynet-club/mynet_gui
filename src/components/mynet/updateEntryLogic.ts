@@ -168,15 +168,17 @@ export function buildUnifiedUpdateView(params: {
   desktopMessage: string
   checking: boolean
   installing: boolean
+  now?: number
 }): UnifiedUpdateView {
-  const { isDesktop, agent, desktop, localPlan, transaction, agentTarget, agentMessage, desktopMessage, checking, installing } = params
+  const { isDesktop, agent, desktop, localPlan, transaction, agentTarget, agentMessage, desktopMessage, checking, installing, now = Date.now() } = params
   const hasV2Plan = isLocalUpgradePlan(localPlan)
   const v2Blocked = hasV2Plan && localPlan.strategy === 'blocked'
   const v2HealthyCurrent = hasV2Plan && localPlan.health === 'healthy' && localPlan.availability === 'current' && localPlan.strategy === 'none' && !(localPlan.changes?.length)
   const v2HasChanges = hasV2Plan && ['components', 'repair'].includes(localPlan.strategy) && Boolean(localPlan.changes?.length)
+  const v2Expired = v2HasChanges && !(Date.parse(localPlan.expires_at) > now)
 
   const channel = resolveUpdateChannel(agent) || (hasV2Plan ? localPlan.channel : '')
-  const blocked = Boolean(agent?.pending_rollback || agent?.pinned_version || v2Blocked)
+  const blocked = Boolean(agent?.pending_rollback || agent?.pinned_version || v2Blocked || v2Expired)
   const hasAgentUpdate = Boolean(agentTarget) && !blocked
   const hasDesktopUpdate = isDesktop && Boolean(desktop?.ready_to_restart || desktop?.installer_url) && !blocked
 
@@ -240,11 +242,13 @@ export function buildUnifiedUpdateView(params: {
       ? '正在检查更新…'
       : v2Blocked
         ? localUpgradeMessage(localPlan)
-        : hasComponentUpdates
-          ? `发现组件更新${outdatedSummary ? `（${outdatedSummary}）` : ''}，点击下方按钮完成更新。`
-          : v2HealthyCurrent
-            ? '当前已是最新版本'
-            : agentMessage || '当前已是最新版本'
+        : v2Expired
+          ? '更新计划已过期，请点击重新检查。'
+          : hasComponentUpdates
+            ? `发现组件更新${outdatedSummary ? `（${outdatedSummary}）` : ''}，点击下方按钮完成更新。`
+            : v2HealthyCurrent
+              ? '当前已是最新版本'
+              : agentMessage || '当前已是最新版本'
     const warningMessage = hasAgentUpdate
       ? '更新将自动重启后台服务，网络连接可能短暂中断。'
       : hasComponentUpdates
@@ -281,6 +285,8 @@ export function buildUnifiedUpdateView(params: {
     statusMessage = `已锁定版本（${agent.pinned_version}），暂停更新。`
   } else if (v2Blocked) {
     statusMessage = localUpgradeMessage(localPlan)
+  } else if (v2Expired) {
+    statusMessage = '更新计划已过期，请点击重新检查。'
   } else if (hasComponentUpdates) {
     const names = misalignedComponents.map(formatComponentLabel).join('、')
     const targetVer = desktop?.available_version || agent?.target_product_version || agentTarget
@@ -420,6 +426,15 @@ export interface LocalUpgradeTransaction {
   generation?: string
 }
 
+export interface LocalUpgradeRunPayload {
+  plan_id: string
+  generation: string
+  idempotency_key: string
+  channel: string
+  package?: string
+  confirmed: true
+}
+
 const PLAN_ID = /^[a-f0-9]{64}$/
 const BUILD_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{3,127}$/
 const REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
@@ -440,6 +455,22 @@ export function canConfirmLocalUpgrade(plan: LocalUpgradePlan | undefined, now =
     && plan.changes?.length
     && Date.parse(plan.expires_at) > now
     && (!plan.requested_package || BUILD_ID.test(plan.requested_package)))
+}
+
+export function buildV2RunPayload(
+  plan: LocalUpgradePlan | undefined,
+  requestID: string,
+  now = Date.now(),
+): LocalUpgradeRunPayload | null {
+  if (!canConfirmLocalUpgrade(plan, now) || !plan || !REQUEST_ID.test(requestID)) return null
+  return {
+    plan_id: plan.plan_id,
+    generation: plan.generation,
+    idempotency_key: requestID,
+    channel: plan.channel,
+    ...(plan.requested_package ? { package: plan.requested_package } : {}),
+    confirmed: true,
+  }
 }
 
 export function localUpgradeCommand(plan: LocalUpgradePlan, requestID: string, now = Date.now()): string {
