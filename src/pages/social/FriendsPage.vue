@@ -790,7 +790,7 @@ const refreshConnections = async () => {
 }
 
 const refreshVisibleConnections = () => {
-  if (!document.hidden && !loadingConnections.value) void refreshConnections()
+  if (!document.hidden && !loadingConnections.value) refreshConnections()
 }
 
 const refreshAll = async () => {
@@ -914,7 +914,7 @@ watch(
   () => currentTenant.value?.tenant_id,
   () => {
     connectionsReady.value = false
-    void refreshConnections()
+    refreshConnections()
     if (activeTab.value === 'add' && currentTenant.value) {
       fetchMyCode()
     }
@@ -923,7 +923,7 @@ watch(
 
 let connectionTimer: number
 onMounted(() => {
-  void refreshAll()
+  refreshAll()
   document.addEventListener('visibilitychange', refreshVisibleConnections)
   connectionTimer = window.setInterval(refreshVisibleConnections, 30000)
 })
