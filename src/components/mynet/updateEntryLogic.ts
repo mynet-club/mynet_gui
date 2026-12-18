@@ -418,7 +418,13 @@ export interface LocalUpgradePlan {
   requires_privilege: boolean
 }
 
+export function matchesUpgradeRequest(tx: LocalUpgradeTransaction, req: LocalUpgradeRunPayload): boolean {
+  return tx.idempotency_key === req.idempotency_key && tx.plan_id === req.plan_id
+}
+
 export interface LocalUpgradeTransaction {
+  idempotency_key?: string
+  plan_id?: string
   transaction_id?: string
   phase: string
   reason?: string

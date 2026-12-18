@@ -131,6 +131,7 @@ import { syncPublicKb } from '../../services/ai/publicKbSync'
 import {
   buildUnifiedUpdateView,
   buildV2RunPayload,
+  matchesUpgradeRequest,
   canConfirmLocalUpgrade,
   formatUpgradeSpace,
   isLocalUpgradePlan,
@@ -312,7 +313,7 @@ async function runAgentUpgrade(): Promise<{ ok: boolean; message: string }> {
             const resp = await localHttp.get('/upgrade/status', { timeout: 4000 })
             polled = resp.data?.data as LocalUpgradeTransaction | undefined
           } catch { continue }
-          if (!polled?.phase) continue
+          if (!polled?.phase || !matchesUpgradeRequest(polled, payload)) continue
           transaction.value = polled
           if (polled.phase === 'COMMITTED') {
             agentMessage.value = '更新完成，正在刷新…'

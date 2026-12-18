@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   buildUnifiedUpdateView,
   buildV2RunPayload,
+  matchesUpgradeRequest,
   canConfirmLocalUpgrade,
   formatUpgradeSpace,
   isLocalUpgradePlan,
@@ -384,4 +385,14 @@ describe('Lite v2 update plan', () => {
       confirmed: true,
     })
   })
+})
+
+
+it('ignores a previous transaction while the confirmed job is queued', () => {
+  const payload = buildV2RunPayload(pinnedPlan, 'desktop-1', planTime)!
+  const tx = { phase: 'COMMITTED', idempotency_key: 'desktop-1', plan_id: pinnedPlan.plan_id }
+  expect(matchesUpgradeRequest(tx, payload)).toBe(true)
+  expect(matchesUpgradeRequest({ ...tx, idempotency_key: 'desktop-old' }, payload)).toBe(false)
+  expect(matchesUpgradeRequest({ ...tx, plan_id: 'other' }, payload)).toBe(false)
+  expect(matchesUpgradeRequest({ phase: 'FAILED' }, payload)).toBe(false)
 })
