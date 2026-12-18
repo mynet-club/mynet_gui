@@ -10,6 +10,7 @@
 import { api } from '../api'
 import { LocalApiError, localApi, localHttp } from '../local/localApi'
 import { runRepairAction } from '../local/repairActions'
+import { ACTION_REGISTRY, resolveProposalKindAction } from './actionRegistry'
 
 export type ActionProposalKind =
   | 'byo_local_change'
@@ -64,6 +65,7 @@ export interface ActionProposalStep {
 export interface ActionProposalCard {
   id: string
   kind: ActionProposalKind
+  actionId?: string
   riskLevel?: ActionProposalRiskLevel
   title: string
   summary: string
@@ -181,54 +183,17 @@ function mapBackendStepsToProposalSteps(
   return mapped
 }
 
-export const VALID_PROPOSAL_KINDS = new Set<ActionProposalKind>([
-  'local_repair',
-  'local_utc_relay_toggle',
-  'local_remote_monitor_policy',
-  'local_acceleration_toggle',
-  'apply_network_tuning',
-  'contribute_kb_case',
-  'create_node',
-  'rename_node',
-  'update_node_status',
-  'update_auto_mesh',
-  'update_mesh_peers',
-  'create_claim_token',
-  'publish_node_bundle',
-  'delete_node',
-  'send_route_request',
-  'approve_route_request',
-  'reject_route_request',
-  'delete_route',
-  'create_service',
-  'delete_service',
-  'share_service_with_friends',
-  'update_proxy_exit',
-  'revoke_proxy_exit',
-  'approve_friend_request',
-  'reject_friend_request',
-  'remove_friend',
-  'allocate_ip_pool',
-  'release_ip_pool',
-  'switch_tenant',
-  'update_personal_relay',
-  'delete_personal_relay',
-])
+export const VALID_PROPOSAL_KINDS = new Set<ActionProposalKind>(
+  ACTION_REGISTRY.actions.flatMap((a) => (a.legacy_mappings.proposal_kinds ?? []) as ActionProposalKind[]),
+)
 
 const VALID_KINDS = VALID_PROPOSAL_KINDS
 
-export const DANGER_PROPOSAL_KINDS = new Set<ActionProposalKind>([
-  'delete_node',
-  'delete_route',
-  'delete_service',
-  'update_proxy_exit',
-  'revoke_proxy_exit',
-  'remove_friend',
-  'release_ip_pool',
-  'delete_personal_relay',
-  'local_remote_monitor_policy',
-  'apply_network_tuning',
-])
+export const DANGER_PROPOSAL_KINDS = new Set<ActionProposalKind>(
+  ACTION_REGISTRY.actions
+    .filter((a) => a.risk_level === 'L3' || a.confirmation_policy === 'explicit_danger')
+    .flatMap((a) => (a.legacy_mappings.proposal_kinds ?? []) as ActionProposalKind[]),
+)
 
 /**
  * 从云端 SSE tool-result 中安全提取结构化提案卡片。
@@ -242,6 +207,9 @@ export function extractProposalFromToolResult(result: unknown): ActionProposalCa
 
   const kind = String(raw.kind ?? '') as ActionProposalKind
   if (!VALID_KINDS.has(kind)) return null
+  const actionDef = resolveProposalKindAction(kind)
+  if (!actionDef) return null
+  if (raw.action_id !== undefined && String(raw.action_id).trim() !== actionDef.action_id) return null
 
   const id = String(raw.id ?? `prop_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`)
   const title = String(raw.title ?? '')
@@ -269,6 +237,7 @@ export function extractProposalFromToolResult(result: unknown): ActionProposalCa
   return {
     id,
     kind,
+    actionId: actionDef.action_id,
     riskLevel,
     title,
     summary,
@@ -289,6 +258,13 @@ export async function executeActionProposal(
 ): Promise<string> {
   if (proposal.mutating && !confirmed) {
     throw new Error('写操作必须先勾选确认后才能执行')
+  }
+  const actionDef = resolveProposalKindAction(proposal.kind)
+  if (!actionDef) {
+    throw new Error(`未注册的提案动作：${String(proposal.kind)}`)
+  }
+  if (proposal.actionId && proposal.actionId !== actionDef.action_id) {
+    throw new Error(`提案动作标识不匹配：${proposal.actionId} != ${actionDef.action_id}`)
   }
 
   switch (proposal.kind) {

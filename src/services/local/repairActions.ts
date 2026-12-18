@@ -20,6 +20,7 @@
  *    一律拒绝——与 agent 侧同一条红线（秘密会进 `ps`）。
  */
 import { localGatewayApi } from './localApi'
+import { resolveRepairActionDefinition } from '../ai/actionRegistry'
 
 /** 与 `mynetd/localapi/handlers.go::allowedSubcommand` 镜像；测试守住不漂移。 */
 export const AGENT_ALLOWED_SUBCOMMANDS: readonly string[] = [
@@ -35,6 +36,7 @@ const SECRET_FLAGS = ['--private', '--password', '--token', '--secret']
 
 export interface RepairAction {
   id: string
+  actionId?: string
   title: string
   description: string
   /** 影响范围：确认卡片上必须展示，用户据此决定是否执行 */
@@ -47,6 +49,7 @@ export interface RepairAction {
 export const REPAIR_ACTIONS: readonly RepairAction[] = [
   {
     id: 'check',
+    actionId: resolveRepairActionDefinition('check')?.action_id,
     title: '运行健康检查',
     description: '检查配置、驱动与系统路由是否一致（mynet check）',
     impact: '只读，不修改任何配置',
@@ -55,6 +58,7 @@ export const REPAIR_ACTIONS: readonly RepairAction[] = [
   },
   {
     id: 'parity',
+    actionId: resolveRepairActionDefinition('parity')?.action_id,
     title: '检查对端一致性',
     description: '对比 node.conf 与对端约定（zip / crypto / passcode）',
     impact: '只读，不修改任何配置',
@@ -63,6 +67,7 @@ export const REPAIR_ACTIONS: readonly RepairAction[] = [
   },
   {
     id: 'status',
+    actionId: resolveRepairActionDefinition('status')?.action_id,
     title: '刷新节点状态',
     description: '重新读取本机节点运行态（mynet status --json）',
     impact: '只读，不修改任何配置',
@@ -71,6 +76,7 @@ export const REPAIR_ACTIONS: readonly RepairAction[] = [
   },
   {
     id: 'apply-config',
+    actionId: resolveRepairActionDefinition('apply-config')?.action_id,
     title: '应用当前配置',
     description: '把当前节点配置渲染为驱动原生配置（mynet apply）',
     impact: '会重写驱动原生配置；隧道可能需要重启后生效',
@@ -79,6 +85,7 @@ export const REPAIR_ACTIONS: readonly RepairAction[] = [
   },
   {
     id: 'refresh-routes',
+    actionId: resolveRepairActionDefinition('refresh-routes')?.action_id,
     title: '刷新路由',
     description: '重新下发路由（mynet refresh-routes）',
     impact: '会改动系统路由表；已建立连接的会话可能短暂中断',
@@ -87,6 +94,7 @@ export const REPAIR_ACTIONS: readonly RepairAction[] = [
   },
   {
     id: 'restart-gnb',
+    actionId: resolveRepairActionDefinition('restart-gnb')?.action_id,
     title: '重启 gnb 隧道',
     description: '重启 gnb 驱动进程（mynet service restart gnb）',
     impact: '隧道会短暂中断；正在传输的会话（SSH/HTTP）会断开重连',
@@ -95,6 +103,7 @@ export const REPAIR_ACTIONS: readonly RepairAction[] = [
   },
   {
     id: 'restart-wireguard',
+    actionId: resolveRepairActionDefinition('restart-wireguard')?.action_id,
     title: '重启 wireguard 隧道',
     description: '重启 wireguard 驱动（mynet service restart wireguard）',
     impact: '隧道会短暂中断；正在传输的会话会断开重连',
