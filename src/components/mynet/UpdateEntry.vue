@@ -21,17 +21,33 @@
 
       <q-card-section v-if="invoke">
         <p role="status">{{ view.statusMessage }}</p>
+        <ul v-if="view.conflicts?.length || view.warnings?.length" class="q-pl-lg">
+          <li v-for="(note, i) in [...(view.conflicts || []), ...(view.warnings || [])]" :key="i">{{ note }}</li>
+        </ul>
+        <p v-if="view.downloadSize && view.downloadSize > 0" class="text-caption">
+          预计下载 {{ formatUpgradeSpace(view.downloadSize) }}
+          <span v-if="view.restartServices?.length"> · 将重启 {{ view.restartServices.join('、') }}</span>
+        </p>
         <div v-if="view.warningMessage && !installing" class="text-caption q-mb-sm">
           {{ view.warningMessage }}
         </div>
-        <q-btn
-          v-if="view.canInstall"
-          unelevated
-          color="primary"
-          :label="view.actionLabel"
-          @click="installUnified"
-        />
+        <template v-if="view.canInstall && !installing">
+          <q-btn
+            v-if="!desktopConfirming"
+            unelevated
+            color="primary"
+            :label="view.actionLabel"
+            @click="desktopConfirming = true"
+          />
+          <div v-else class="row items-center q-gutter-sm q-mt-xs">
+            <q-btn unelevated color="primary" label="确认执行更新" @click="installUnified" />
+            <q-btn flat color="grey-7" label="取消" @click="desktopConfirming = false" />
+          </div>
+        </template>
         <q-linear-progress v-if="installing" indeterminate class="q-mt-sm" />
+        <div v-if="view.transactionMessage" class="q-mt-sm text-caption">
+          <strong>最近状态：</strong>{{ view.transactionMessage }}
+        </div>
 
         <details class="component-versions" :open="view.hasComponentUpdates">
           <summary>查看组件版本（只读 · {{ view.components.length }} 项）</summary>
@@ -141,6 +157,7 @@ const liteOptions = [
 const transaction = ref<LocalUpgradeTransaction>()
 const liteCommand = ref('')
 const liteMessage = ref('')
+const desktopConfirming = ref(false)
 const showConfirm = computed(() => canConfirmLocalUpgrade(litePlan.value))
 const restartServices = computed(() => [...new Set(litePlan.value?.changes?.flatMap(change => change.restart ?? []) ?? [])])
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
@@ -150,6 +167,8 @@ const view = computed(() =>
     isDesktop: Boolean(invoke),
     agent: agent.value,
     desktop: desktop.value,
+    localPlan: litePlan.value,
+    transaction: transaction.value,
     agentTarget: target.value,
     agentMessage: agentMessage.value,
     desktopMessage: desktopMessage.value,
@@ -246,9 +265,10 @@ async function checkLite() {
 
 async function check() {
   if (checking.value || installing.value) return
+  desktopConfirming.value = false
   checking.value = true
   try {
-    if (invoke) await Promise.all([checkAgent(), checkDesktop()])
+    if (invoke) await Promise.all([checkLite(), checkAgent(), checkDesktop()])
     else await checkLite()
   } finally { checking.value = false }
 }
@@ -306,6 +326,7 @@ async function runAgentUpgrade(): Promise<{ ok: boolean; message: string }> {
 
 async function installUnified() {
   if (installing.value || !view.value.canInstall) return
+  desktopConfirming.value = false
   installing.value = true
   try {
     const res = await orchestrateUnifiedUpdate({

@@ -275,4 +275,83 @@ describe('Lite v2 update plan', () => {
     expect(localTransactionMessage({ phase: 'HEALTH_CHECKING' })).toContain('检查服务')
     expect(localTransactionMessage({ phase: 'ROLLED_BACK' })).toContain('恢复到上一版本')
   })
+
+  it('suppresses legacy exact-SHA misalignment false positives when v2 plan is healthy and current', () => {
+    const healthyPlan: LocalUpgradePlan = {
+      ...pinnedPlan,
+      health: 'healthy',
+      availability: 'current',
+      strategy: 'none',
+      changes: [],
+      download_size: 0,
+    }
+    const view = buildUnifiedUpdateView({
+      isDesktop: true,
+      agent: {
+        ...baseAgent,
+        manifest_loaded: true,
+        manifest_aligned: false,
+        misaligned_components: ['embedded_gui'],
+      },
+      desktop: {
+        ...baseDesktop,
+        phase: 'misaligned',
+        manifest_aligned: false,
+        misaligned_components: ['embedded_gui'],
+      },
+      localPlan: healthyPlan,
+      agentTarget: '',
+      agentMessage: '',
+      desktopMessage: '',
+      checking: false,
+      installing: false,
+    })
+    expect(view.manifestAligned).toBe(true)
+    expect(view.hasComponentUpdates).toBe(false)
+    expect(view.canInstall).toBe(false)
+    expect(view.statusMessage).toBe('当前已是最新版本')
+  })
+
+  it('blocks Desktop install when v2 plan reports compatibility conflicts and surfaces download/service impact', () => {
+    const blockedPlan: LocalUpgradePlan = {
+      ...pinnedPlan,
+      strategy: 'blocked',
+      problems: ['gnb 2.0.0 requires agent >= 0.6.0'],
+    }
+    const blockedView = buildUnifiedUpdateView({
+      isDesktop: true,
+      agent: baseAgent,
+      desktop: baseDesktop,
+      localPlan: blockedPlan,
+      agentTarget: '',
+      agentMessage: '',
+      desktopMessage: '',
+      checking: false,
+      installing: false,
+    })
+    expect(blockedView.canInstall).toBe(false)
+    expect(blockedView.conflicts).toEqual(['gnb 2.0.0 requires agent >= 0.6.0'])
+
+    const upgradePlan: LocalUpgradePlan = {
+      ...pinnedPlan,
+      changes: [{ package: 'gnb', from: '1.6.9-rc.14', to: '1.6.9-rc.15', restart: ['mynet_gnb'] }],
+      download_size: 2048,
+    }
+    const upgradeView = buildUnifiedUpdateView({
+      isDesktop: true,
+      agent: baseAgent,
+      desktop: baseDesktop,
+      localPlan: upgradePlan,
+      transaction: { phase: 'ROLLED_BACK', reason: 'health check timeout' },
+      agentTarget: '',
+      agentMessage: '',
+      desktopMessage: '',
+      checking: false,
+      installing: false,
+    })
+    expect(upgradeView.canInstall).toBe(true)
+    expect(upgradeView.downloadSize).toBe(2048)
+    expect(upgradeView.restartServices).toEqual(['mynet_gnb'])
+    expect(upgradeView.transactionMessage).toContain('恢复到上一版本')
+  })
 })

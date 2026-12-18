@@ -65,6 +65,11 @@ export interface UnifiedUpdateView {
   statusMessage: string
   warningMessage: string
   components: ComponentVersionRow[]
+  downloadSize?: number
+  restartServices?: string[]
+  conflicts?: string[]
+  warnings?: string[]
+  transactionMessage?: string
 }
 
 const COMPONENT_LABELS: Record<string, string> = {
@@ -156,15 +161,22 @@ export function buildUnifiedUpdateView(params: {
   isDesktop: boolean
   agent?: AgentUpgradeStatus | undefined
   desktop?: DesktopUpgradeStatus | undefined
+  localPlan?: LocalUpgradePlan | undefined
+  transaction?: LocalUpgradeTransaction | undefined
   agentTarget: string
   agentMessage: string
   desktopMessage: string
   checking: boolean
   installing: boolean
 }): UnifiedUpdateView {
-  const { isDesktop, agent, desktop, agentTarget, agentMessage, desktopMessage, checking, installing } = params
-  const channel = resolveUpdateChannel(agent)
-  const blocked = Boolean(agent?.pending_rollback || agent?.pinned_version)
+  const { isDesktop, agent, desktop, localPlan, transaction, agentTarget, agentMessage, desktopMessage, checking, installing } = params
+  const hasV2Plan = isLocalUpgradePlan(localPlan)
+  const v2Blocked = hasV2Plan && localPlan.strategy === 'blocked'
+  const v2HealthyCurrent = hasV2Plan && localPlan.health === 'healthy' && localPlan.availability === 'current' && localPlan.strategy === 'none' && !(localPlan.changes?.length)
+  const v2HasChanges = hasV2Plan && ['components', 'repair'].includes(localPlan.strategy) && Boolean(localPlan.changes?.length)
+
+  const channel = resolveUpdateChannel(agent) || (hasV2Plan ? localPlan.channel : '')
+  const blocked = Boolean(agent?.pending_rollback || agent?.pinned_version || v2Blocked)
   const hasAgentUpdate = Boolean(agentTarget) && !blocked
   const hasDesktopUpdate = isDesktop && Boolean(desktop?.ready_to_restart || desktop?.installer_url) && !blocked
 
@@ -173,26 +185,46 @@ export function buildUnifiedUpdateView(params: {
   )
 
   const misalignedSet = new Set<string>()
-  for (const name of desktop?.misaligned_components || []) {
-    if (name) misalignedSet.add(name)
-  }
-  for (const name of agent?.misaligned_components || []) {
-    if (name) misalignedSet.add(name)
-  }
-  for (const comp of agent?.manifest_components || []) {
-    if (comp.required && !comp.aligned) {
-      misalignedSet.add(comp.name)
+  if (!v2HealthyCurrent) {
+    if (v2HasChanges) {
+      for (const ch of localPlan.changes || []) {
+        if (ch.package) misalignedSet.add(ch.package)
+      }
+    } else {
+      for (const name of desktop?.misaligned_components || []) {
+        if (name) misalignedSet.add(name)
+      }
+      for (const name of agent?.misaligned_components || []) {
+        if (name) misalignedSet.add(name)
+      }
+      for (const comp of agent?.manifest_components || []) {
+        if (comp.required && !comp.aligned) {
+          misalignedSet.add(comp.name)
+        }
+      }
     }
   }
   const misalignedComponents = Array.from(misalignedSet)
 
-  const manifestAligned =
-    desktop?.phase !== 'misaligned' &&
-    desktop?.manifest_aligned !== false &&
-    !(manifestLoaded && agent?.manifest_aligned === false) &&
-    misalignedComponents.length === 0
+  const manifestAligned = v2HealthyCurrent
+    ? true
+    : v2HasChanges
+      ? false
+      : desktop?.phase !== 'misaligned' &&
+        desktop?.manifest_aligned !== false &&
+        !(manifestLoaded && agent?.manifest_aligned === false) &&
+        misalignedComponents.length === 0
 
-  const hasComponentUpdates = !manifestAligned && !blocked
+  const hasComponentUpdates = (v2HasChanges || !manifestAligned) && !blocked
+  const conflicts = hasV2Plan ? (localPlan.problems || []) : []
+  const warnings = hasV2Plan ? (localPlan.warnings || []) : []
+  const downloadSize = hasV2Plan ? localPlan.download_size : 0
+  const restartServices = hasV2Plan
+    ? Array.from(new Set((localPlan.changes || []).flatMap((c) => c.restart || [])))
+    : []
+  const transactionMessage = transaction?.phase
+    ? `${localTransactionMessage(transaction)}${transaction.reason ? ` · ${transaction.reason}` : ''}`
+    : ''
 
   const components = buildComponentRows({
     isDesktop,
@@ -206,9 +238,13 @@ export function buildUnifiedUpdateView(params: {
     const outdatedSummary = misalignedComponents.map(formatComponentLabel).join('、')
     const statusMessage = checking
       ? '正在检查更新…'
-      : hasComponentUpdates
-        ? `发现组件更新${outdatedSummary ? `（${outdatedSummary}）` : ''}，点击下方按钮完成更新。`
-        : agentMessage || '当前已是最新版本'
+      : v2Blocked
+        ? localUpgradeMessage(localPlan)
+        : hasComponentUpdates
+          ? `发现组件更新${outdatedSummary ? `（${outdatedSummary}）` : ''}，点击下方按钮完成更新。`
+          : v2HealthyCurrent
+            ? '当前已是最新版本'
+            : agentMessage || '当前已是最新版本'
     const warningMessage = hasAgentUpdate
       ? '更新将自动重启后台服务，网络连接可能短暂中断。'
       : hasComponentUpdates
@@ -223,11 +259,16 @@ export function buildUnifiedUpdateView(params: {
       manifestLoaded,
       manifestAligned,
       misalignedComponents,
-      canInstall: (hasAgentUpdate || hasComponentUpdates) && !checking && !installing,
+      canInstall: (hasAgentUpdate || hasComponentUpdates) && !checking && !installing && !blocked,
       actionLabel: '立即更新',
       statusMessage,
       warningMessage,
       components,
+      ...(downloadSize > 0 ? { downloadSize } : {}),
+      ...(restartServices.length ? { restartServices } : {}),
+      ...(conflicts.length ? { conflicts } : {}),
+      ...(warnings.length ? { warnings } : {}),
+      ...(transactionMessage ? { transactionMessage } : {}),
     }
   }
 
@@ -238,6 +279,8 @@ export function buildUnifiedUpdateView(params: {
     statusMessage = '上次更新仍待确认，请稍后再检查。'
   } else if (agent?.pinned_version) {
     statusMessage = `已锁定版本（${agent.pinned_version}），暂停更新。`
+  } else if (v2Blocked) {
+    statusMessage = localUpgradeMessage(localPlan)
   } else if (hasComponentUpdates) {
     const names = misalignedComponents.map(formatComponentLabel).join('、')
     const targetVer = desktop?.available_version || agent?.target_product_version || agentTarget
@@ -251,6 +294,8 @@ export function buildUnifiedUpdateView(params: {
     statusMessage = `发现新版本 ${agentTarget}，点击下方按钮完成更新。`
   } else if (hasDesktopUpdate) {
     statusMessage = `发现新版本 ${desktop?.available_version || ''}，点击下方按钮完成更新并重启。`.trim()
+  } else if (v2HealthyCurrent) {
+    statusMessage = '当前已是最新版本'
   } else if (agentMessage.startsWith('检查失败') || desktopMessage.startsWith('检查失败')) {
     statusMessage = agentMessage.startsWith('检查失败') ? agentMessage : desktopMessage
   } else if (desktop?.last_error) {
@@ -287,11 +332,16 @@ export function buildUnifiedUpdateView(params: {
     manifestLoaded,
     manifestAligned,
     misalignedComponents,
-    canInstall: (hasAgentUpdate || hasDesktopUpdate || hasComponentUpdates) && !checking && !installing,
+    canInstall: (hasAgentUpdate || hasDesktopUpdate || hasComponentUpdates) && !checking && !installing && !blocked,
     actionLabel,
     statusMessage,
     warningMessage,
     components,
+    ...(downloadSize > 0 ? { downloadSize } : {}),
+    ...(restartServices.length ? { restartServices } : {}),
+    ...(conflicts.length ? { conflicts } : {}),
+    ...(warnings.length ? { warnings } : {}),
+    ...(transactionMessage ? { transactionMessage } : {}),
   }
 }
 
