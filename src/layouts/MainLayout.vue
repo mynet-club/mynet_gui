@@ -297,6 +297,7 @@ import { LocalStorage } from 'quasar'
 import { useAuthStore } from '../stores/auth'
 import { useZoneWorkspaceStore } from '../stores/zoneWorkspace'
 import { useTenants } from '../composables/useTenants'
+import { useAssistantDrawer } from '../services/ai/assistantSessionController'
 import UserAiAssistant from '../components/ai/UserAiAssistant.vue'
 import ModeSwitcher from '../components/common/ModeSwitcher.vue'
 import HeaderUtilityBar from '../components/common/HeaderUtilityBar.vue'
@@ -310,7 +311,7 @@ const { currentTenant, availableTenants, switchTenant } = useTenants()
 const inLocalHost = isLocalMode()
 
 const leftDrawerOpen = ref(LocalStorage.getItem<boolean>('mynet_drawer_open') ?? true)
-const showAi = ref(false)
+const showAi = useAssistantDrawer('cloud')
 
 const user = computed(() => authStore.user)
 const hasMultipleTenants = computed(() => availableTenants.value.length > 1)

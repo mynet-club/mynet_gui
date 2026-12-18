@@ -3,6 +3,7 @@ import { localHttp } from '../../local/localApi'
 import { discoverByoTools, previewByoTool, toolFailed } from '../localToolBridge'
 import Assistant from '../../../components/ai/LocalByokAiAssistant.vue'
 import { streamByokChat } from '../byokChat'
+import { resetAssistantSessionControllers } from '../assistantSessionController'
 
 vi.mock('vue', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -21,6 +22,7 @@ vi.mock('../byokChat', async (importOriginal) => ({
 }))
 
 afterEach(() => {
+  resetAssistantSessionControllers()
   vi.restoreAllMocks()
   vi.clearAllMocks()
 })

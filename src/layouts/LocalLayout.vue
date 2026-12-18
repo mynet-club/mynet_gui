@@ -235,6 +235,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { LocalStorage, useQuasar } from 'quasar'
 import { useExperienceStore } from '../stores/experience'
 import { AUTH_EXPIRED_EVENT } from '../utils/tokenManager'
+import { useAssistantDrawer } from '../services/ai/assistantSessionController'
 import MynetStatusBanner from '../components/mynet/MynetStatusBanner.vue'
 import MynetLoginDialog from '../components/mynet/MynetLoginDialog.vue'
 import LocalByokAiAssistant from '../components/ai/LocalByokAiAssistant.vue'
@@ -248,7 +249,7 @@ const store = useExperienceStore()
 
 const left = ref(LocalStorage.getItem<boolean>('mynet_drawer_open') ?? true)
 const loginOpen = ref(false)
-const showLocalAi = ref(false)
+const showLocalAi = useAssistantDrawer('byo')
 
 watch(left, (open) => LocalStorage.set('mynet_drawer_open', open))
 

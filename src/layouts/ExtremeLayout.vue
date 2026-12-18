@@ -67,15 +67,16 @@
 
 <script setup lang="ts">
 import { accountLabelFor } from '../utils/feedback'
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { isLocalMode } from '../config/localMode'
 import { useAuthStore } from '../stores/auth'
+import { useAssistantDrawer } from '../services/ai/assistantSessionController'
 import LocalByokAiAssistant from '../components/ai/LocalByokAiAssistant.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
-const showLocalAi = ref(false)
+const showLocalAi = useAssistantDrawer('byo')
 
 const isLoggedIn = computed(() => Boolean(authStore.isAuthenticated && authStore.user))
 const accountLabel = computed(() => accountLabelFor(authStore.user, true))

@@ -286,6 +286,11 @@
   </section>
 </template>
 
+<script lang="ts">
+const POLL_INTERVAL_MS = 4000
+const lastPolledAtByTask = new Map<string, number>()
+</script>
+
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { networkRead, operationText, type NetworkResult } from '../../services/ai/localToolBridge'
@@ -422,6 +427,8 @@ async function loadPage(key: string, offset: number) {
 async function poll(cancel = false) {
   clearTimeout(timer)
   const seq = ++generation
+  const taskId = data.value.task_id ? String(data.value.task_id) : ''
+  if (taskId) lastPolledAtByTask.set(taskId, Date.now())
   try {
     const result = await networkRead(cancel ? 'cancel_task' : 'get_task_status', {
       task_id: data.value.task_id,
@@ -443,7 +450,7 @@ async function poll(cancel = false) {
     if (seq === generation) error.value = '连接中断，正在尝试恢复查询。'
   }
   if (seq === generation && running.value && !paused.value)
-    timer = setTimeout(() => poll(), error.value ? 8000 : 4000)
+    timer = setTimeout(() => poll(), error.value ? 8000 : POLL_INTERVAL_MS)
 }
 function cancel() {
   paused.value = false
@@ -469,7 +476,16 @@ const resize = () => {
 onMounted(() => {
   resize()
   window.addEventListener('resize', resize)
-  if (data.value.task_id) poll()
+  const taskId = data.value.task_id ? String(data.value.task_id) : ''
+  if (!taskId) return
+  if (!running.value && report.value) return
+  const lastPolledAt = lastPolledAtByTask.get(taskId) || 0
+  const elapsed = Date.now() - lastPolledAt
+  if (running.value && lastPolledAt > 0 && elapsed < POLL_INTERVAL_MS) {
+    timer = setTimeout(() => poll(), Math.max(250, POLL_INTERVAL_MS - elapsed))
+    return
+  }
+  poll()
 })
 onBeforeUnmount(() => {
   window.removeEventListener('resize', resize)
