@@ -395,7 +395,7 @@ export function canConfirmLocalUpgrade(plan: LocalUpgradePlan | undefined, now =
 export function localUpgradeCommand(plan: LocalUpgradePlan, requestID: string, now = Date.now()): string {
   if (!canConfirmLocalUpgrade(plan, now) || !REQUEST_ID.test(requestID)) return ''
   const args = [
-    'sudo mynet update',
+    'sudo /opt/mynet/bin/mynet update',
     '--plan-id', plan.plan_id,
     '--generation', plan.generation,
     '--channel', plan.channel,
@@ -419,8 +419,10 @@ export function localTransactionMessage(transaction: LocalUpgradeTransaction): s
   const phases: Record<string, string> = {
     QUEUED: '更新已排队',
     PREPARED: '正在准备更新',
-    SWITCHED: '已切换组件，等待验证',
-    VERIFIED: '组件验证已完成',
+    STAGING: '正在验签并暂存组件',
+    ACTIVATED: '已切换组件，等待验证',
+    HEALTH_CHECKING: '正在检查服务状态',
+    ROLLING_BACK: '正在恢复上一版本',
     COMMITTED: '更新已完成',
     ROLLED_BACK: '更新未完成，已恢复到上一版本',
     FAILED: '更新未完成',

@@ -255,7 +255,7 @@ describe('Lite v2 update plan', () => {
     expect(isLocalUpgradePlan(pinnedPlan)).toBe(true)
     expect(canConfirmLocalUpgrade(pinnedPlan, planTime)).toBe(true)
     expect(localUpgradeCommand({ ...pinnedPlan, requested_package: 'mynet-gui' }, 'ui-request', planTime))
-      .toBe(`sudo mynet update --plan-id ${pinnedPlan.plan_id} --generation test-generation --channel beta --key ui-request --confirm --service-queue --package mynet-gui`)
+      .toBe(`sudo /opt/mynet/bin/mynet update --plan-id ${pinnedPlan.plan_id} --generation test-generation --channel beta --key ui-request --confirm --service-queue --package mynet-gui`)
     expect(formatUpgradeSpace(pinnedPlan.peak_space)).toBe('3.0 MiB')
   })
 
@@ -272,6 +272,7 @@ describe('Lite v2 update plan', () => {
   it('keeps offline, conflict and rollback states distinct', () => {
     expect(localUpgradeMessage({ ...pinnedPlan, strategy: 'none', availability: 'unknown' })).toContain('暂时无法确认')
     expect(localUpgradeMessage({ ...pinnedPlan, strategy: 'blocked' })).toContain('存在冲突')
+    expect(localTransactionMessage({ phase: 'HEALTH_CHECKING' })).toContain('检查服务')
     expect(localTransactionMessage({ phase: 'ROLLED_BACK' })).toContain('恢复到上一版本')
   })
 })
