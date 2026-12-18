@@ -405,6 +405,10 @@ export interface LocalUpgradePlan {
   generation: string
   channel: string
   requested_package?: string
+  target_os?: string
+  install_mode?: string
+  install_root?: string
+  cli_path?: string
   health: string
   availability: string
   strategy: string
@@ -416,6 +420,13 @@ export interface LocalUpgradePlan {
   peak_space: number
   requires_confirmation: boolean
   requires_privilege: boolean
+}
+
+export interface LocalUpgradeCommandResult {
+  command: string
+  guidance: string
+  shell?: 'posix' | 'powershell'
+  targetOS?: string
 }
 
 export function matchesUpgradeRequest(tx: LocalUpgradeTransaction, req: LocalUpgradeRunPayload): boolean {
@@ -445,6 +456,64 @@ const PLAN_ID = /^[a-f0-9]{64}$/
 const BUILD_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{3,127}$/
 const REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 const CHANNELS = ['stable', 'beta', 'dev']
+const SUPPORTED_TARGET_OS = new Set(['linux', 'darwin', 'windows', 'openwrt'])
+// Disallow shell metacharacters, quotes, newlines and control chars in paths.
+const SAFE_CLI_PATH = /^[A-Za-z0-9_./\\: ()-]{2,260}$/
+
+function normalizeTargetOS(plan: LocalUpgradePlan): string {
+  const explicit = (plan.target_os || '').trim().toLowerCase()
+  if (SUPPORTED_TARGET_OS.has(explicit)) return explicit
+  const mode = (plan.install_mode || '').trim().toLowerCase()
+  if (mode.startsWith('openwrt')) return 'openwrt'
+  if (mode.startsWith('darwin') || mode.startsWith('macos')) return 'darwin'
+  if (mode.startsWith('windows') || mode.startsWith('win')) return 'windows'
+  if (mode.startsWith('linux')) return 'linux'
+  return ''
+}
+
+function isSafeAbsolutePath(p: string, targetOS: string): boolean {
+  if (!SAFE_CLI_PATH.test(p) || p.includes('..')) return false
+  if (targetOS === 'windows') {
+    return /^[A-Za-z]:\\/.test(p)
+  }
+  return p.startsWith('/') && !p.includes('\\')
+}
+
+function quotePosixArg(val: string): string {
+  if (/^[A-Za-z0-9_./:-]+$/.test(val)) return val
+  return `'${val.replace(/'/g, `'\\''`)}'`
+}
+
+function quotePowerShellArg(val: string): string {
+  return `'${val.replace(/'/g, `''`)}'`
+}
+
+function resolveTargetCLIPath(plan: LocalUpgradePlan, targetOS: string): string | null {
+  const explicitCLI = (plan.cli_path || '').trim()
+  if (explicitCLI) {
+    return isSafeAbsolutePath(explicitCLI, targetOS) ? explicitCLI : null
+  }
+  const root = (plan.install_root || '').trim()
+  if (root) {
+    if (!isSafeAbsolutePath(root, targetOS)) return null
+    if (targetOS === 'windows') {
+      return `${root.replace(/[\\]+$/, '')}\\current\\bin\\mynet.exe`
+    }
+    return `${root.replace(/\/+$/, '')}/bin/mynet`
+  }
+  switch (targetOS) {
+    case 'linux':
+      return '/opt/mynet/bin/mynet'
+    case 'darwin':
+      return '/Library/Application Support/MyNet/bin/mynet'
+    case 'windows':
+      return 'C:\\ProgramData\\MyNet\\current\\bin\\mynet.exe'
+    case 'openwrt':
+      return '/usr/lib/mynet/bin/mynet'
+    default:
+      return null
+  }
+}
 
 export function isLocalUpgradePlan(value: unknown): value is LocalUpgradePlan {
   const plan = value as Partial<LocalUpgradePlan> | null | undefined
@@ -479,18 +548,73 @@ export function buildV2RunPayload(
   }
 }
 
-export function localUpgradeCommand(plan: LocalUpgradePlan, requestID: string, now = Date.now()): string {
-  if (!canConfirmLocalUpgrade(plan, now) || !REQUEST_ID.test(requestID)) return ''
-  const args = [
-    'sudo /opt/mynet/bin/mynet update',
+export function buildLocalUpgradeCommand(
+  plan: LocalUpgradePlan,
+  requestID: string,
+  now = Date.now(),
+): LocalUpgradeCommandResult {
+  if (!canConfirmLocalUpgrade(plan, now) || !REQUEST_ID.test(requestID)) {
+    return { command: '', guidance: '计划已过期或无法执行，请重新检查。' }
+  }
+  // Never guess target OS from browser navigator/userAgent (may be managing a remote host).
+  const targetOS = normalizeTargetOS(plan)
+  if (!targetOS) {
+    return {
+      command: '',
+      guidance: '目标设备未上报平台或安装路径信息，无法自动生成终端命令。请登录目标设备终端，先运行 mynet update --plan 确认路径与计划后再执行升级。',
+    }
+  }
+  const cliPath = resolveTargetCLIPath(plan, targetOS)
+  if (!cliPath) {
+    return {
+      command: '',
+      targetOS,
+      guidance: '目标设备返回的安装路径格式异常，已阻止生成命令。请在目标设备终端运行 mynet update --plan 核对安装路径。',
+    }
+  }
+
+  const flagArgs = [
     '--plan-id', plan.plan_id,
     '--generation', plan.generation,
     '--channel', plan.channel,
     '--key', requestID,
     '--confirm', '--service-queue',
   ]
-  if (plan.requested_package) args.push('--package', plan.requested_package)
-  return args.join(' ')
+  if (plan.requested_package) flagArgs.push('--package', plan.requested_package)
+
+  if (targetOS === 'windows') {
+    const command = `& ${quotePowerShellArg(cliPath)} update ${flagArgs.join(' ')}`
+    return {
+      command,
+      shell: 'powershell',
+      targetOS,
+      guidance: '请以管理员身份在目标 Windows 设备的 PowerShell 中执行下方命令。执行器会复核计划与权限，计划过期请重新检查。',
+    }
+  }
+
+  const quotedCLI = quotePosixArg(cliPath)
+  if (targetOS === 'openwrt') {
+    const command = `${quotedCLI} update ${flagArgs.join(' ')}`
+    return {
+      command,
+      shell: 'posix',
+      targetOS,
+      guidance: '请在目标 OpenWrt 设备的 root 终端（SSH）执行下方命令。执行器会复核计划与文件归属，计划过期请重新检查。',
+    }
+  }
+
+  const command = `sudo ${quotedCLI} update ${flagArgs.join(' ')}`
+  const platformLabel = targetOS === 'darwin' ? 'macOS' : 'Linux'
+  return {
+    command,
+    shell: 'posix',
+    targetOS,
+    guidance: `请在目标 ${platformLabel} 设备终端执行下方命令。执行器会复核计划和权限，计划过期请重新检查。`,
+  }
+}
+
+export function localUpgradeCommand(plan: LocalUpgradePlan, requestID: string, now = Date.now()): string {
+  return buildLocalUpgradeCommand(plan, requestID, now).command
 }
 
 export function localUpgradeMessage(plan: LocalUpgradePlan): string {

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  buildLocalUpgradeCommand,
   buildUnifiedUpdateView,
   buildV2RunPayload,
   matchesUpgradeRequest,
@@ -245,6 +246,7 @@ describe('UpdateEntry unified logic', () => {
 
 const pinnedPlan: LocalUpgradePlan = {
   plan_id: 'a'.repeat(64), generation: 'test-generation', channel: 'beta',
+  target_os: 'linux', install_mode: 'linux-v2', install_root: '/opt/mynet', cli_path: '/opt/mynet/bin/mynet',
   health: 'healthy', availability: 'available', strategy: 'components',
   changes: [{ package: 'mynet-gui', from: '1.0.0', to: '1.1.0', restart: [] }],
   expires_at: '2026-12-21T01:00:00Z', download_size: 1024, peak_space: 3 * 1024 * 1024,
@@ -259,6 +261,110 @@ describe('Lite v2 update plan', () => {
     expect(localUpgradeCommand({ ...pinnedPlan, requested_package: 'mynet-gui' }, 'ui-request', planTime))
       .toBe(`sudo /opt/mynet/bin/mynet update --plan-id ${pinnedPlan.plan_id} --generation test-generation --channel beta --key ui-request --confirm --service-queue --package mynet-gui`)
     expect(formatUpgradeSpace(pinnedPlan.peak_space)).toBe('3.0 MiB')
+  })
+
+  it('generates target-specific executable commands across Linux, macOS, Windows, OpenWrt and remote hosts', () => {
+    const linuxCustom = buildLocalUpgradeCommand(
+      { ...pinnedPlan, target_os: 'linux', cli_path: '/opt/my net/bin/mynet' },
+      'req-linux',
+      planTime,
+    )
+    expect(linuxCustom.shell).toBe('posix')
+    expect(linuxCustom.command).toBe(
+      `sudo '/opt/my net/bin/mynet' update --plan-id ${pinnedPlan.plan_id} --generation test-generation --channel beta --key req-linux --confirm --service-queue`,
+    )
+
+    const macPlan = buildLocalUpgradeCommand(
+      {
+        ...pinnedPlan,
+        target_os: 'darwin',
+        install_mode: 'macos-pkg',
+        install_root: '/Library/Application Support/MyNet',
+        cli_path: '/Library/Application Support/MyNet/bin/mynet',
+      },
+      'req-mac',
+      planTime,
+    )
+    expect(macPlan.shell).toBe('posix')
+    expect(macPlan.command).toBe(
+      `sudo '/Library/Application Support/MyNet/bin/mynet' update --plan-id ${pinnedPlan.plan_id} --generation test-generation --channel beta --key req-mac --confirm --service-queue`,
+    )
+    expect(macPlan.guidance).toContain('macOS')
+
+    const winPlan = buildLocalUpgradeCommand(
+      {
+        ...pinnedPlan,
+        target_os: 'windows',
+        install_mode: 'windows-nsis',
+        install_root: 'C:\\Program Files\\MyNet',
+        cli_path: 'C:\\Program Files\\MyNet\\current\\bin\\mynet.exe',
+      },
+      'req-win',
+      planTime,
+    )
+    expect(winPlan.shell).toBe('powershell')
+    expect(winPlan.command).toBe(
+      `& 'C:\\Program Files\\MyNet\\current\\bin\\mynet.exe' update --plan-id ${pinnedPlan.plan_id} --generation test-generation --channel beta --key req-win --confirm --service-queue`,
+    )
+    expect(winPlan.command).not.toContain('sudo')
+    expect(winPlan.guidance).toContain('PowerShell')
+
+    const openwrtPlan = buildLocalUpgradeCommand(
+      {
+        ...pinnedPlan,
+        target_os: 'openwrt',
+        install_mode: 'openwrt-opkg',
+        install_root: '/usr/lib/mynet',
+        cli_path: '/usr/lib/mynet/bin/mynet',
+      },
+      'req-owrt',
+      planTime,
+    )
+    expect(openwrtPlan.shell).toBe('posix')
+    expect(openwrtPlan.command).toBe(
+      `/usr/lib/mynet/bin/mynet update --plan-id ${pinnedPlan.plan_id} --generation test-generation --channel beta --key req-owrt --confirm --service-queue`,
+    )
+    expect(openwrtPlan.command).not.toContain('sudo')
+    expect(openwrtPlan.guidance).toContain('OpenWrt')
+  })
+
+  it('refuses to guess platform when target metadata is missing or path is unsafe', () => {
+    const unknownTarget = buildLocalUpgradeCommand(
+      {
+        ...pinnedPlan,
+        target_os: undefined,
+        install_mode: undefined,
+        install_root: undefined,
+        cli_path: undefined,
+      },
+      'req-unknown',
+      planTime,
+    )
+    expect(unknownTarget.command).toBe('')
+    expect(unknownTarget.guidance).toContain('mynet update --plan')
+
+    const unsafePath = buildLocalUpgradeCommand(
+      {
+        ...pinnedPlan,
+        target_os: 'linux',
+        cli_path: '/opt/mynet/bin/mynet;rm -rf /',
+      },
+      'req-unsafe',
+      planTime,
+    )
+    expect(unsafePath.command).toBe('')
+    expect(unsafePath.guidance).toContain('路径格式异常')
+
+    const relativePath = buildLocalUpgradeCommand(
+      {
+        ...pinnedPlan,
+        target_os: 'windows',
+        cli_path: '..\\..\\mynet.exe',
+      },
+      'req-rel',
+      planTime,
+    )
+    expect(relativePath.command).toBe('')
   })
 
   it('does not produce commands for legacy, expired, blocked or shell-unsafe responses', () => {

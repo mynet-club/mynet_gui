@@ -45,9 +45,9 @@
           </div>
         </template>
         <q-linear-progress v-if="installing" indeterminate class="q-mt-sm" />
-        <div v-if="liteCommand" class="q-mt-sm">
-          <p>本机升级需要高权限确认，请在本机终端执行下方命令：</p>
-          <code class="upgrade-command">{{ liteCommand }}</code>
+        <div v-if="liteCommand || liteCommandGuidance" class="q-mt-sm">
+          <p>{{ liteCommandGuidance || '目标设备升级需要高权限确认，请在目标设备终端执行下方命令：' }}</p>
+          <code v-if="liteCommand" class="upgrade-command">{{ liteCommand }}</code>
         </div>
         <div v-if="view.transactionMessage" class="q-mt-sm text-caption">
           <strong>最近状态：</strong>{{ view.transactionMessage }}
@@ -102,10 +102,10 @@
             <p v-if="restartServices.length">将重启 {{ restartServices.join('、') }}，连接或相关功能可能短暂中断。</p>
             <p v-else>此计划未声明需要重启服务。</p>
           </template>
-          <q-btn v-if="showConfirm && !liteCommand" color="primary" unelevated label="确认并查看执行命令" @click="confirmLite" />
-          <div v-if="liteCommand" class="q-mt-sm">
-            <p>在本机终端执行下方命令。执行器会复核计划和权限，计划过期请重新检查。</p>
-            <code class="upgrade-command">{{ liteCommand }}</code>
+          <q-btn v-if="showConfirm && !liteCommand && !liteCommandGuidance" color="primary" unelevated label="确认并查看执行命令" @click="confirmLite" />
+          <div v-if="liteCommand || liteCommandGuidance" class="q-mt-sm">
+            <p>{{ liteCommandGuidance || '请在目标设备终端执行下方命令。执行器会复核计划和权限，计划过期请重新检查。' }}</p>
+            <code v-if="liteCommand" class="upgrade-command">{{ liteCommand }}</code>
           </div>
         </template>
         <p v-else role="status">本机升级计划暂不可用。请在终端运行 <code>mynet update --plan</code> 查看，或检查当前 mynetd 版本。</p>
@@ -129,6 +129,7 @@ import { computed, onMounted, ref } from 'vue'
 import { localHttp } from '../../services/local/localApi'
 import { syncPublicKb } from '../../services/ai/publicKbSync'
 import {
+  buildLocalUpgradeCommand,
   buildUnifiedUpdateView,
   buildV2RunPayload,
   matchesUpgradeRequest,
@@ -136,7 +137,6 @@ import {
   formatUpgradeSpace,
   isLocalUpgradePlan,
   localTransactionMessage,
-  localUpgradeCommand,
   localUpgradeMessage,
   orchestrateUnifiedUpdate,
   type AgentUpgradeStatus,
@@ -162,6 +162,7 @@ const liteOptions = [
 ]
 const transaction = ref<LocalUpgradeTransaction>()
 const liteCommand = ref('')
+const liteCommandGuidance = ref('')
 const liteMessage = ref('')
 const desktopConfirming = ref(false)
 const showConfirm = computed(() => canConfirmLocalUpgrade(litePlan.value))
@@ -241,13 +242,16 @@ async function checkDesktop() {
 function confirmLite() {
   if (!litePlan.value) return
   const requestID = `gui-${Date.now()}-${litePlan.value.plan_id.slice(0, 12)}`
-  liteCommand.value = localUpgradeCommand(litePlan.value, requestID)
-  liteMessage.value = liteCommand.value ? '' : '计划已过期或无法执行，请重新检查。'
+  const built = buildLocalUpgradeCommand(litePlan.value, requestID)
+  liteCommand.value = built.command
+  liteCommandGuidance.value = built.guidance
+  liteMessage.value = built.command ? '' : built.guidance
 }
 
 async function checkLite() {
   litePlan.value = undefined
   liteCommand.value = ''
+  liteCommandGuidance.value = ''
   liteMessage.value = ''
   transaction.value = undefined
   const [planResponse, statusResponse] = await Promise.allSettled([
@@ -334,8 +338,10 @@ async function runAgentUpgrade(): Promise<{ ok: boolean; message: string }> {
     } catch (e) {
       const httpStatus = (e as { response?: { status?: number } })?.response?.status
       if (httpStatus === 403) {
-        liteCommand.value = localUpgradeCommand(litePlan.value, requestID)
-        agentMessage.value = '本机升级需要高权限确认，请在终端执行下方命令。'
+        const built = buildLocalUpgradeCommand(litePlan.value, requestID)
+        liteCommand.value = built.command
+        liteCommandGuidance.value = built.guidance
+        agentMessage.value = built.command ? '目标设备升级需要高权限确认，请按下方提示执行终端命令。' : built.guidance
         return { ok: false, message: agentMessage.value }
       }
       agentMessage.value = '更新未确认 · ' + errorText(e)
