@@ -1,10 +1,17 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   buildUnifiedUpdateView,
+  canConfirmLocalUpgrade,
+  formatUpgradeSpace,
+  isLocalUpgradePlan,
+  localTransactionMessage,
+  localUpgradeCommand,
+  localUpgradeMessage,
   orchestrateUnifiedUpdate,
   resolveUpdateChannel,
   type AgentUpgradeStatus,
   type DesktopUpgradeStatus,
+  type LocalUpgradePlan,
   type ManifestComponentStatus,
 } from './updateEntryLogic'
 
@@ -231,5 +238,40 @@ describe('UpdateEntry unified logic', () => {
     expect(order).toEqual(['agent', 'kb', 'desktop'])
     expect(runDesktopOk).toHaveBeenCalledTimes(1)
     expect(refreshKbOk).toHaveBeenCalledTimes(1)
+  })
+})
+
+const pinnedPlan: LocalUpgradePlan = {
+  plan_id: 'a'.repeat(64), generation: 'test-generation', channel: 'beta',
+  health: 'healthy', availability: 'available', strategy: 'components',
+  changes: [{ package: 'mynet-gui', from: '1.0.0', to: '1.1.0', restart: [] }],
+  expires_at: '2026-12-21T01:00:00Z', download_size: 1024, peak_space: 3 * 1024 * 1024,
+  requires_confirmation: true, requires_privilege: true,
+}
+const planTime = Date.parse('2026-12-21T00:00:00Z')
+
+describe('Lite v2 update plan', () => {
+  it('pins the confirmed CLI handoff to the plan, generation, channel and selected package', () => {
+    expect(isLocalUpgradePlan(pinnedPlan)).toBe(true)
+    expect(canConfirmLocalUpgrade(pinnedPlan, planTime)).toBe(true)
+    expect(localUpgradeCommand({ ...pinnedPlan, requested_package: 'mynet-gui' }, 'ui-request', planTime))
+      .toBe(`sudo mynet update --plan-id ${pinnedPlan.plan_id} --generation test-generation --channel beta --key ui-request --confirm --service-queue --package mynet-gui`)
+    expect(formatUpgradeSpace(pinnedPlan.peak_space)).toBe('3.0 MiB')
+  })
+
+  it('does not produce commands for legacy, expired, blocked or shell-unsafe responses', () => {
+    expect(isLocalUpgradePlan(baseAgent)).toBe(false)
+    expect(localUpgradeCommand(pinnedPlan, 'ui-request', Date.parse(pinnedPlan.expires_at))).toBe('')
+    expect(localUpgradeCommand({ ...pinnedPlan, strategy: 'blocked' }, 'ui-request', planTime)).toBe('')
+    expect(localUpgradeCommand({ ...pinnedPlan, strategy: 'bundle' }, 'ui-request', planTime)).toBe('')
+    expect(localUpgradeCommand({ ...pinnedPlan, generation: 'x && echo mutation' }, 'ui-request', planTime)).toBe('')
+    expect(localUpgradeCommand({ ...pinnedPlan, requested_package: 'x;echo' }, 'ui-request', planTime)).toBe('')
+    expect(localUpgradeCommand(pinnedPlan, 'ui-request;echo', planTime)).toBe('')
+  })
+
+  it('keeps offline, conflict and rollback states distinct', () => {
+    expect(localUpgradeMessage({ ...pinnedPlan, strategy: 'none', availability: 'unknown' })).toContain('暂时无法确认')
+    expect(localUpgradeMessage({ ...pinnedPlan, strategy: 'blocked' })).toContain('存在冲突')
+    expect(localTransactionMessage({ phase: 'ROLLED_BACK' })).toContain('恢复到上一版本')
   })
 })

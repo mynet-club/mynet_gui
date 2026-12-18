@@ -1,17 +1,17 @@
 <template>
   <button class="update-entry" type="button" @click="open">
     <q-icon name="system_update_alt" size="18px" />检查更新
-    <span v-if="view.hasComponentUpdates || view.hasAgentUpdate || view.hasDesktopUpdate" class="update-pill">有更新</span>
-    <span v-else-if="view.channel" class="channel">{{ view.channel }}</span>
+    <span v-if="litePlan?.changes?.length || (invoke && (view.hasComponentUpdates || view.hasAgentUpdate || view.hasDesktopUpdate))" class="update-pill">有更新</span>
+    <span v-else-if="litePlan?.channel || view.channel" class="channel">{{ litePlan?.channel || view.channel }}</span>
   </button>
   <q-dialog v-model="visible" :persistent="installing">
     <q-card class="update-panel">
       <q-card-section class="row items-center">
         <div class="text-h6">检查更新</div>
-        <q-badge v-if="view.channel" outline color="primary" class="q-ml-sm">
-          {{ view.channel }}
+        <q-badge v-if="litePlan?.channel || view.channel" outline color="primary" class="q-ml-sm">
+          {{ litePlan?.channel || view.channel }}
         </q-badge>
-        <q-badge v-if="view.canInstall" color="primary" class="q-ml-sm">
+        <q-badge v-if="(invoke && view.canInstall) || litePlan?.changes?.length" color="primary" class="q-ml-sm">
           有更新
         </q-badge>
         <q-space />
@@ -60,41 +60,40 @@
       </q-card-section>
 
       <q-card-section v-else>
-        <div class="row items-center q-gutter-sm">
-          <strong>MyNet Agent</strong><span>{{ agent?.current_version }}</span>
-          <q-badge v-if="view.channel" outline color="primary">{{ view.channel }}</q-badge>
-        </div>
-        <p role="status">{{ view.statusMessage }}</p>
-        <template v-if="view.canInstall">
-          <div v-if="view.warningMessage && !installing" class="text-caption q-mb-sm">{{ view.warningMessage }}</div>
-          <q-btn unelevated color="primary" :disable="checking" :label="view.actionLabel" @click="installAgentOnly" />
-        </template>
-        <q-linear-progress v-if="installing" indeterminate class="q-mt-sm" />
-
-        <details v-if="view.components.length > 1" class="component-versions" :open="view.hasComponentUpdates">
-          <summary>查看组件版本（只读 · {{ view.components.length }} 项）</summary>
-          <div class="component-list">
-            <div
-              v-for="comp in view.components"
-              :key="comp.key"
-              class="component-row"
-              :class="{ 'is-outdated': comp.required && comp.aligned === false }"
-            >
-              <div class="component-meta">
-                <strong>{{ comp.name }}</strong>
-                <span v-if="comp.statusText" class="component-state" :class="comp.aligned === false && comp.required ? 'pending' : 'ok'">
-                  {{ comp.statusText }}
-                </span>
-              </div>
-              <div class="component-ver">
-                <span>{{ comp.version }}</span>
-                <span v-if="comp.expectedVersion && comp.aligned === false && comp.required" class="component-expected">
-                  → {{ comp.expectedVersion }}
-                </span>
-              </div>
+        <q-btn-toggle
+          v-model="liteSelection"
+          flat dense
+          :options="liteOptions"
+          :disable="checking"
+          @update:model-value="check"
+        />
+        <p v-if="checking" role="status">正在读取更新计划…</p>
+        <template v-else-if="litePlan">
+          <p role="status">{{ localUpgradeMessage(litePlan) }}</p>
+          <ul v-if="litePlan.problems?.length || litePlan.warnings?.length" class="q-pl-lg">
+            <li v-for="(note, i) in [...(litePlan.problems || []), ...(litePlan.warnings || [])]" :key="i">{{ note }}</li>
+          </ul>
+          <template v-if="litePlan.changes?.length">
+            <div v-for="item in litePlan.changes" :key="item.package" class="component-row q-mb-xs">
+              <strong>{{ item.package }}</strong>
+              <span class="component-ver">{{ item.from || '未安装' }} → {{ item.to }}</span>
             </div>
+            <p>下载 {{ formatUpgradeSpace(litePlan.download_size) }} · 峰值空间 {{ formatUpgradeSpace(litePlan.peak_space) }}</p>
+            <p v-if="restartServices.length">将重启 {{ restartServices.join('、') }}，连接或相关功能可能短暂中断。</p>
+            <p v-else>此计划未声明需要重启服务。</p>
+          </template>
+          <q-btn v-if="showConfirm && !liteCommand" color="primary" unelevated label="确认并查看执行命令" @click="confirmLite" />
+          <div v-if="liteCommand" class="q-mt-sm">
+            <p>在本机终端执行下方命令。执行器会复核计划和权限，计划过期请重新检查。</p>
+            <code class="upgrade-command">{{ liteCommand }}</code>
           </div>
-        </details>
+        </template>
+        <p v-else role="status">本机升级计划暂不可用。请在终端运行 <code>mynet update --plan</code> 查看，或检查当前 mynetd 版本。</p>
+        <p v-if="liteMessage" role="status">{{ liteMessage }}</p>
+        <div v-if="transaction" class="q-mt-md">
+          <strong>最近的更新结果</strong>
+          <p>{{ localTransactionMessage(transaction) }}<span v-if="transaction.reason"> · {{ transaction.reason }}</span></p>
+        </div>
       </q-card-section>
 
       <q-separator />
@@ -111,9 +110,17 @@ import { localHttp } from '../../services/local/localApi'
 import { syncPublicKb } from '../../services/ai/publicKbSync'
 import {
   buildUnifiedUpdateView,
+  canConfirmLocalUpgrade,
+  formatUpgradeSpace,
+  isLocalUpgradePlan,
+  localTransactionMessage,
+  localUpgradeCommand,
+  localUpgradeMessage,
   orchestrateUnifiedUpdate,
   type AgentUpgradeStatus,
   type DesktopUpgradeStatus,
+  type LocalUpgradePlan,
+  type LocalUpgradeTransaction,
 } from './updateEntryLogic'
 
 const invoke = (window as Window & { __TAURI__?: { core: { invoke: (command: string) => Promise<DesktopUpgradeStatus> } } }).__TAURI__?.core.invoke
@@ -125,6 +132,17 @@ const desktop = ref<DesktopUpgradeStatus>()
 const target = ref('')
 const agentMessage = ref('')
 const desktopMessage = ref('')
+const litePlan = ref<LocalUpgradePlan>()
+const liteSelection = ref('all')
+const liteOptions = [
+  { label: '全部组件', value: 'all' },
+  { label: '仅更新界面', value: 'mynet-gui' },
+]
+const transaction = ref<LocalUpgradeTransaction>()
+const liteCommand = ref('')
+const liteMessage = ref('')
+const showConfirm = computed(() => canConfirmLocalUpgrade(litePlan.value))
+const restartServices = computed(() => [...new Set(litePlan.value?.changes?.flatMap(change => change.restart ?? []) ?? [])])
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 const view = computed(() =>
@@ -193,12 +211,45 @@ async function checkDesktop() {
   } catch (e) { desktopMessage.value = '检查失败 · ' + errorText(e) }
 }
 
+// This view has no operator credential. Expose a plan-bound command only after
+// confirmation and leave authorization to the existing local CLI.
+function confirmLite() {
+  if (!litePlan.value) return
+  const requestID = `gui-${Date.now()}-${litePlan.value.plan_id.slice(0, 12)}`
+  liteCommand.value = localUpgradeCommand(litePlan.value, requestID)
+  liteMessage.value = liteCommand.value ? '' : '计划已过期或无法执行，请重新检查。'
+}
+
+async function checkLite() {
+  litePlan.value = undefined
+  liteCommand.value = ''
+  liteMessage.value = ''
+  transaction.value = undefined
+  const [planResponse, statusResponse] = await Promise.allSettled([
+    localHttp.get('/upgrade/plan', {
+      timeout: 75000,
+      params: liteSelection.value === 'all' ? undefined : { package: liteSelection.value },
+    }),
+    localHttp.get('/upgrade/status', { timeout: 4000 }),
+  ])
+  if (planResponse.status === 'fulfilled' && planResponse.value.data?.success === true) {
+    const candidate = planResponse.value.data.data
+    const requested = liteSelection.value === 'all' ? '' : liteSelection.value
+    if (isLocalUpgradePlan(candidate) && (candidate.requested_package ?? '') === requested) litePlan.value = candidate
+  }
+  if (statusResponse.status === 'fulfilled' && statusResponse.value.data?.success === true) {
+    const status = statusResponse.value.data.data as LocalUpgradeTransaction | AgentUpgradeStatus | null
+    if (status && 'phase' in status && status.phase) transaction.value = status
+    if (status && 'current_version' in status) agent.value = status
+  }
+}
+
 async function check() {
   if (checking.value || installing.value) return
   checking.value = true
   try {
-    await reportDesktopHello()
-    await Promise.all([checkAgent(), checkDesktop()])
+    if (invoke) await Promise.all([checkAgent(), checkDesktop()])
+    else await checkLite()
   } finally { checking.value = false }
 }
 
@@ -253,15 +304,6 @@ async function runAgentUpgrade(): Promise<{ ok: boolean; message: string }> {
   }
 }
 
-async function installAgentOnly() {
-  if (!view.value.canInstall || installing.value) return
-  installing.value = true
-  try {
-    const res = await runAgentUpgrade()
-    if (res.ok) window.location.reload()
-  } finally { installing.value = false }
-}
-
 async function installUnified() {
   if (installing.value || !view.value.canInstall) return
   installing.value = true
@@ -285,6 +327,7 @@ async function installUnified() {
 }
 
 onMounted(async () => {
+  if (!invoke) return
   try {
     await reportDesktopHello()
     agent.value = await serviceStatus()
@@ -309,5 +352,6 @@ onMounted(async () => {
 .component-state.ok { background:rgba(34,197,94,.14); color:#15803d; }
 .component-state.pending { background:rgba(59,130,246,.14); color:#1d4ed8; font-weight:600; }
 .component-ver { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; text-align:right; }
+.upgrade-command { display:block; white-space:pre-wrap; overflow-wrap:anywhere; user-select:all; }
 .component-expected { margin-left:4px; color:#1d4ed8; font-weight:600; }
 </style>

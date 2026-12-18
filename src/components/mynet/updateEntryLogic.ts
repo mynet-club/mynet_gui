@@ -343,3 +343,95 @@ export async function orchestrateUnifiedUpdate(deps: OrchestrateDeps): Promise<{
   }
   return { ok: false, message: '当前没有可安装的更新' }
 }
+
+export interface LocalUpgradePlan {
+  plan_id: string
+  generation: string
+  channel: string
+  requested_package?: string
+  health: string
+  availability: string
+  strategy: string
+  problems?: string[]
+  warnings?: string[]
+  changes?: { package: string; from?: string; to: string; restart?: string[] }[]
+  expires_at: string
+  download_size: number
+  peak_space: number
+  requires_confirmation: boolean
+  requires_privilege: boolean
+}
+
+export interface LocalUpgradeTransaction {
+  transaction_id?: string
+  phase: string
+  reason?: string
+  previous?: string
+  generation?: string
+}
+
+const PLAN_ID = /^[a-f0-9]{64}$/
+const BUILD_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{3,127}$/
+const REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
+const CHANNELS = ['stable', 'beta', 'dev']
+
+export function isLocalUpgradePlan(value: unknown): value is LocalUpgradePlan {
+  const plan = value as Partial<LocalUpgradePlan> | null | undefined
+  return Boolean(plan && typeof plan.plan_id === 'string' && PLAN_ID.test(plan.plan_id)
+    && typeof plan.generation === 'string' && typeof plan.strategy === 'string'
+    && typeof plan.channel === 'string' && CHANNELS.includes(plan.channel)
+    && typeof plan.expires_at === 'string')
+}
+
+export function canConfirmLocalUpgrade(plan: LocalUpgradePlan | undefined, now = Date.now()): boolean {
+  return Boolean(plan && isLocalUpgradePlan(plan)
+    && BUILD_ID.test(plan.generation)
+    && ['components', 'repair'].includes(plan.strategy)
+    && plan.changes?.length
+    && Date.parse(plan.expires_at) > now
+    && (!plan.requested_package || BUILD_ID.test(plan.requested_package)))
+}
+
+export function localUpgradeCommand(plan: LocalUpgradePlan, requestID: string, now = Date.now()): string {
+  if (!canConfirmLocalUpgrade(plan, now) || !REQUEST_ID.test(requestID)) return ''
+  const args = [
+    'sudo mynet update',
+    '--plan-id', plan.plan_id,
+    '--generation', plan.generation,
+    '--channel', plan.channel,
+    '--key', requestID,
+    '--confirm', '--service-queue',
+  ]
+  if (plan.requested_package) args.push('--package', plan.requested_package)
+  return args.join(' ')
+}
+
+export function localUpgradeMessage(plan: LocalUpgradePlan): string {
+  if (plan.strategy === 'bundle') return '此更新需要经验证的整包安装介质。'
+  if (plan.strategy === 'blocked') return '存在冲突，当前无法执行更新。'
+  if (plan.strategy === 'repair') return '当前安装检测到完整性问题，已有修复计划。'
+  if (plan.strategy === 'components' && plan.changes?.length) return '已生成组件更新计划，请核对变更与影响。'
+  if (plan.availability === 'current' && plan.health === 'healthy') return '当前组件已是最新版本。'
+  return '暂时无法确认可用更新，请查看下方说明。'
+}
+
+export function localTransactionMessage(transaction: LocalUpgradeTransaction): string {
+  const phases: Record<string, string> = {
+    QUEUED: '更新已排队',
+    PREPARED: '正在准备更新',
+    SWITCHED: '已切换组件，等待验证',
+    VERIFIED: '组件验证已完成',
+    COMMITTED: '更新已完成',
+    ROLLED_BACK: '更新未完成，已恢复到上一版本',
+    FAILED: '更新未完成',
+  }
+  return phases[transaction.phase] || transaction.phase
+}
+
+export function formatUpgradeSpace(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '未知'
+  if (bytes === 0) return '0 B'
+  return bytes < 1024 * 1024
+    ? `${Math.ceil(bytes / 1024)} KiB`
+    : `${(bytes / (1024 * 1024)).toFixed(1)} MiB`
+}
