@@ -52,6 +52,10 @@
               </div>
             </section>
           </details>
+          <div v-if="localBrowser && desktopConfirming && view.canInstall" class="q-mt-md">
+            <p>在本机管理员终端运行 <code>mynet update authorize</code>，输入 10 分钟内有效的更新授权码。</p>
+            <q-input v-model.trim="grant" dense outlined type="password" autocomplete="off" label="本机更新授权码" />
+          </div>
           <div v-if="cliCommand || cliCommandGuidance" class="q-mt-sm">
             <p>{{ cliCommandGuidance || '请在目标设备终端执行下方命令，计划过期请重新检查。' }}</p>
             <code v-if="cliCommand" class="upgrade-command">{{ cliCommand }}</code>
@@ -62,11 +66,11 @@
       <q-card-actions align="right">
         <q-btn v-if="!desktopConfirming" flat :loading="checking" :disable="installing" label="重新检查" @click="check()" />
         <template v-if="view.canInstall && !executionMessage && !cliCommand && !cliCommandGuidance">
-          <q-btn v-if="!invoke" color="primary" unelevated label="确认并查看执行命令" @click="confirmLite" />
-          <q-btn v-else-if="!desktopConfirming" color="primary" unelevated :label="view.actionLabel" @click="desktopConfirming = true" />
-          <template v-else>
+          <q-btn v-if="!invoke && (!localBrowser || desktopConfirming)" flat label="查看终端命令" @click="confirmLite" />
+          <q-btn v-if="(invoke || localBrowser) && !desktopConfirming" color="primary" unelevated :label="view.actionLabel" @click="desktopConfirming = true" />
+          <template v-if="desktopConfirming">
             <q-btn flat label="取消" @click="desktopConfirming = false" />
-            <q-btn color="primary" unelevated :label="'确认' + view.actionLabel" @click="installUnified" />
+            <q-btn color="primary" unelevated :disable="localBrowser && !grant" :label="'确认' + view.actionLabel" @click="installUnified" />
           </template>
         </template>
       </q-card-actions>
@@ -97,6 +101,10 @@ import {
 
 const invoke = (window as Window & { __TAURI__?: { core: { invoke: (command: string) => Promise<DesktopUpgradeStatus> } } }).__TAURI__?.core.invoke
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+const grant = ref('')
+const localBrowser = !invoke && window.location?.protocol === 'http:' &&
+  ['127.0.0.1', 'localhost', '[::1]'].includes(window.location.hostname) &&
+  new URL(localHttp.defaults.baseURL || '/', window.location.href).origin === window.location.origin
 const visible = ref(false)
 const checking = ref(false)
 const installing = ref(false)
@@ -215,6 +223,7 @@ async function checkDesktop() {
 // This view has no operator credential. Expose a plan-bound command only after
 // confirmation and leave authorization to the existing local CLI.
 function confirmLite() {
+  desktopConfirming.value = false
   if (!plan.value) return
   const requestID = `gui-${Date.now()}-${plan.value.plan_id.slice(0, 12)}`
   const built = buildLocalUpgradeCommand(plan.value, requestID)
@@ -292,7 +301,10 @@ async function runAgentUpgrade(): Promise<{ ok: boolean; message: string }> {
     }
     agentMessage.value = '正在提交更新计划…'
     try {
-      const { data } = await localHttp.post('/upgrade/run', payload, { timeout: 900000 })
+      const { data } = await localHttp.post('/upgrade/run', payload, {
+        timeout: 900000,
+        ...(localBrowser ? { headers: { 'X-MyNet-Upgrade-Grant': grant.value } } : {}),
+      })
       const tx = data?.data as LocalUpgradeTransaction | undefined
       if (tx?.phase) {
         transaction.value = tx
@@ -334,6 +346,10 @@ async function runAgentUpgrade(): Promise<{ ok: boolean; message: string }> {
       return { ok: false, message: agentMessage.value }
     } catch (e) {
       const httpStatus = (e as { response?: { status?: number } })?.response?.status
+      if (httpStatus === 403 && localBrowser) {
+        grant.value = ''
+        return { ok: false, message: '授权无效、已过期或服务不支持。请重新检查后授权，或使用终端命令。' }
+      }
       if (httpStatus === 403) {
         const built = buildLocalUpgradeCommand(plan.value, requestID)
         cliCommand.value = built.command
@@ -422,6 +438,7 @@ async function installUnified() {
 onMounted(() => { if (invoke) void check(true) })
 
 watch(visible, open => {
+  if (!open) grant.value = ''
   if (!open && selection.value !== 'all' && !checking.value) selectPackage('all')
 })
 </script>
