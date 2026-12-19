@@ -54,6 +54,7 @@ export interface ComponentVersionRow {
 export interface UnifiedUpdateView {
   isDesktop: boolean
   channel: string
+  productVersion: string
   hasAgentUpdate: boolean
   hasDesktopUpdate: boolean
   hasComponentUpdates: boolean
@@ -74,13 +75,33 @@ export interface UnifiedUpdateView {
 
 const COMPONENT_LABELS: Record<string, string> = {
   desktop_shell: '桌面壳 (Desktop)',
+  'mynet-desktop': '桌面壳 (Desktop)',
   agent: '本机服务 (Agent)',
+  'mynet-agent': '本机服务 (Agent)',
   embedded_gui: '嵌入页面 (GUI)',
+  'mynet-gui': '嵌入页面 (GUI)',
   tray: '系统托盘 (Tray)',
+  'mynet-tray': '系统托盘 (Tray)',
   gnb: '组网内核 (GNB)',
   utc: '加速引擎 (UTC)',
+  'utc-client': '加速引擎 (UTC)',
+  updater: '升级器 (Updater)',
+  'mynet-updater': '升级器 (Updater)',
+  luci: '路由器界面 (LuCI)',
+  'luci-app-mynet': '路由器界面 (LuCI)',
   mcp: 'MCP 工具层',
   tips_kb: '离线知识库 (KB)',
+}
+
+const V2_PACKAGE_TO_COMPONENT_KEY: Record<string, string> = {
+  'mynet-desktop': 'desktop_shell',
+  'mynet-agent': 'agent',
+  'mynet-gui': 'embedded_gui',
+  'mynet-tray': 'tray',
+  gnb: 'gnb',
+  'utc-client': 'utc',
+  'mynet-updater': 'updater',
+  'luci-app-mynet': 'luci',
 }
 
 export function formatComponentLabel(key: string): string {
@@ -102,16 +123,28 @@ function buildComponentRows(params: {
   isDesktop: boolean
   agent?: AgentUpgradeStatus | undefined
   desktop?: DesktopUpgradeStatus | undefined
+  localPlan?: LocalUpgradePlan | undefined
   agentMessage: string
   desktopMessage: string
 }): ComponentVersionRow[] {
-  const { isDesktop, agent, desktop, agentMessage, desktopMessage } = params
+  const { isDesktop, agent, desktop, localPlan, agentMessage, desktopMessage } = params
+  const planChangesByKey = new Map<string, { package: string; from?: string; to: string }>()
+  if (isLocalUpgradePlan(localPlan) && Array.isArray(localPlan.changes)) {
+    for (const ch of localPlan.changes) {
+      if (!ch?.package) continue
+      const mapped = V2_PACKAGE_TO_COMPONENT_KEY[ch.package] || ch.package
+      planChangesByKey.set(mapped, ch)
+    }
+  }
   const manifestList = agent?.manifest_components
   if (Array.isArray(manifestList) && manifestList.length > 0) {
-    return manifestList.map((c) => {
+    const seenKeys = new Set<string>()
+    const rows = manifestList.map((c) => {
+      seenKeys.add(c.name)
+      const pendingChange = planChangesByKey.get(c.name)
       const actual = c.actual_version || shortDigest(c.actual_sha256) || '未检测到'
-      const expected = c.expected_version || shortDigest(c.expected_sha256) || ''
-      const aligned = c.aligned
+      const expected = pendingChange?.to || c.expected_version || shortDigest(c.expected_sha256) || ''
+      const aligned = pendingChange ? false : c.aligned
       const statusText = !c.required
         ? '可选'
         : aligned
@@ -128,6 +161,19 @@ function buildComponentRows(params: {
         statusText,
       }
     })
+    for (const [mappedKey, ch] of planChangesByKey.entries()) {
+      if (seenKeys.has(mappedKey)) continue
+      rows.push({
+        key: mappedKey,
+        name: formatComponentLabel(mappedKey),
+        version: ch.from || '未安装',
+        expectedVersion: ch.to,
+        aligned: false,
+        required: true,
+        statusText: '有更新',
+      })
+    }
+    return rows
   }
 
   if (!isDesktop) {
@@ -228,10 +274,12 @@ export function buildUnifiedUpdateView(params: {
     ? `${localTransactionMessage(transaction)}${transaction.reason ? ` · ${transaction.reason}` : ''}`
     : ''
 
+  const productVersion = (agent?.installed_product_version || agent?.current_version || desktop?.current_version || '').replace(/^v/, '')
   const components = buildComponentRows({
     isDesktop,
     agent,
     desktop,
+    localPlan,
     agentMessage,
     desktopMessage,
   })
@@ -257,6 +305,7 @@ export function buildUnifiedUpdateView(params: {
     return {
       isDesktop: false,
       channel,
+      productVersion,
       hasAgentUpdate,
       hasDesktopUpdate: false,
       hasComponentUpdates,
@@ -332,6 +381,7 @@ export function buildUnifiedUpdateView(params: {
   return {
     isDesktop: true,
     channel,
+    productVersion,
     hasAgentUpdate,
     hasDesktopUpdate,
     hasComponentUpdates,

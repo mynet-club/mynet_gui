@@ -8,6 +8,9 @@
     <q-card class="update-panel">
       <q-card-section class="row items-center">
         <div class="text-h6">检查更新</div>
+        <q-badge v-if="view.productVersion" outline color="grey-7" class="q-ml-sm">
+          v{{ view.productVersion }}
+        </q-badge>
         <q-badge v-if="litePlan?.channel || view.channel" outline color="primary" class="q-ml-sm">
           {{ litePlan?.channel || view.channel }}
         </q-badge>
@@ -114,6 +117,30 @@
           <strong>最近的更新结果</strong>
           <p>{{ localTransactionMessage(transaction) }}<span v-if="transaction.reason"> · {{ transaction.reason }}</span></p>
         </div>
+        <details v-if="view.components.length" class="component-versions" :open="view.hasComponentUpdates">
+          <summary>查看组件版本（只读 · {{ view.components.length }} 项）</summary>
+          <div class="component-list">
+            <div
+              v-for="comp in view.components"
+              :key="comp.key"
+              class="component-row"
+              :class="{ 'is-outdated': comp.required && comp.aligned === false }"
+            >
+              <div class="component-meta">
+                <strong>{{ comp.name }}</strong>
+                <span v-if="comp.statusText" class="component-state" :class="comp.aligned === false && comp.required ? 'pending' : 'ok'">
+                  {{ comp.statusText }}
+                </span>
+              </div>
+              <div class="component-ver">
+                <span>{{ comp.version }}</span>
+                <span v-if="comp.expectedVersion && comp.aligned === false && comp.required" class="component-expected">
+                  → {{ comp.expectedVersion }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </details>
       </q-card-section>
 
       <q-separator />

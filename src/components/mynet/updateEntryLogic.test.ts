@@ -502,3 +502,54 @@ it('ignores a previous transaction while the confirmed job is queued', () => {
   expect(matchesUpgradeRequest({ ...tx, plan_id: 'other' }, payload)).toBe(false)
   expect(matchesUpgradeRequest({ phase: 'FAILED' }, payload)).toBe(false)
 })
+
+it('shows bundle baseline productVersion alongside all 6 v2 small packages and overlays pending v2 changes', () => {
+  const v2Components: ManifestComponentStatus[] = [
+    { name: 'desktop_shell', required: true, aligned: true, actual_version: '0.5.0-rc.15' },
+    { name: 'agent', required: true, aligned: true, actual_version: '0.5.0-rc.16' },
+    { name: 'embedded_gui', required: true, aligned: true, actual_version: '0.5.0-rc.15' },
+    { name: 'gnb', required: true, aligned: true, actual_version: '1.6.9' },
+    { name: 'utc', required: true, aligned: true, actual_version: '1.3.0-rc.16' },
+    { name: 'updater', required: true, aligned: true, actual_version: '1.1.1' },
+  ]
+  const view = buildUnifiedUpdateView({
+    isDesktop: true,
+    agent: {
+      ...baseAgent,
+      channel: 'beta',
+      current_version: '0.5.0-rc.16',
+      installed_product_version: '0.5.0-rc.16',
+      manifest_loaded: true,
+      manifest_aligned: true,
+      manifest_components: v2Components,
+    },
+    desktop: { ...baseDesktop, current_version: '0.5.0-rc.15' },
+    localPlan: {
+      ...pinnedPlan,
+      changes: [{ package: 'mynet-gui', from: '0.5.0-rc.15', to: '0.5.0-rc.16', restart: [] }],
+    },
+    agentTarget: '',
+    agentMessage: '',
+    desktopMessage: '',
+    checking: false,
+    installing: false,
+    now: planTime,
+  })
+
+  expect(view.productVersion).toBe('0.5.0-rc.16')
+  expect(view.components).toHaveLength(6)
+  expect(view.components.map((c) => c.name)).toEqual([
+    '桌面壳 (Desktop)',
+    '本机服务 (Agent)',
+    '嵌入页面 (GUI)',
+    '组网内核 (GNB)',
+    '加速引擎 (UTC)',
+    '升级器 (Updater)',
+  ])
+  const guiRow = view.components.find((c) => c.key === 'embedded_gui')
+  expect(guiRow?.aligned).toBe(false)
+  expect(guiRow?.expectedVersion).toBe('0.5.0-rc.16')
+  expect(guiRow?.statusText).toBe('有更新')
+  expect(view.components.find((c) => c.key === 'desktop_shell')?.statusText).toBe('最新')
+})
+
