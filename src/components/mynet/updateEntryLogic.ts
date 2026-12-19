@@ -1,3 +1,6 @@
+import gt from 'semver/functions/gt'
+import valid from 'semver/functions/valid'
+
 export interface ManifestComponentStatus {
   name: string
   required: boolean
@@ -18,6 +21,7 @@ export interface AgentUpgradeStatus {
   last_error?: string
   pending_rollback: boolean
   pinned_version?: string
+  agent_product?: string
   install_mode?: string
   installed_product_version?: string
   target_product_version?: string
@@ -137,19 +141,14 @@ function buildComponentRows(params: {
     }
   }
   const manifestList = agent?.manifest_components
-  if (Array.isArray(manifestList) && manifestList.length > 0) {
+  if (manifestList?.length || planChangesByKey.size) {
     const seenKeys = new Set<string>()
-    const rows = manifestList.map((c) => {
-      seenKeys.add(c.name)
-      const pendingChange = planChangesByKey.get(c.name)
+    const rows = (manifestList ?? []).map((c) => {
+      seenKeys.add(componentKey(c.name))
+      const pendingChange = planChangesByKey.get(componentKey(c.name))
       const actual = c.actual_version || shortDigest(c.actual_sha256) || '未检测到'
       const expected = pendingChange?.to || c.expected_version || shortDigest(c.expected_sha256) || ''
       const aligned = pendingChange ? false : c.aligned
-      const statusText = !c.required
-        ? '可选'
-        : aligned
-          ? '最新'
-          : '有更新'
       return {
         key: c.name,
         name: formatComponentLabel(c.name),
@@ -158,7 +157,7 @@ function buildComponentRows(params: {
         aligned,
         required: c.required,
         ...(c.reason ? { reason: c.reason } : {}),
-        statusText,
+        statusText: '',
       }
     })
     for (const [mappedKey, ch] of planChangesByKey.entries()) {
@@ -203,6 +202,28 @@ function buildComponentRows(params: {
   ]
 }
 
+export function componentKey(pkg: string) {
+  return V2_PACKAGE_TO_COMPONENT_KEY[pkg] || pkg
+}
+
+export function groupComponents(rows: ComponentVersionRow[]) {
+  const sections = [
+    { title: '应用与界面', keys: ['desktop_shell', 'embedded_gui', 'tray', 'luci'] },
+    { title: '核心服务', keys: ['agent', 'updater'] },
+    { title: '网络组件', keys: ['gnb', 'utc'] },
+    { title: '其他组件', keys: [] },
+  ]
+  const section = (key: string) => sections.find(s => s.keys.includes(componentKey(key))) ?? sections[3]
+  return sections.map(s => ({ title: s.title, rows: rows.filter(r => section(r.key) === s) }))
+    .filter(s => s.rows.length)
+}
+
+function newerRelease(current?: string, next?: string) {
+  const from = valid(current)
+  const to = valid(next)
+  return !!from && !!to && gt(to, from)
+}
+
 export function buildUnifiedUpdateView(params: {
   isDesktop: boolean
   agent?: AgentUpgradeStatus | undefined
@@ -214,56 +235,29 @@ export function buildUnifiedUpdateView(params: {
   desktopMessage: string
   checking: boolean
   installing: boolean
+  planError?: string
   now?: number
 }): UnifiedUpdateView {
   const { isDesktop, agent, desktop, localPlan, transaction, agentTarget, agentMessage, desktopMessage, checking, installing, now = Date.now() } = params
   const hasV2Plan = isLocalUpgradePlan(localPlan)
-  const v2Blocked = hasV2Plan && localPlan.strategy === 'blocked'
-  const v2HealthyCurrent = hasV2Plan && localPlan.health === 'healthy' && localPlan.availability === 'current' && localPlan.strategy === 'none' && !(localPlan.changes?.length)
-  const v2HasChanges = hasV2Plan && ['components', 'repair'].includes(localPlan.strategy) && Boolean(localPlan.changes?.length)
-  const v2Expired = v2HasChanges && !(Date.parse(localPlan.expires_at) > now)
-
-  const channel = resolveUpdateChannel(agent) || (hasV2Plan ? localPlan.channel : '')
-  const blocked = Boolean(agent?.pending_rollback || agent?.pinned_version || v2Blocked || v2Expired)
-  const hasAgentUpdate = Boolean(agentTarget) && !blocked
-  const hasDesktopUpdate = isDesktop && Boolean(desktop?.ready_to_restart || desktop?.installer_url) && !blocked
-
-  const manifestLoaded = Boolean(
-    agent?.manifest_loaded || (Array.isArray(agent?.manifest_components) && agent.manifest_components.length > 0)
-  )
-
-  const misalignedSet = new Set<string>()
-  if (!v2HealthyCurrent) {
-    if (v2HasChanges) {
-      for (const ch of localPlan.changes || []) {
-        if (ch.package) misalignedSet.add(ch.package)
-      }
-    } else {
-      for (const name of desktop?.misaligned_components || []) {
-        if (name) misalignedSet.add(name)
-      }
-      for (const name of agent?.misaligned_components || []) {
-        if (name) misalignedSet.add(name)
-      }
-      for (const comp of agent?.manifest_components || []) {
-        if (comp.required && !comp.aligned) {
-          misalignedSet.add(comp.name)
-        }
-      }
-    }
-  }
-  const misalignedComponents = Array.from(misalignedSet)
-
-  const manifestAligned = v2HealthyCurrent
-    ? true
-    : v2HasChanges
-      ? false
-      : desktop?.phase !== 'misaligned' &&
-        desktop?.manifest_aligned !== false &&
-        !(manifestLoaded && agent?.manifest_aligned === false) &&
-        misalignedComponents.length === 0
-
-  const hasComponentUpdates = (v2HasChanges || !manifestAligned) && !blocked
+  const v2HealthyCurrent = hasV2Plan && localPlan.health === 'healthy' && localPlan.availability === 'current' && localPlan.strategy === 'none' && !localPlan.changes?.length
+  const changes = localPlan?.changes ?? []
+  const v2Expired = hasV2Plan && ['components', 'repair'].includes(localPlan.strategy) && !(Date.parse(localPlan.expires_at) > now)
+  const channel = localPlan?.channel || resolveUpdateChannel(agent)
+  const blocked = checking || installing || !!params.planError || !!agent?.pending_rollback || !!agent?.pinned_version ||
+    localPlan?.strategy === 'blocked' || v2Expired
+  const scoped = !!localPlan?.requested_package
+  const hasAgentUpdate = !blocked && !hasV2Plan && newerRelease(agent?.current_version, agentTarget)
+  const hasDesktopUpdate = !blocked && isDesktop && !scoped && localPlan?.strategy !== 'repair' &&
+    !!desktop && !desktop.last_error && newerRelease(agent?.installed_product_version || desktop.current_version, desktop.available_version) &&
+    (desktop.ready_to_restart || (desktop.phase === 'installer_available' && !!desktop.installer_url))
+  const manifestLoaded = Boolean(agent?.manifest_loaded || agent?.manifest_components?.length)
+  const misalignedComponents = hasV2Plan ? changes.map(c => componentKey(c.package)) :
+    [...new Set([...(desktop?.misaligned_components ?? []), ...(agent?.misaligned_components ?? []),
+      ...(agent?.manifest_components ?? []).filter(c => c.required && !c.aligned).map(c => c.name)])]
+  const manifestAligned = hasV2Plan ? v2HealthyCurrent : !misalignedComponents.length &&
+    desktop?.phase !== 'misaligned' && desktop?.manifest_aligned !== false && agent?.manifest_aligned !== false
+  const hasComponentUpdates = !blocked && canConfirmLocalUpgrade(localPlan, now)
   const conflicts = hasV2Plan ? (localPlan.problems || []) : []
   const warnings = hasV2Plan ? (localPlan.warnings || []) : []
   const downloadSize = hasV2Plan ? localPlan.download_size : 0
@@ -284,115 +278,50 @@ export function buildUnifiedUpdateView(params: {
     desktopMessage,
   })
 
-  if (!isDesktop) {
-    const outdatedSummary = misalignedComponents.map(formatComponentLabel).join('、')
-    const statusMessage = checking
-      ? '正在检查更新…'
-      : v2Blocked
-        ? localUpgradeMessage(localPlan)
-        : v2Expired
-          ? '更新计划已过期，请点击重新检查。'
-          : hasComponentUpdates
-            ? `发现组件更新${outdatedSummary ? `（${outdatedSummary}）` : ''}，点击下方按钮完成更新。`
-            : v2HealthyCurrent
-              ? '当前已是最新版本'
-              : agentMessage || '当前已是最新版本'
-    const warningMessage = hasAgentUpdate
-      ? '更新将自动重启后台服务，网络连接可能短暂中断。'
-      : hasComponentUpdates
-        ? '点击后将自动更新所需组件，必要时会自动重启后台服务。'
-        : ''
-    return {
-      isDesktop: false,
-      channel,
-      productVersion,
-      hasAgentUpdate,
-      hasDesktopUpdate: false,
-      hasComponentUpdates,
-      manifestLoaded,
-      manifestAligned,
-      misalignedComponents,
-      canInstall: (hasAgentUpdate || hasComponentUpdates) && !checking && !installing && !blocked,
-      actionLabel: '立即更新',
-      statusMessage,
-      warningMessage,
-      components,
-      ...(downloadSize > 0 ? { downloadSize } : {}),
-      ...(restartServices.length ? { restartServices } : {}),
-      ...(conflicts.length ? { conflicts } : {}),
-      ...(warnings.length ? { warnings } : {}),
-      ...(transactionMessage ? { transactionMessage } : {}),
-    }
+  const canInstall = hasComponentUpdates || hasDesktopUpdate || hasAgentUpdate
+  const repair = localPlan?.strategy === 'repair'
+  const full = hasDesktopUpdate && !!desktop?.installer_url
+  for (const row of components) {
+    const change = changes.find(c => componentKey(c.package) === componentKey(row.key))
+    if (hasV2Plan) row.aligned = !change
+    if (checking || params.planError || installing) row.statusText = ''
+    else if (hasDesktopUpdate && row.key === 'desktop_shell') row.statusText = desktop?.ready_to_restart ? '待重启' : '新版本'
+    else if (change) row.statusText = !canInstall ? '待确认' : repair ? '待修复' : '有更新'
+    else if (hasV2Plan) row.statusText = scoped || !row.required || !row.version || row.version === '未检测到'
+      ? '' : v2HealthyCurrent || hasComponentUpdates ? '最新' : ''
+    else if (row.required === false) row.statusText = '可选'
+    else if (row.aligned === false) row.statusText = '需检查'
+    else if (row.aligned) row.statusText = agent?.last_result === 'up_to_date' ? '最新' : '已安装'
   }
+  let statusMessage: string
+  if (checking) statusMessage = '正在检查更新…'
+  else if (installing) statusMessage = '正在执行更新…'
+  else if (params.planError) statusMessage = params.planError
+  else if (agent?.pending_rollback) statusMessage = '上次更新仍待确认，请稍后再检查。'
+  else if (agent?.pinned_version) statusMessage = '已锁定版本，暂停更新。'
+  else if (v2Expired) statusMessage = '更新计划已过期，请重新检查。'
+  else if (hasDesktopUpdate) statusMessage = desktop?.ready_to_restart ? '更新已就绪，重启应用后生效' : '发现新发行版本 ' + desktop?.available_version
+  else if (hasComponentUpdates) statusMessage = repair ? '检测到组件异常，可以修复' : '本次可更新 ' + changes.length + ' 个组件'
+  else if (hasAgentUpdate) statusMessage = '发现新版本 ' + agentTarget
+  else if (agentMessage.startsWith('检查失败') && !hasV2Plan) statusMessage = agentMessage
+  else if (desktopMessage.startsWith('检查失败')) statusMessage = desktopMessage
+  else if (v2HealthyCurrent) statusMessage = scoped ? '所选组件已是最新版本' : '当前已是最新版本'
+  else if (hasV2Plan) statusMessage = localUpgradeMessage(localPlan)
+  else if (!manifestAligned) statusMessage = '组件与发行基线不一致，请检查安装状态。'
+  else statusMessage = agentMessage || desktopMessage || '点击重新检查以获取最新版本信息'
 
-  let statusMessage = ''
-  if (checking) {
-    statusMessage = '正在检查更新…'
-  } else if (agent?.pending_rollback) {
-    statusMessage = '上次更新仍待确认，请稍后再检查。'
-  } else if (agent?.pinned_version) {
-    statusMessage = `已锁定版本（${agent.pinned_version}），暂停更新。`
-  } else if (v2Blocked) {
-    statusMessage = localUpgradeMessage(localPlan)
-  } else if (v2Expired) {
-    statusMessage = '更新计划已过期，请点击重新检查。'
-  } else if (hasComponentUpdates) {
-    const names = misalignedComponents.map(formatComponentLabel).join('、')
-    const targetVer = desktop?.available_version || agent?.target_product_version || agentTarget
-    statusMessage = targetVer
-      ? `发现新版本 ${targetVer}${names ? `（含组件更新：${names}）` : ''}，点击下方按钮即可更新。`
-      : `发现组件更新${names ? `（${names}）` : ''}，点击下方按钮即可更新。`
-  } else if (hasAgentUpdate && hasDesktopUpdate) {
-    const ver = desktop?.available_version || agentTarget
-    statusMessage = `发现新版本 ${ver}，点击下方按钮完成更新。`
-  } else if (hasAgentUpdate) {
-    statusMessage = `发现新版本 ${agentTarget}，点击下方按钮完成更新。`
-  } else if (hasDesktopUpdate) {
-    statusMessage = `发现新版本 ${desktop?.available_version || ''}，点击下方按钮完成更新并重启。`.trim()
-  } else if (v2HealthyCurrent) {
-    statusMessage = '当前已是最新版本'
-  } else if (agentMessage.startsWith('检查失败') || desktopMessage.startsWith('检查失败')) {
-    statusMessage = agentMessage.startsWith('检查失败') ? agentMessage : desktopMessage
-  } else if (desktop?.last_error) {
-    statusMessage = desktop.last_error
-  } else if (desktopMessage || agentMessage) {
-    statusMessage = desktop?.phase === 'up_to_date' && !agentTarget
-      ? '当前已是最新版本'
-      : desktopMessage || agentMessage
-  } else {
-    statusMessage = '点击重新检查以获取最新版本信息'
-  }
-
-  let actionLabel = '立即更新'
-  if (hasDesktopUpdate && !hasAgentUpdate && !hasComponentUpdates && !desktop?.installer_url) {
-    actionLabel = '更新并重启'
-  }
-
-  const warningMessage = hasDesktopUpdate && desktop?.installer_url
-    ? '将下载并运行新版安装包，更新完成后自动重启桌面端与后台服务。'
-    : hasDesktopUpdate
-      ? '更新完成后将自动重启桌面端（若包含后台服务更新，会先重启后台服务）。'
-      : hasAgentUpdate
-        ? '更新将自动重启后台服务，网络连接可能短暂中断。'
-        : hasComponentUpdates
-          ? '将自动更新所需组件，完成后自动重启后台服务或刷新界面。'
-          : ''
-
+  const actionLabel = full ? '更新应用' : hasDesktopUpdate && !hasComponentUpdates && !hasAgentUpdate ? '重启应用'
+    : repair ? '修复组件' : changes.length > 1 && !scoped ? '全部更新' : '立即更新'
+  const warningMessage = full ? '将运行安装包，重启应用和后台服务。'
+    : hasDesktopUpdate ? '将重启桌面应用。'
+    : hasAgentUpdate ? '将重启后台服务，网络连接可能短暂中断。'
+    : hasComponentUpdates && changes.every(c => c.package === 'mynet-gui') && !restartServices.length
+      ? '完成后刷新界面，不中断组网。'
+    : hasComponentUpdates && changes.some(c => c.package === 'gnb') ? '组网连接可能短暂中断。' : ''
   return {
-    isDesktop: true,
-    channel,
-    productVersion,
-    hasAgentUpdate,
-    hasDesktopUpdate,
-    hasComponentUpdates,
-    manifestLoaded,
-    manifestAligned,
-    misalignedComponents,
-    canInstall: (hasAgentUpdate || hasDesktopUpdate || hasComponentUpdates) && !checking && !installing && !blocked,
-    actionLabel,
-    statusMessage,
-    warningMessage,
-    components,
+    isDesktop, channel, productVersion, hasAgentUpdate, hasDesktopUpdate, hasComponentUpdates,
+    manifestLoaded, manifestAligned, misalignedComponents, canInstall, actionLabel, statusMessage,
+    warningMessage, components,
     ...(downloadSize > 0 ? { downloadSize } : {}),
     ...(restartServices.length ? { restartServices } : {}),
     ...(conflicts.length ? { conflicts } : {}),
@@ -503,6 +432,7 @@ export interface LocalUpgradeRunPayload {
 }
 
 const PLAN_ID = /^[a-f0-9]{64}$/
+const PACKAGE_ID = /^[a-z0-9][a-z0-9-]{0,127}$/
 const BUILD_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{3,127}$/
 const REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 const CHANNELS = ['stable', 'beta', 'dev']
@@ -579,7 +509,7 @@ export function canConfirmLocalUpgrade(plan: LocalUpgradePlan | undefined, now =
     && ['components', 'repair'].includes(plan.strategy)
     && plan.changes?.length
     && Date.parse(plan.expires_at) > now
-    && (!plan.requested_package || BUILD_ID.test(plan.requested_package)))
+    && (!plan.requested_package || PACKAGE_ID.test(plan.requested_package)))
 }
 
 export function buildV2RunPayload(

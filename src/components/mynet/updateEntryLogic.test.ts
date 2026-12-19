@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  groupComponents,
   buildLocalUpgradeCommand,
   buildUnifiedUpdateView,
   buildV2RunPayload,
@@ -94,7 +95,7 @@ describe('UpdateEntry unified logic', () => {
     expect(view.statusMessage).toBe('当前已是最新版本')
   })
 
-  it('always provides a direct update button when any component needs update (even without agentTarget or installer_url)', () => {
+  it('does not turn legacy manifest drift into an actionable update', () => {
     const outdated = fullAlignedComponents.map((c) =>
       c.name === 'tips_kb'
         ? { ...c, aligned: false, actual_version: 'v20261210.1', reason: 'sha256 mismatch' }
@@ -124,15 +125,11 @@ describe('UpdateEntry unified logic', () => {
     })
 
     expect(view.manifestAligned).toBe(false)
-    expect(view.hasComponentUpdates).toBe(true)
+    expect(view.hasComponentUpdates).toBe(false)
     expect(view.misalignedComponents).toEqual(['tips_kb'])
-    expect(view.canInstall).toBe(true)
-    expect(view.actionLabel).toBe('立即更新')
-    expect(view.statusMessage).toContain('离线知识库 (KB)')
-    expect(view.statusMessage).not.toContain('拉齐')
-    expect(view.warningMessage).not.toContain('拉齐')
-    const kbRow = view.components.find((c) => c.key === 'tips_kb')
-    expect(kbRow?.statusText).toBe('有更新')
+    expect(view.canInstall).toBe(false)
+    expect(view.warningMessage).toBe('')
+    expect(view.components.find(c => c.key === 'tips_kb')?.statusText).toBe('需检查')
   })
 
   it('retains Agent and component update entry in Lite / browser mode', () => {
@@ -329,14 +326,13 @@ describe('Lite v2 update plan', () => {
   })
 
   it('refuses to guess platform when target metadata is missing or path is unsafe', () => {
+    const missing = { ...pinnedPlan }
+    delete missing.target_os
+    delete missing.install_mode
+    delete missing.install_root
+    delete missing.cli_path
     const unknownTarget = buildLocalUpgradeCommand(
-      {
-        ...pinnedPlan,
-        target_os: undefined,
-        install_mode: undefined,
-        install_root: undefined,
-        cli_path: undefined,
-      },
+      missing,
       'req-unknown',
       planTime,
     )
@@ -553,3 +549,48 @@ it('shows bundle baseline productVersion alongside all 6 v2 small packages and o
   expect(view.components.find((c) => c.key === 'desktop_shell')?.statusText).toBe('最新')
 })
 
+
+describe('更新中心', () => {
+  const current = { ...pinnedPlan, availability: 'current', strategy: 'none', changes: [] }
+  const input = {
+    isDesktop: true, agent: { ...baseAgent, manifest_components: fullAlignedComponents },
+    localPlan: current, checking: false, installing: false, now: planTime,
+    agentTarget: '0.5.0-rc.17', agentMessage: '', desktopMessage: '',
+  }
+  const shell = { ...baseDesktop, phase: 'installer_available', installer_url: 'https://ctl.mynet.club/d/mynet/a.pkg' }
+
+  it.each(['v0.5.0-rc.12', '0.5.0-rc.11', '0.5.0-rc.12+repack', ''])('ignores stale URL and legacy target %s', available_version => {
+    const view = buildUnifiedUpdateView({ ...input, desktop: { ...shell, available_version } })
+    expect(view.canInstall).toBe(false)
+    expect(view.statusMessage).toBe('当前已是最新版本')
+    expect(view.warningMessage).toBe('')
+  })
+
+  it('compares the installer against the installed product even when the shell was reused', () => {
+    const desktop = { ...shell, available_version: '0.5.0-rc.16' }
+    expect(buildUnifiedUpdateView({ ...input, desktop }).hasDesktopUpdate).toBe(true)
+    expect(buildUnifiedUpdateView({ ...input, desktop, agent: { ...baseAgent, installed_product_version: '0.5.0-rc.16' } }).canInstall).toBe(false)
+  })
+
+  it('does not leak old badges or actions while checking, blocked or unavailable', () => {
+    for (const state of [{ checking: true }, { planError: '检查失败' }, { localPlan: { ...pinnedPlan, strategy: 'blocked' } }]) {
+      const view = buildUnifiedUpdateView({ ...input, localPlan: pinnedPlan, ...state })
+      expect(view.canInstall).toBe(false)
+      expect(view.warningMessage).toBe('')
+      expect(view.components.some(row => row.statusText === '有更新')).toBe(false)
+    }
+  })
+
+  it('binds gnb to the selected plan and never launches the full installer for it', () => {
+    const localPlan = { ...pinnedPlan, requested_package: 'gnb', changes: [{ package: 'gnb', from: '1.6.8', to: '1.6.9' }] }
+    const view = buildUnifiedUpdateView({ ...input, localPlan, desktop: { ...shell, available_version: '0.6.0' } })
+    expect(view.canInstall).toBe(true)
+    expect(view.hasDesktopUpdate).toBe(false)
+    expect(view.hasAgentUpdate).toBe(false)
+    expect(buildV2RunPayload(localPlan, 'run-gnb', planTime)?.package).toBe('gnb')
+    expect(localUpgradeCommand(localPlan, 'run-gnb', planTime)).toContain('--package gnb')
+    const groups = groupComponents(view.components)
+    expect(groups.find(g => g.title === '网络组件')?.rows.some(r => r.key === 'gnb')).toBe(true)
+    expect(groups.flatMap(g => g.rows)).toHaveLength(view.components.length)
+  })
+})
