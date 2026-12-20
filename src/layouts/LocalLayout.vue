@@ -222,7 +222,7 @@
       <q-tooltip anchor="top middle" self="bottom middle">本机 AI 助手（自选模型 / Key）</q-tooltip>
     </q-btn>
 
-    <LocalByokAiAssistant v-model="showLocalAi" />
+    <ScopedByokAssistant v-model="showLocalAi" />
   </q-layout>
 </template>
 
@@ -238,7 +238,7 @@ import { AUTH_EXPIRED_EVENT } from '../utils/tokenManager'
 import { useAssistantDrawer } from '../services/ai/assistantSessionController'
 import MynetStatusBanner from '../components/mynet/MynetStatusBanner.vue'
 import MynetLoginDialog from '../components/mynet/MynetLoginDialog.vue'
-import LocalByokAiAssistant from '../components/ai/LocalByokAiAssistant.vue'
+import ScopedByokAssistant from '../components/ai/ScopedByokAssistant.vue'
 import ModeSwitcher from '../components/common/ModeSwitcher.vue'
 import HeaderUtilityBar from '../components/common/HeaderUtilityBar.vue'
 

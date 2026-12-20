@@ -893,7 +893,11 @@ async function tryCallLocalMcpTool(
       .map((c) => c.text as string)
     if (textParts.length === 0) return uncertain()
     const merged = textParts.join('\n')
-    const detail = redactJsonValue(safeJsonParse(merged)) as NetworkResult
+    const envelope = safeJsonParse(merged)
+    if (envelope.preview_only === true && args.confirm === true) {
+      return { isError: true, content: JSON.stringify({ error: '当前连接仅提供预览，未执行。请在设备管理页操作。' }) }
+    }
+    const detail = redactJsonValue(envelope) as NetworkResult
     if (body.result?.isError) return { isError: true, content: truncateRedacted(merged) }
     let inputForm: InteractiveInputForm | undefined
     let proposal: ActionProposalCard | undefined
@@ -1750,7 +1754,15 @@ export async function previewByoTool(name: string, raw: string): Promise<ToolExe
       content: '{"pending":true}',
       proposal: {
         id: makeProposalId(), kind: 'byo_local_change', title: LOCAL_AI_TOOL_LABELS[resolvedName] || resolved.action.title_zh || resolvedName,
-        summary: '仅在当前本机执行，请核对目标和参数。', impact: '可能更改本机配置、文件或中断当前服务。',
+        summary: '仅在当前本机执行，请核对目标和参数。', impact: ({
+          run_upgrade: '更新所选组件，相关服务可能短暂重启。',
+          set_local_acceleration: '更改本机加速设置，后续连接将使用新策略。',
+          set_local_utc_relay: '更改本机中继开关，可能影响正在使用中继的连接。',
+          set_upgrade_config: '保存更新偏好，后续检查将使用新设置。',
+          mynet_write_share_file: '写入指定的共享文件，其他共享用户可看到变更。',
+          set_gateway_proxy: '应用网关分流设置，后续连接将使用新策略。',
+          mynet_manage_exit_domains: '更新域名列表，影响匹配域名的出口选择。',
+        } as Record<string, string>)[resolvedName] || '执行所选修复，相关服务可能短暂重启。',
         riskLevel: 'danger', mutating: true, status: 'pending',
         paramsPreview: [{ label: '目标', value: '当前本机' }, { label: '参数', value: truncateRedacted(args) }],
         payload: { name: resolvedName, args, action_id: resolved.action.action_id },
@@ -1770,7 +1782,7 @@ export async function confirmByoChange(card: ActionProposalCard, confirmed: bool
   const resolved = typeof name === 'string' && args && typeof args === 'object' && !Array.isArray(args)
     ? resolveLegacyToolAction(name, args as Record<string, unknown>)
     : null
-  if (!confirmed || card.kind !== 'byo_local_change' || typeof name !== 'string' || !resolved || !resolved.isMutating ||
+  if (confirmed !== true || card.kind !== 'byo_local_change' || typeof name !== 'string' || !resolved || !resolved.isMutating ||
       (card.payload.action_id !== undefined && card.payload.action_id !== resolved.action.action_id) ||
       (resolved.toolName === 'cancel_task' || !directWrites.has(resolved.toolName) && !networkWrites.has(resolved.toolName) && resolved.toolName !== 'apply_network_tuning' && resolved.toolName !== 'mynet_manage_exit_domains') || !args || typeof args !== 'object') {
     throw new Error('本机操作未确认或无效')

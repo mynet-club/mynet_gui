@@ -9,7 +9,7 @@
  */
 import { api } from '../api'
 import { LocalApiError, localApi, localHttp } from '../local/localApi'
-import { runRepairAction } from '../local/repairActions'
+import { runRepairAction, type RepairAction } from '../local/repairActions'
 import { ACTION_REGISTRY, resolveProposalKindAction } from './actionRegistry'
 
 export type ActionProposalKind =
@@ -244,7 +244,7 @@ export function extractProposalFromToolResult(result: unknown): ActionProposalCa
     impact,
     paramsPreview,
     payload,
-    mutating: raw.mutating !== false,
+    mutating: true,
     status: 'pending',
   }
 }
@@ -256,7 +256,7 @@ export async function executeActionProposal(
   proposal: ActionProposalCard,
   confirmed: boolean,
 ): Promise<string> {
-  if (proposal.mutating && !confirmed) {
+  if (confirmed !== true) {
     throw new Error('写操作必须先勾选确认后才能执行')
   }
   const actionDef = resolveProposalKindAction(proposal.kind)
@@ -318,6 +318,7 @@ export async function executeActionProposal(
         throw new Error(body.error.message || '远程操作失败')
       }
       const text = (body?.result?.content ?? []).map((c) => c.text ?? '').join('\n').trim()
+      rejectPreviewOnly(text)
       if (body?.result?.isError) {
         let msg = text
         try {
@@ -393,6 +394,7 @@ export async function executeActionProposal(
         throw new Error(body.error.message || '执行失败')
       }
       const text = (body?.result?.content ?? []).map((c) => c.text ?? '').join('\n').trim()
+      rejectPreviewOnly(text)
       if (body?.result?.isError) {
         try {
           const parsed = JSON.parse(text) as { error?: string }
@@ -687,5 +689,22 @@ export async function executeActionProposal(
       await api.delete(`/utc/personal-relays/${encodeURIComponent(String(edgeId))}`)
       return `已撤销并下线个人 UTC 加密中转 Edge #${edgeId}。`
     }
+  }
+}
+
+function rejectPreviewOnly(text: string): void {
+  let result
+  try { result = JSON.parse(text) } catch { return }
+  if (result?.preview_only === true || result?.dry_run === true) {
+    throw new Error('当前连接仅提供预览，未执行。请在设备管理页操作。')
+  }
+}
+
+export function repairProposal(action: RepairAction): ActionProposalCard {
+  return {
+    id: action.id + '-' + Date.now(), kind: 'local_repair', title: action.title, summary: action.description,
+    impact: action.impact, mutating: action.mutating, status: 'pending',
+    paramsPreview: [{ label: '本机命令', value: 'mynet ' + action.argv.join(' ') }],
+    payload: { action_id: action.id },
   }
 }

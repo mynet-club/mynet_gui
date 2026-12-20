@@ -4,7 +4,7 @@
       <q-toolbar class="ai-toolbar">
         <q-icon name="smart_toy" size="22px" class="q-mr-sm" />
         <div class="column ai-title-col">
-          <div class="text-subtitle1 ellipsis">本机 AI 助手</div>
+          <div class="text-subtitle1 ellipsis">MyNet 助手</div>
           <div class="text-caption subtitle-text ellipsis">
             {{ activeModelBadge }}
           </div>
@@ -38,6 +38,7 @@
         <q-btn flat round dense icon="close" aria-label="关闭" @click="open = false" />
       </q-toolbar>
 
+      <slot />
       <q-separator />
 
       <q-banner v-if="!isConfigured" dense class="bg-warning text-dark">
@@ -104,9 +105,9 @@
         :busy="streaming || executingProposal"
         :send-cooldown="sendCooldown"
         :can-send-quick="isConfigured"
-        empty-title="本机智能排障与配置助手"
-        empty-hint="支持按需调用本机检查、对端一致性、脱敏日志与云端拓扑工具；所有写操作均以结构化确认卡片呈现，经你点击确认后才会执行。"
-        :quick-questions="quickQuestions"
+        empty-title="MyNet 智能助手"
+        empty-hint="请先核对上方会话目标。切换设备后，原会话的待确认操作将取消。"
+        :quick-questions="target && target !== 'local' ? [] : quickQuestions"
         :copied-message-index="copiedMessageIndex"
         :is-near-bottom="isNearBottom"
         show-user-copy
@@ -212,40 +213,6 @@
     </q-card>
   </q-dialog>
 
-  <!-- 旧 [[action:id]] 本机修复动作确认卡片 -->
-  <q-dialog v-model="repairOpen">
-    <q-card style="min-width: 420px; max-width: 92vw">
-      <q-card-section class="text-subtitle1">{{ repairTarget?.title }}</q-card-section>
-      <q-card-section class="q-pt-none">
-        <div class="text-caption text-grey-7 q-mb-sm">{{ repairTarget?.description }}</div>
-        <div class="mono text-caption command-preview q-mb-sm">mynet {{ repairTarget?.argv.join(' ') }}</div>
-        <div class="text-body2 q-mb-sm">影响：{{ repairTarget?.impact }}</div>
-        <q-checkbox
-          v-if="repairTarget?.mutating"
-          v-model="repairAcknowledged"
-          dense
-          label="我已了解影响，并确认现在执行"
-        />
-        <div v-if="repairResult" class="q-mt-sm">
-          <div class="text-caption text-grey-7">执行结果</div>
-          <pre class="raw mono compact">{{ repairResult }}</pre>
-        </div>
-        <div v-if="repairError" class="text-negative text-caption q-mt-sm">{{ repairError }}</div>
-      </q-card-section>
-      <q-card-actions align="right">
-        <q-btn flat label="取消" v-close-popup :disable="repairRunning" />
-        <q-btn
-          unelevated
-          :color="repairTarget?.mutating ? 'warning' : 'primary'"
-          :label="repairRunning ? '执行中…' : '确认执行'"
-          :loading="repairRunning"
-          :disable="repairTarget?.mutating ? !repairAcknowledged : false"
-          @click="confirmRepair"
-        />
-      </q-card-actions>
-    </q-card>
-  </q-dialog>
-
   <!-- 独立 BYO 模型配置弹窗 -->
   <ByokConfigDialog v-model="configDialogOpen" @saved="syncByokState" />
 </template>
@@ -274,20 +241,19 @@ import AssistantMessageList from './AssistantMessageList.vue'
 import AssistantComposer from './AssistantComposer.vue'
 import NetworkReportCard from './NetworkReportCard.vue'
 import InteractiveQuestionsCard from './InteractiveQuestionsCard.vue'
-import { LocalApiError } from '../../services/local/localApi'
+import { repairProposal } from '../../services/ai/actionProposals'
 import {
   REPAIR_ACTIONS,
   getRepairAction,
-  runRepairAction,
-  type RepairAction,
 } from '../../services/local/repairActions'
 
 const NEAR_BOTTOM_PX = 80
 
 const props = defineProps<{
   modelValue: boolean
-  uiMode?: AssistantUiMode
+  uiMode?: AssistantUiMode | undefined
   sessionKey?: string
+  target?: import('../../services/ai/assistantScope').AssistantTarget
 }>()
 
 const emit = defineEmits<{
@@ -298,7 +264,7 @@ const $q = useQuasar()
 const route = useRoute()
 const router = useRouter()
 
-const session = useByokAssistantController(props.sessionKey || 'byo')
+const session = useByokAssistantController(props.sessionKey || 'byo', props.target)
 
 const {
   messages,
@@ -323,7 +289,6 @@ const {
   canSend,
   syncByokState,
   onSyncKb,
-  refreshLocalSnapshot,
   reset,
   askQuick,
   pushCommonActionsMessage,
@@ -459,6 +424,7 @@ function canCopyAssistant(message: AssistantUiMessage): boolean {
 }
 
 function messageActionIds(message: AssistantUiMessage): string[] {
+  if (props.target && props.target !== 'local') return []
   return message.role === 'assistant' && !message.pending && !message.proposals?.length && !message.inputForms?.length
     ? extractActionIds(message.content, knownActionIds)
     : []
@@ -484,43 +450,13 @@ function onInputEnter(): void {
   send().catch(() => undefined)
 }
 
-// ── 旧 [[action:id]] 本机修复动作确认卡片 ──
-const repairOpen = ref(false)
-const repairRunning = ref(false)
-const repairAcknowledged = ref(false)
-const repairTarget = ref<RepairAction | null>(null)
-const repairResult = ref('')
-const repairError = ref('')
-
 function openRepairById(id: string): void {
+  if ((props.target && props.target !== 'local') || streaming.value || executingProposal.value) return
   const action = getRepairAction(id)
   if (!action) return
-  repairTarget.value = action
-  repairAcknowledged.value = false
-  repairResult.value = ''
-  repairError.value = ''
-  repairOpen.value = true
-}
-
-async function confirmRepair(): Promise<void> {
-  const action = repairTarget.value
-  if (!action) return
-  repairRunning.value = true
-  repairError.value = ''
-  repairResult.value = ''
-  try {
-    const result = await runRepairAction(action.id, {
-      confirmed: action.mutating ? repairAcknowledged.value : true,
-    })
-    repairResult.value = ((result.stdout || '') + (result.stderr ? `\n${result.stderr}` : '')).trim() || '执行完成'
-    await refreshLocalSnapshot(true)
-  } catch (e) {
-    repairError.value = e instanceof LocalApiError
-      ? (e.stdout || e.stderr || e.message)
-      : (e as Error).message
-  } finally {
-    repairRunning.value = false
-  }
+  session.retireDecisions()
+  messages.value.push({ role: 'assistant', content: '请核对本机操作。', proposals: [repairProposal(action)] })
+  scrollToBottom(true)
 }
 
 const unbindView = session.bindView({

@@ -284,7 +284,7 @@
       <q-tooltip anchor="top middle" self="bottom middle">{{ $t('ai.title') }}</q-tooltip>
     </q-btn>
 
-    <UserAiAssistant v-model="showAi" />
+    <UserAiAssistant :key="JSON.stringify([currentTenant?.tenant_id, user?.user_id])" v-model="showAi" />
   </q-layout>
 </template>
 

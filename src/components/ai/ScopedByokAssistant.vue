@@ -1,0 +1,63 @@
+<template>
+  <LocalByokAiAssistant :key="key" :session-key="key" :target="target" :model-value="modelValue"
+    :ui-mode="uiMode" @update:model-value="emit('update:modelValue', $event)">
+    <q-select v-model="target" :options="options" dense outlined emit-value map-options
+      class="q-mx-sm q-my-xs" label="当前会话" @popup-show="refresh" />
+  </LocalByokAiAssistant>
+</template>
+
+<script lang="ts">
+import { ref } from 'vue'
+import type { AssistantTarget } from '../../services/ai/assistantScope'
+// 两种布局共享当前选择，不跨登录身份沿用。
+const target = ref<AssistantTarget>('local')
+const localId = ref('')
+const nodes = ref<Awaited<ReturnType<typeof listCloudNodes>>>([])
+let owner = ''
+let request = 0
+</script>
+
+<script setup lang="ts">
+import { computed, watch } from 'vue'
+import LocalByokAiAssistant from './LocalByokAiAssistant.vue'
+import { useAuthStore } from '../../stores/auth'
+import { listCloudNodes, localGatewayApi } from '../../services/local/localApi'
+import { scopeKey } from '../../services/ai/assistantScope'
+import { leaveByokSession } from '../../services/ai/assistantSessionController'
+import type { AssistantUiMode } from '../../services/ai/liteNavigation'
+
+const props = defineProps<{ modelValue: boolean; uiMode?: AssistantUiMode }>()
+const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
+const auth = useAuthStore()
+const tenant = computed(() => auth.currentTenant?.tenant_id ?? auth.user?.tenant_id)
+const identity = computed(() => JSON.stringify([tenant.value, auth.user?.user_id]))
+const key = computed(() => scopeKey(tenant.value, auth.user?.user_id, localId.value, target.value))
+watch(key, (_, previous) => leaveByokSession(previous), { flush: 'sync' })
+watch(identity, id => {
+  if (id === owner) return
+  owner = id
+  request++
+  nodes.value = []
+  target.value = 'local'
+}, { immediate: true, flush: 'sync' })
+
+const options = computed(() => [
+  { label: '本机', value: 'local' },
+  ...nodes.value.filter(n => n.node_id && String(n.node_id) !== localId.value).map(n => ({
+    label: (n.node_name || n.name || '设备') + ' · ' + n.node_id, value: 'node:' + n.node_id,
+  })),
+  { label: '全网诊断（只读）', value: 'network' },
+  { label: '使用帮助', value: 'help' },
+])
+async function refresh() {
+  const id = ++request
+  const status = await localGatewayApi.getNodeStatus().catch(() => null)
+  if (id !== request) return
+  if (status?.node_id) localId.value = String(status.node_id)
+  const list = await listCloudNodes().catch(() => null)
+  if (id !== request || !list) return
+  nodes.value = list
+  if (!options.value.some(o => o.value === target.value)) target.value = 'local'
+}
+watch(() => props.modelValue, open => { if (open) return refresh() }, { immediate: true })
+</script>

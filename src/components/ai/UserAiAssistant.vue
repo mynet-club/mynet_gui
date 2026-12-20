@@ -66,6 +66,7 @@
         @toggle-traces="toggleTraces"
         @markdown-click="onMarkdownClick"
         @execute-proposal="onExecuteProposal"
+        @cancel-proposal="card => { if (card.status === 'pending') card.status = 'cancelled' }"
         @action-click="id => emit('action-request', id)"
         @suggestion-click="onSuggestionClick"
         @copy-message="copyFullMessage"

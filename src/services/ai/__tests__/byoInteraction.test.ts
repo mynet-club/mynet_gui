@@ -3,7 +3,7 @@ import { localHttp } from '../../local/localApi'
 import { discoverByoTools, previewByoTool, toolFailed } from '../localToolBridge'
 import Assistant from '../../../components/ai/LocalByokAiAssistant.vue'
 import { streamByokChat } from '../byokChat'
-import { resetAssistantSessionControllers } from '../assistantSessionController'
+import { leaveByokSession, useByokAssistantController, resetAssistantSessionControllers } from '../assistantSessionController'
 
 vi.mock('vue', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -145,6 +145,10 @@ describe('BYO turn isolation', () => {
     cancelled.status = 'cancelled'
     await vm.onExecuteProposal(cancelled, true)
     const card = (await previewByoTool('run_upgrade', '{"confirm":true}')).proposal!
+    expect(post).not.toHaveBeenCalled()
+    await vm.onExecuteProposal(card, true) // 其他会话的卡
+    vm.messages.value.push({ role: 'assistant', content: '', proposals: [card] })
+    await vm.onExecuteProposal(card, false)
     expect(post).not.toHaveBeenCalled()
     const submit = vm.onExecuteProposal(card, true)
     await vm.onExecuteProposal(card, true)
@@ -295,4 +299,25 @@ describe('BYO network workflows', () => {
     expect(vm.error.value).toContain('纯对话')
     expect(vm.messages.value.at(-1).content).toBe('only text')
   })
+})
+
+it('retires pending cards on device change and keeps the original draft', async () => {
+  const a = useByokAssistantController('A', 'node:42')
+  a.draft.value = '未发送'
+  const card = (await previewByoTool('run_upgrade', '{}')).proposal!
+  a.messages.value.push({ role: 'assistant', content: '', proposals: [card] })
+  leaveByokSession('A')
+  expect(card.status).toBe('cancelled')
+  expect(useByokAssistantController('B', 'node:43').draft.value).toBe('')
+  expect(useByokAssistantController('A', 'node:42').draft.value).toBe('未发送')
+})
+
+it('never reports preview-only MCP as successful execution', async () => {
+  const vm = setupTurn()
+  vi.spyOn(localHttp, 'post').mockResolvedValueOnce(receipt({ dry_run: true, preview_only: true, confirmation_required: true }))
+  const card = (await previewByoTool('run_upgrade', '{}')).proposal!
+  vm.messages.value.push({ role: 'assistant', content: '', proposals: [card] })
+  await vm.onExecuteProposal(card, true)
+  expect(card.status).toBe('error')
+  expect(card.errorText).toContain('未执行')
 })

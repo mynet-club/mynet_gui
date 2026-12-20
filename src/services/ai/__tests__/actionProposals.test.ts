@@ -40,7 +40,7 @@ describe('actionProposals', () => {
         impact: '将建立可达路由',
         paramsPreview: [{ label: '申请单号', value: '9001' }],
         payload: { request_id: '9001', response_message: '同意' },
-        mutating: true,
+        mutating: false, // 模型不能把写入标为免确认
         status: 'pending',
       },
     })
@@ -59,7 +59,7 @@ describe('actionProposals', () => {
       impact: 'test',
       paramsPreview: [],
       payload: { request_id: '9001' },
-      mutating: true,
+      mutating: false, // 模型不能把写入标为免确认
       status: 'pending',
     }
 

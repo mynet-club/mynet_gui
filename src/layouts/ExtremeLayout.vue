@@ -61,7 +61,7 @@
       <q-tooltip anchor="top middle" self="bottom middle">本机 AI 助手（自选模型 / Key）</q-tooltip>
     </q-btn>
 
-    <LocalByokAiAssistant v-model="showLocalAi" ui-mode="lite" />
+    <ScopedByokAssistant v-model="showLocalAi" ui-mode="lite" />
   </div>
 </template>
 
@@ -72,7 +72,7 @@ import { useRouter } from 'vue-router'
 import { isLocalMode } from '../config/localMode'
 import { useAuthStore } from '../stores/auth'
 import { useAssistantDrawer } from '../services/ai/assistantSessionController'
-import LocalByokAiAssistant from '../components/ai/LocalByokAiAssistant.vue'
+import ScopedByokAssistant from '../components/ai/ScopedByokAssistant.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()

@@ -1,3 +1,4 @@
+import { allowsTool, scopedArgs, type AssistantTarget } from './assistantScope'
 import { computed, reactive, ref, type Ref } from 'vue'
 import {
   BYOK_UPDATED_EVENT,
@@ -276,8 +277,22 @@ const detachedView: AssistantViewHooks = {
   pushRoute: () => undefined,
 }
 
-export function createByokAssistantController() {
-  const base = createBaseAssistantSession(loadByokHistory())
+function canConfirm(base: BaseAssistantSession, card: ActionProposalCard, confirmed: boolean): boolean {
+  return confirmed === true && !base.executingProposal.value && !base.streaming.value &&
+    card.status === 'pending' && base.messages.value.some(m => m.proposals?.includes(card))
+}
+
+export function createByokAssistantController(scope = '', target: AssistantTarget = 'local') {
+  const taskKey = ACTIVE_TASKS_KEY + scope
+  async function preview(name: string, raw: string) {
+    const result = await previewByoTool(name, scope ? scopedArgs(target, name, raw) : raw)
+    if (target.startsWith('node:') && result.proposal) {
+      const node = result.proposal.paramsPreview.find(row => row.label === '节点')?.value
+      if (!node || node !== target.slice(5)) throw new Error('预览中的节点与当前设备不一致，请切换会话后重新预览。')
+    }
+    return result
+  }
+  const base = createBaseAssistantSession(loadByokHistory(scope))
   const form = reactive<ByokConfig>({ ...loadByokConfig() })
   const usage = ref<ByokTokenUsage>(loadByokTokenUsage())
   const localSnapshot = ref('')
@@ -404,10 +419,12 @@ export function createByokAssistantController() {
       base.messages.value
         .filter((m) => !m.pending && m.content.trim() !== '')
         .map((m) => ({ role: m.role, content: m.displayContent ?? m.content })),
+      scope,
     )
   }
 
   function rememberTools(tools: readonly ByokToolDefinition[]): void {
+    if (scope) tools = tools.filter(t => allowsTool(target, t.function.name))
     capabilities.value = new Set(tools.map((t) => t.function.name))
     activeSchemas = new Map(tools.map((t) => [t.function.name, t.function.parameters]))
   }
@@ -419,7 +436,7 @@ export function createByokAssistantController() {
     if (data.state === 'running' || data.state === 'cancelling') taskIDs.add(id)
     else taskIDs.delete(id)
     try {
-      sessionStorage.setItem(ACTIVE_TASKS_KEY, JSON.stringify([...taskIDs]))
+      sessionStorage.setItem(taskKey, JSON.stringify([...taskIDs]))
     } catch {
       /* storage disabled */
     }
@@ -428,7 +445,7 @@ export function createByokAssistantController() {
 
   function recoverTasks(): void {
     try {
-      for (const id of JSON.parse(sessionStorage.getItem(ACTIVE_TASKS_KEY) || '[]')) {
+      for (const id of JSON.parse(sessionStorage.getItem(taskKey) || '[]')) {
         if (
           typeof id !== 'string' ||
           !/^[a-f0-9]{32}$/.test(id) ||
@@ -476,7 +493,7 @@ export function createByokAssistantController() {
         const history = await networkRead('get_network_history', { limit: 10 })
         const notice = history.items?.find((row) => row.notice)
         if (notice && !current.signal.aborted) {
-          const key = 'mynet.byo.notice.v1'
+          const key = 'mynet.byo.notice.v1' + scope
           if (localStorage.getItem(key) !== notice.at) {
             notify({ type: 'warning', message: String(notice.notice) })
             localStorage.setItem(key, notice.at)
@@ -492,6 +509,11 @@ export function createByokAssistantController() {
 
   async function refreshLocalSnapshot(force = false): Promise<void> {
     const now = Date.now()
+    if (target !== 'local') {
+      localSnapshot.value = target === 'help' ? '仅解答使用问题，不操作设备。' :
+        target === 'network' ? '全网只读诊断。' : '仅管理节点 ID ' + target.slice(5)
+      return
+    }
     if (!force && snapshotInFlight) return snapshotInFlight
     if (!force && localSnapshot.value && snapshotFreshAt > 0 && now - snapshotFreshAt < RESOURCE_FRESH_TTL_MS) {
       return
@@ -601,7 +623,7 @@ export function createByokAssistantController() {
     for (const timer of verifyTimers) clearTimeout(timer)
     verifyTimers.clear()
     base.resetBaseUiState()
-    clearByokHistory()
+    clearByokHistory(scope)
   }
 
   function askQuick(question: string, displayContent?: string, isSystemNotice = false): void {
@@ -778,7 +800,7 @@ export function createByokAssistantController() {
     triggerScroll(true)
     try {
       raw = toolArgs(name, raw)
-      const result = await previewByoTool(name, raw)
+      const result = await preview(name, raw)
       turn.signal.throwIfAborted()
       showReport(reply, name, raw, result)
       finishInteraction(reply, result)
@@ -838,7 +860,7 @@ export function createByokAssistantController() {
     base.error.value = ''
     controller?.abort()
     const upgradeIntent = /升级|upgrade|更新到最新|update.+latest/i.test(question)
-    const remoteIntent = /远端|远程|remote|(?:\d{1,3}\.){3}\d{1,3}/i.test(question)
+    const remoteIntent = target.startsWith('node:') || /远端|远程|remote|(?:\d{1,3}\.){3}\d{1,3}/i.test(question)
     base.retireDecisions()
     const turn = new AbortController()
     controller = turn
@@ -926,6 +948,7 @@ export function createByokAssistantController() {
         return
       }
       const tools = available.filter(({ function: { name } }) => {
+        if (scope && !allowsTool(target, name)) return false
         if (!upgradeIntent) return true
         if (remoteIntent) {
           return ['remote_upgrade', 'get_remote_install_plan', 'verify_operation', 'get_network_topology', 'remote_check_health'].includes(name)
@@ -1017,7 +1040,7 @@ export function createByokAssistantController() {
             const { name } = tc.function
             const raw = toolArgs(name, tc.function.arguments, question)
             if (!tools.some((t) => t.function.name === name)) throw new Error('当前版本不支持此工具')
-            const execRes = await previewByoTool(name, raw)
+            const execRes = await preview(name, raw)
             turn.signal.throwIfAborted()
             trace.state = toolFailed(execRes) ? 'error' : 'done'
             showReport(reply, name, raw, execRes)
@@ -1165,7 +1188,7 @@ export function createByokAssistantController() {
   }
 
   async function onExecuteProposal(card: ActionProposalCard, confirmed: boolean): Promise<void> {
-    if (base.executingProposal.value || base.streaming.value || card.status !== 'pending') return
+    if (!canConfirm(base, card, confirmed)) return
     base.executingProposal.value = true
     card.status = 'running'
     card.errorText = ''
@@ -1400,6 +1423,7 @@ export function createCloudAssistantController() {
     const turn = new AbortController()
     controller = turn
 
+    base.retireDecisions()
     base.messages.value.push({ role: 'user', content: question })
     base.draft.value = ''
 
@@ -1552,6 +1576,8 @@ export function createCloudAssistantController() {
   }
 
   async function onExecuteProposal(card: ActionProposalCard, confirmed: boolean): Promise<void> {
+    if (!canConfirm(base, card, confirmed)) return
+    base.executingProposal.value = true
     card.status = 'running'
     card.errorText = ''
     card.resultText = ''
@@ -1561,10 +1587,13 @@ export function createCloudAssistantController() {
     } catch (e) {
       card.status = 'error'
       card.errorText = (e as Error).message || '执行失败'
+    } finally {
+      base.executingProposal.value = false
     }
   }
 
   function destroy(): void {
+    base.retireDecisions()
     controller?.abort()
     controller = null
     base.clearTimers()
@@ -1594,13 +1623,20 @@ export type CloudAssistantController = ReturnType<typeof createCloudAssistantCon
 const byokControllers = new Map<string, ByokAssistantController>()
 const cloudControllers = new Map<string, CloudAssistantController>()
 
-export function useByokAssistantController(sessionKey = 'byo'): ByokAssistantController {
+export function useByokAssistantController(sessionKey = 'byo', target: AssistantTarget = 'local'): ByokAssistantController {
   let instance = byokControllers.get(sessionKey)
   if (!instance) {
-    instance = createByokAssistantController()
+    instance = createByokAssistantController(sessionKey === 'byo' ? '' : sessionKey, target)
     byokControllers.set(sessionKey, instance)
   }
   return instance
+}
+
+export function leaveByokSession(key: string) {
+  const session = byokControllers.get(key)
+  session?.stop()
+  session?.retireDecisions()
+  session?.onDrawerVisibilityChange(false)
 }
 
 export function useCloudAssistantController(sessionKey = 'cloud'): CloudAssistantController {
