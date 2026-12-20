@@ -1,0 +1,287 @@
+/**
+ * 本机零模型快捷助手（AS10 / AS11 / AS12）。
+ *
+ * 无需任何大模型、API Key 或外网，即可完成：
+ * - 本机状态/健康检查
+ * - DNS 加速开关（生成可信预览卡）
+ * - DNS 加速域名批量添加/删除（解析、去重、校验、差异预览、一次确认）
+ * - GNB/组件独立检查与升级预览（复用现有升级体系）
+ * - 本地知识库离线帮助检索
+ */
+
+import type { ActionProposalCard } from './actionProposals'
+import type { AssistantTarget } from './assistantScope'
+import { searchCachedKb } from './publicKbSync'
+import { previewTrustedOperation } from './trustedExecution'
+import { localGatewayApi } from '../local/localApi'
+
+export type QuickActionKind =
+  | 'local_status'
+  | 'dns_toggle'
+  | 'dns_domains_batch'
+  | 'upgrade_check'
+  | 'kb_help'
+  | 'unknown'
+
+export interface ParsedQuickAction {
+  kind: QuickActionKind
+  enable?: boolean
+  domainOp?: 'add' | 'remove'
+  domains?: string[]
+  invalidTokens?: string[]
+  component?: 'gnb' | 'all'
+  query?: string
+}
+
+export interface QuickActionResult {
+  text: string
+  proposal?: ActionProposalCard
+}
+
+const DOMAIN_PATTERN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i
+
+/** 解析逗号、空格、换行、分号或顿号分隔的域名列表，返回去重合法列表与无效项。 */
+export function parseBatchDomains(raw: string): { valid: string[]; invalid: string[] } {
+  const cleaned = raw
+    .replace(/^(?:批量)?(?:添加|新增|加入|删除|移除|去掉|取消)?(?:加速|DNS|dns)?域名[：:\s]*/i, '')
+    .trim()
+  if (!cleaned) return { valid: [], invalid: [] }
+
+  const tokens = cleaned
+    .split(/[\s,，;；、\n\r]+/)
+    .map((t) => t.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^\*\./, ''))
+    .filter(Boolean)
+
+  const seen = new Set<string>()
+  const valid: string[] = []
+  const invalid: string[] = []
+
+  for (const token of tokens) {
+    if (seen.has(token)) continue
+    seen.add(token)
+    if (DOMAIN_PATTERN.test(token)) {
+      valid.push(token)
+    } else if (!/^(?:把|将|这几个|这些|以下|帮我|请|给|到|从|列表|中|里)$/.test(token)) {
+      invalid.push(token)
+    }
+  }
+  return { valid, invalid }
+}
+
+export function parseQuickAction(input: string): ParsedQuickAction {
+  const text = input.trim()
+  if (!text) return { kind: 'unknown', query: '' }
+
+  // 1. 批量域名增删（AS11）
+  const isRemoveDomain = /(?:删除|移除|去掉|取消).*(?:域名|domain)/i.test(text)
+  const isAddDomain = /(?:添加|新增|加入|增加).*(?:域名|domain)/i.test(text)
+  if (isRemoveDomain || isAddDomain) {
+    const { valid, invalid } = parseBatchDomains(text)
+    if (valid.length > 0 || invalid.length > 0) {
+      return {
+        kind: 'dns_domains_batch',
+        domainOp: isRemoveDomain ? 'remove' : 'add',
+        domains: valid,
+        invalidTokens: invalid,
+      }
+    }
+  }
+
+  // 2. DNS 加速开关（AS10）
+  if (/(?:关闭|停用|禁用|关掉).*(?:dns|加速|出口)/i.test(text)) {
+    return { kind: 'dns_toggle', enable: false }
+  }
+  if (/(?:开启|启用|打开).*(?:dns|加速|出口)/i.test(text)) {
+    return { kind: 'dns_toggle', enable: true }
+  }
+
+  // 3. 升级检查 / GNB 独立升级（AS12）
+  if (/(?:升级|更新|检查版本|检查更新).*(?:gnb|组件|本机|客户端|agent)?/i.test(text)) {
+    return {
+      kind: 'upgrade_check',
+      component: /gnb/i.test(text) ? 'gnb' : 'all',
+    }
+  }
+
+  // 4. 本机状态 / 健康检查（AS10）
+  if (/(?:检查本机|本机状态|健康检查|节点状态|查看状态|状态如何)/i.test(text)) {
+    return { kind: 'local_status' }
+  }
+
+  // 5. 本地知识库帮助检索（AS10 / AS13）
+  return { kind: 'kb_help', query: text }
+}
+
+export async function runQuickAction(
+  input: string,
+  target: AssistantTarget = 'local',
+): Promise<QuickActionResult> {
+  const parsed = parseQuickAction(input)
+
+  if (parsed.kind === 'kb_help' || target === 'help') {
+    const hits = searchCachedKb(parsed.query || input, 3)
+    if (hits.length === 0) {
+      return {
+        text: '当前在「本机快捷」模式下未在本地帮助库找到直接匹配。你可以直接点击上方快捷按钮（检查本机、开关 DNS 加速、批量管理域名、检查 GNB 更新），或切换到「官方云端 / 自带模型」进行自然语言对话。',
+      }
+    }
+    const lines = hits.map(
+      (hit, idx) => `${idx + 1}. **${hit.title}**${hit.heading ? `（${hit.heading}）` : ''}\n${hit.snippet.slice(0, 220)}`,
+    )
+    return {
+      text: `已从本地帮助库找到以下参考（未调用大模型）：\n\n${lines.join('\n\n')}`,
+    }
+  }
+
+  if (target !== 'local' && (parsed.kind === 'dns_toggle' || parsed.kind === 'dns_domains_batch' || parsed.kind === 'upgrade_check')) {
+    return {
+      text: '当前会话不是「本机」，快捷修改操作仅针对本机生效。请切换到「本机」会话后再试。',
+    }
+  }
+
+  if (parsed.kind === 'local_status') {
+    const [nodeStatus, statusObj] = await Promise.all([
+      localGatewayApi.getNodeStatus().catch(() => ({} as Record<string, unknown>)),
+      localGatewayApi.getStatus().catch(() => ({} as Record<string, unknown>)),
+    ])
+    const nodeName = String(nodeStatus.node_name || statusObj.node_name || '本机节点')
+    const state = String(nodeStatus.state || statusObj.state || 'unknown')
+    const vip = String(nodeStatus.virtual_ip || statusObj.virtual_ip || '未分配')
+    const accel = statusObj.exit_accel_enabled ?? statusObj.dns_accel_enabled
+    const accelText = accel === true ? '已开启' : accel === false ? '未开启' : '未知'
+    return {
+      text: `**本机状态检查完成**\n- 节点：${nodeName}\n- 运行状态：${state}\n- 虚拟 IP：${vip}\n- DNS 加速：${accelText}`,
+    }
+  }
+
+  if (parsed.kind === 'dns_toggle') {
+    const enable = Boolean(parsed.enable)
+    const preview = await previewTrustedOperation('local.accel.toggle', { enabled: enable })
+    const title = enable ? '开启 DNS 加速' : '关闭 DNS 加速'
+    const summary =
+      preview.summary ||
+      (enable
+        ? '开启后，已配置的加速域名将通过加速通道解析。'
+        : '关闭后，已配置的加速域名将使用正常 DNS 解析。现有域名列表会保留。')
+    return {
+      text: '已生成操作预览，请核对后点击确认。',
+      proposal: {
+        id: `quick-dns-toggle-${Date.now()}`,
+        kind: 'byo_local_change',
+        title,
+        summary,
+        impact: preview.impact || summary,
+        mutating: true,
+        riskLevel: 'normal',
+        paramsPreview: [
+          { label: '设备', value: preview.target_device_name || '本机' },
+          { label: '目标状态', value: enable ? '开启' : '关闭' },
+        ],
+        payload: {
+          name: 'toggle_exit_accel',
+          trusted_action: 'local.accel.toggle',
+          trusted_operation_id: preview.operation_id,
+          args: { enabled: enable },
+        },
+        status: 'pending',
+      },
+    }
+  }
+
+  if (parsed.kind === 'dns_domains_batch') {
+    const domains = parsed.domains ?? []
+    const invalid = parsed.invalidTokens ?? []
+    if (domains.length === 0) {
+      return {
+        text: `未识别到合法域名${invalid.length > 0 ? `（无效项：${invalid.join('、')}）` : ''}。请提供如 \`example.com, api.example.com\` 格式的域名列表。`,
+      }
+    }
+    const op = parsed.domainOp === 'remove' ? 'remove' : 'add'
+    const preview = await previewTrustedOperation('local.accel.domains.manage', {
+      action: op,
+      domains,
+    })
+
+    const added = preview.added_domains ?? (op === 'add' ? domains : [])
+    const removed = preview.removed_domains ?? (op === 'remove' ? domains : [])
+    const ignored = preview.ignored_domains ?? []
+    const invalidAll = [...new Set([...invalid, ...(preview.invalid_domains ?? [])])]
+
+    if (added.length === 0 && removed.length === 0) {
+      return {
+        text: `域名列表无需变更${ignored.length > 0 ? `（已跳过 ${ignored.length} 个重复或不存在项：${ignored.join('、')}）` : ''}${invalidAll.length > 0 ? `；无效项：${invalidAll.join('、')}` : ''}。`,
+      }
+    }
+
+    const paramsPreview: Array<{ label: string; value: string }> = [
+      { label: '设备', value: preview.target_device_name || '本机' },
+      { label: '操作类型', value: op === 'add' ? '批量添加加速域名' : '批量删除加速域名' },
+    ]
+    if (added.length > 0) paramsPreview.push({ label: `新增 (${added.length})`, value: added.join(', ') })
+    if (removed.length > 0) paramsPreview.push({ label: `移除 (${removed.length})`, value: removed.join(', ') })
+    if (ignored.length > 0) paramsPreview.push({ label: `跳过 (${ignored.length})`, value: ignored.join(', ') })
+    if (invalidAll.length > 0) paramsPreview.push({ label: `忽略无效项 (${invalidAll.length})`, value: invalidAll.join(', ') })
+
+    return {
+      text: '已生成域名差异预览，确认后将一次应用并回读最新域名列表。',
+      proposal: {
+        id: `quick-dns-domains-${Date.now()}`,
+        kind: 'byo_local_change',
+        title: op === 'add' ? `批量添加 ${added.length} 个加速域名` : `批量删除 ${removed.length} 个加速域名`,
+        summary:
+          preview.summary ||
+          (op === 'add'
+            ? '确认后会将新增域名加入本机加速列表，原有其他域名保持不变。'
+            : '确认后会从本机加速列表移除上述域名，其余域名保持不变。'),
+        impact: preview.impact || '仅更新本次变更涉及的加速域名，现有其他域名保持不变。',
+        mutating: true,
+        riskLevel: 'normal',
+        paramsPreview,
+        payload: {
+          name: 'manage_exit_domains',
+          trusted_action: 'local.accel.domains.manage',
+          trusted_operation_id: preview.operation_id,
+          args: { action: op, domains },
+        },
+        status: 'pending',
+      },
+    }
+  }
+
+  if (parsed.kind === 'upgrade_check') {
+    const component = parsed.component === 'gnb' ? 'gnb' : 'all'
+    const preview = await previewTrustedOperation('local.upgrade.run', { component })
+    if (preview.requires_confirmation === false) {
+      return {
+        text: preview.summary || (component === 'gnb' ? '当前 GNB 已是最新版本，无需升级。' : '当前本机组件已是最新版本，无需升级。'),
+      }
+    }
+    return {
+      text: '已检查组件版本并生成升级预览，请确认后执行。',
+      proposal: {
+        id: `quick-upgrade-${Date.now()}`,
+        kind: 'byo_local_change',
+        title: component === 'gnb' ? '升级本机 GNB 组件' : '升级本机组件',
+        summary:
+          preview.summary ||
+          '将按现有升级计划执行原位升级，保留节点身份与私钥，升级期间网络可能短暂重连。',
+        impact: preview.impact || '升级期间隧道可能短暂重连，完成后自动保留节点身份。',
+        mutating: true,
+        riskLevel: 'danger',
+        paramsPreview: [
+          { label: '设备', value: preview.target_device_name || '本机' },
+          { label: '目标组件', value: component === 'gnb' ? 'GNB 核心组件' : '本机组件包' },
+        ],
+        payload: {
+          name: 'run_local_upgrade',
+          trusted_action: 'local.upgrade.run',
+          trusted_operation_id: preview.operation_id,
+          args: { component },
+        },
+        status: 'pending',
+      },
+    }
+  }
+
+  return { text: '未识别该快捷指令，请尝试「检查本机」「关闭 DNS 加速」「添加域名 a.com, b.com」或「检查 GNB 更新」。' }
+}

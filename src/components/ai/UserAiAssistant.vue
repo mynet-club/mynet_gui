@@ -14,6 +14,7 @@
         <q-btn flat round dense icon="close" :aria-label="t('common.close')" @click="open = false" />
       </q-toolbar>
 
+      <slot name="header-extra" />
       <q-separator />
 
       <q-banner v-if="!loggedIn" dense class="bg-warning text-dark">
@@ -149,8 +150,8 @@ const props = withDefaults(defineProps<{
   actions?: Array<{ id: string; title: string }>
   /** 是否解析动作标记（云端助手不开） */
   actionMarkers?: boolean
-  uiMode?: AssistantUiMode
-  sessionKey?: string
+  uiMode?: AssistantUiMode | undefined
+  sessionKey?: string | undefined
 }>(), {
   contextSnapshot: '',
   titleOverride: '',

@@ -32,6 +32,9 @@
             {{ kbStatus.synced ? `本地知识库已同步（${kbStatus.docCount} 篇 / ${kbStatus.chunkCount} 块），点击重新同步` : '同步本地知识库' }}
           </q-tooltip>
         </q-btn>
+        <q-btn flat round dense icon="history" aria-label="最近操作记录" @click="historyOpen = !historyOpen">
+          <q-tooltip>最近操作记录与回滚</q-tooltip>
+        </q-btn>
         <q-btn flat round dense icon="restart_alt" aria-label="清空对话" :disable="streaming" @click="reset">
           <q-tooltip>清空对话</q-tooltip>
         </q-btn>
@@ -39,9 +42,19 @@
       </q-toolbar>
 
       <slot />
+      <IdleTipsCarousel
+        :paused="streaming || executingProposal || draft.trim() !== ''"
+        @select-tip="onSelectIdleTip"
+      />
+      <OperationHistoryPanel
+        v-if="historyOpen"
+        :busy="streaming || executingProposal"
+        @close="historyOpen = false"
+        @rollback-preview="onRollbackPreview"
+      />
       <q-separator />
 
-      <q-banner v-if="!isConfigured" dense class="bg-warning text-dark">
+      <q-banner v-if="!isQuickMode && !isConfigured" dense class="bg-warning text-dark">
         <div class="row items-center justify-between no-wrap q-gutter-sm">
           <span>尚未配置智能助手模型，点击右侧配置 API Key 后即可开始对话。</span>
           <q-btn
@@ -199,11 +212,11 @@
         v-model:slash-selected-index="slashSelectedIndex"
         :slash-commands="matchedSlashCommands"
         :slash-menu-open="slashMenuOpen"
-        :placeholder="executingProposal ? '正在执行当前操作，请等待完成后再继续对话…' : '输入 / 查看快捷命令（如 /list），或直接描述排障需求…'"
-        :input-disabled="!isConfigured || executingProposal"
+        :placeholder="executingProposal ? '正在执行当前操作，请等待完成后再继续对话…' : isQuickMode ? '本机快捷模式：输入“检查本机”“关闭 DNS 加速”“添加域名 a.com, b.com”或搜索帮助…' : '输入 / 查看快捷命令（如 /list），或直接描述排障需求…'"
+        :input-disabled="(!isQuickMode && !isConfigured) || executingProposal"
         :list-disabled="streaming || executingProposal"
         :streaming="streaming"
-        :can-send="canSend"
+        :can-send="effectiveCanSend"
         @dismiss-slash="slashMenuDismissed = true"
         @select-slash="executeSlashCommand"
         @push-list="pushCommonActionsMessage"
@@ -241,7 +254,13 @@ import AssistantMessageList from './AssistantMessageList.vue'
 import AssistantComposer from './AssistantComposer.vue'
 import NetworkReportCard from './NetworkReportCard.vue'
 import InteractiveQuestionsCard from './InteractiveQuestionsCard.vue'
+import IdleTipsCarousel, { type IdleTipItem } from './IdleTipsCarousel.vue'
+import OperationHistoryPanel from './OperationHistoryPanel.vue'
 import { repairProposal } from '../../services/ai/actionProposals'
+import { detectCrossDeviceWriteIntent, type AssistantTarget, type KnownScopeNode } from '../../services/ai/assistantScope'
+import type { AssistantServiceMode } from '../../services/ai/assistantMode'
+import { runQuickAction } from '../../services/ai/quickActions'
+import { previewTrustedOperation, type AssistantHistoryEntry } from '../../services/ai/trustedExecution'
 import {
   REPAIR_ACTIONS,
   getRepairAction,
@@ -253,11 +272,16 @@ const props = defineProps<{
   modelValue: boolean
   uiMode?: AssistantUiMode | undefined
   sessionKey?: string
-  target?: import('../../services/ai/assistantScope').AssistantTarget
+  target?: AssistantTarget
+  serviceMode?: AssistantServiceMode
+  targetOffline?: boolean
+  knownNodes?: KnownScopeNode[]
+  localNodeId?: string
 }>()
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
+  'switch-target': [target: AssistantTarget]
 }>()
 
 const $q = useQuasar()
@@ -340,6 +364,13 @@ watch(
 )
 
 const configDialogOpen = ref(false)
+const historyOpen = ref(false)
+const isQuickMode = computed(() => props.serviceMode === 'quick')
+const effectiveCanSend = computed(() => (
+  isQuickMode.value
+    ? !streaming.value && !executingProposal.value && !sendCooldown.value && draft.value.trim() !== ''
+    : canSend.value
+))
 const messageListRef = ref<{ scrollToBottom: () => void } | null>(null)
 let previousScroll = 0
 
@@ -434,6 +465,69 @@ function actionTitle(id: string): string {
   return getRepairAction(id)?.title ?? id
 }
 
+async function runQuickInput(question: string): Promise<void> {
+  const text = question.trim()
+  if (!text || streaming.value || executingProposal.value) return
+  draft.value = ''
+  messages.value.push({ role: 'user', content: text })
+  scrollToBottom(true)
+  try {
+    const result = await runQuickAction(text, props.target || 'local')
+    messages.value.push({
+      role: 'assistant',
+      content: result.text,
+      ...(result.proposal ? { proposals: [result.proposal] } : {}),
+    })
+  } catch (e) {
+    messages.value.push({ role: 'assistant', content: `快捷操作执行失败：${(e as Error).message}` })
+  }
+  scrollToBottom(true)
+}
+
+function onSelectIdleTip(tip: IdleTipItem): void {
+  if (streaming.value || executingProposal.value) return
+  if (isQuickMode.value || !isConfigured.value) {
+    runQuickInput(tip.prompt).catch(() => undefined)
+    return
+  }
+  askQuick(tip.prompt)
+}
+
+async function onRollbackPreview(entry: AssistantHistoryEntry): Promise<void> {
+  if (!entry.rollback_action || streaming.value || executingProposal.value) return
+  historyOpen.value = false
+  try {
+    const preview = await previewTrustedOperation(entry.rollback_action, entry.rollback_params || {})
+    session.retireDecisions()
+    messages.value.push({
+      role: 'assistant',
+      content: `已生成「${entry.title || entry.action}」的回滚预览，请核对后明确点击确认。`,
+      proposals: [
+        {
+          id: `rollback-${Date.now()}`,
+          kind: 'byo_local_change',
+          title: `回滚：${entry.title || entry.action}`,
+          summary: preview.summary || '将恢复至变更前状态，需再次确认后才会执行。',
+          impact: preview.impact || '恢复变更前的本机设置。',
+          riskLevel: preview.risk_level === 'danger' ? 'danger' : 'normal',
+          mutating: true,
+          paramsPreview: preview.params_preview || [{ label: '目标操作', value: entry.title || entry.action }],
+          payload: {
+            name: entry.rollback_action,
+            trusted_action: entry.rollback_action,
+            trusted_operation_id: preview.operation_id,
+            args: entry.rollback_params || {},
+          },
+          status: 'pending',
+        },
+      ],
+    })
+    scrollToBottom(true)
+  } catch (e) {
+    $q.notify?.({ type: 'warning', message: `无法生成回滚预览：${(e as Error).message}` })
+  }
+}
+
 function onInputEnter(): void {
   if (slashMenuOpen.value) {
     const picked = matchedSlashCommands.value[slashSelectedIndex.value] ?? matchedSlashCommands.value[0]
@@ -445,6 +539,28 @@ function onInputEnter(): void {
   const exact = resolveExactSlashCommand(draft.value, 'local')
   if (exact) {
     executeSlashCommand(exact)
+    return
+  }
+  const cross = detectCrossDeviceWriteIntent(
+    draft.value,
+    props.target || 'local',
+    props.knownNodes || [],
+    props.localNodeId || '',
+  )
+  if (cross) {
+    const asked = draft.value.trim()
+    draft.value = ''
+    messages.value.push({ role: 'user', content: asked })
+    messages.value.push({
+      role: 'assistant',
+      content: `当前会话对象为「本机」，检测到你要操作其他设备（${cross.label}）。为避免误操作，未直接修改，请先切换到对应设备会话后重新生成预览。`,
+    })
+    emit('switch-target', cross.target)
+    scrollToBottom(true)
+    return
+  }
+  if (isQuickMode.value) {
+    runQuickInput(draft.value).catch(() => undefined)
     return
   }
   send().catch(() => undefined)

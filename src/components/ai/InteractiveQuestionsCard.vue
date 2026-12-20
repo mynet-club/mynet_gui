@@ -3,10 +3,14 @@
     <div class="iq-card__head">
       <q-icon name="tune" size="16px" color="primary" />
       <span class="iq-card__title">{{ form.message || '请补充以下信息' }}</span>
+      <q-space />
+      <span v-if="isMultiStep && !submitted" class="iq-step-badge">
+        第 {{ currentStep + 1 }} / {{ form.questions.length }} 步
+      </span>
     </div>
 
     <div class="iq-card__body">
-      <div v-for="q in form.questions" :key="q.field" class="iq-field">
+      <div v-for="q in visibleQuestions" :key="q.field" class="iq-field">
         <div class="iq-field__label">
           <span>{{ q.prompt }}</span>
           <span v-if="q.required" class="iq-field__req">必填</span>
@@ -68,7 +72,24 @@
       <q-space />
       <q-btn v-if="!submitted && localForm" flat dense label="取消" :disable="busy" @click="emit('cancel')" />
       <q-btn
-        v-if="!submitted"
+        v-if="!submitted && isMultiStep && currentStep > 0"
+        flat
+        dense
+        label="上一步"
+        :disable="busy"
+        @click="currentStep--"
+      />
+      <q-btn
+        v-if="!submitted && isMultiStep && currentStep < form.questions.length - 1"
+        dense
+        unelevated
+        color="primary"
+        label="下一步"
+        :disable="busy || !canAdvanceStep"
+        @click="currentStep++"
+      />
+      <q-btn
+        v-if="!submitted && (!isMultiStep || currentStep === form.questions.length - 1)"
         dense
         unelevated
         color="primary"
@@ -102,6 +123,14 @@ const emit = defineEmits<{
 }>()
 
 const submitted = ref(false)
+const currentStep = ref(0)
+const isMultiStep = computed(() => props.form.questions.length > 1)
+const visibleQuestions = computed(() => {
+  if (!isMultiStep.value) return props.form.questions
+  const idx = Math.min(Math.max(0, currentStep.value), props.form.questions.length - 1)
+  const current = props.form.questions[idx]
+  return current ? [current] : []
+})
 const values = drafts.get(props.form) ?? reactive<Record<string, string>>({})
 drafts.set(props.form, values)
 
@@ -153,6 +182,16 @@ function fieldError(q: InteractiveQuestion): string {
   return formFieldError(props.form, q.field, val)
 }
 
+const canAdvanceStep = computed(() => {
+  const current = visibleQuestions.value[0]
+  if (!current) return false
+  const val = (values[current.field] ?? '').trim()
+  const hasNodeIdSelected = Boolean((values.node_id ?? '').trim())
+  if (current.field === 'node_name' && hasNodeIdSelected) return !fieldError(current)
+  if (current.required && !val) return false
+  return !fieldError(current)
+})
+
 const canSubmit = computed(() => {
   if (props.form.toolName === 'remote_check_health' && !['node_id','node_name','target','api_url'].some(key => values[key]?.trim() || props.form.knownArgs[key])) return false
   const hasNodeIdSelected = Boolean((values.node_id ?? '').trim())
@@ -202,6 +241,15 @@ function onSubmit(): void {
   font-weight: 600;
   color: #1e293b;
   line-height: 1.4;
+}
+.iq-step-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: #1d4ed8;
+  background: rgba(36, 90, 199, 0.1);
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
 }
 .iq-card__body {
   display: flex;
