@@ -285,7 +285,7 @@ function canConfirm(base: BaseAssistantSession, card: ActionProposalCard, confir
 export function createByokAssistantController(scope = '', target: AssistantTarget = 'local') {
   const taskKey = ACTIVE_TASKS_KEY + scope
   async function preview(name: string, raw: string) {
-    const result = await previewByoTool(name, scope ? scopedArgs(target, name, raw) : raw)
+    const result = await previewByoTool(name, scope ? scopedArgs(target, name, raw) : raw, scope)
     if (target.startsWith('node:') && result.proposal) {
       const node = result.proposal.paramsPreview.find(row => row.label === '节点')?.value
       if (!node || node !== target.slice(5)) throw new Error('预览中的节点与当前设备不一致，请切换会话后重新预览。')
@@ -1297,7 +1297,8 @@ export interface CloudSendOptions {
   errorGenericText: string
 }
 
-export function createCloudAssistantController() {
+export function createCloudAssistantController(scope = 'cloud', target?: AssistantTarget) {
+  let disposed = false
   const base = createBaseAssistantSession([])
   const fallbackNotice = ref(false)
   const conversationId = ref<number | null>(null)
@@ -1582,6 +1583,23 @@ export function createCloudAssistantController() {
     card.errorText = ''
     card.resultText = ''
     try {
+      // Cloud tool output is a suggestion. Only the local daemon can prepare a device change.
+      if (target && target !== 'local') {
+        throw new Error('此会话仅提供操作建议。请在目标设备的管理页核对并执行。')
+      }
+      if (card.kind === 'local_acceleration_toggle' && target === 'local') {
+        const enabled = card.payload.enabled
+        if (typeof enabled !== 'boolean') throw new Error('请重新指定开关状态。')
+        const result = await previewByoTool('set_local_acceleration', JSON.stringify({ enabled }), scope)
+        if (disposed || !result.proposal?.payload.trusted_operation_id) throw new Error('未获取本机预览，未执行。')
+        const output = await confirmByoChange(result.proposal, true)
+        card.status = output.status
+        card.resultText = output.text
+        return
+      }
+      if (/^(local_|remote_|byo_)/.test(card.kind) || ['apply_network_tuning', 'contribute_kb_case'].includes(card.kind)) {
+        throw new Error('本次仅提供操作建议。请在设备管理页生成预览后确认。')
+      }
       card.resultText = await executeCloudActionProposal(card, confirmed)
       card.status = 'done'
     } catch (e) {
@@ -1593,6 +1611,7 @@ export function createCloudAssistantController() {
   }
 
   function destroy(): void {
+    disposed = true
     base.retireDecisions()
     controller?.abort()
     controller = null
@@ -1639,10 +1658,10 @@ export function leaveByokSession(key: string) {
   session?.onDrawerVisibilityChange(false)
 }
 
-export function useCloudAssistantController(sessionKey = 'cloud'): CloudAssistantController {
+export function useCloudAssistantController(sessionKey = 'cloud', target?: AssistantTarget): CloudAssistantController {
   let instance = cloudControllers.get(sessionKey)
   if (!instance) {
-    instance = createCloudAssistantController()
+    instance = createCloudAssistantController(sessionKey, target)
     cloudControllers.set(sessionKey, instance)
   }
   return instance

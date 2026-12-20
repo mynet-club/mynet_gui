@@ -48,6 +48,7 @@
       />
       <OperationHistoryPanel
         v-if="historyOpen"
+        :scope="sessionKey || ''"
         :busy="streaming || executingProposal"
         @close="historyOpen = false"
         @rollback-preview="onRollbackPreview"
@@ -465,20 +466,30 @@ function actionTitle(id: string): string {
   return getRepairAction(id)?.title ?? id
 }
 
+let quickTurn = 0
+onBeforeUnmount(() => { quickTurn++ })
+
 async function runQuickInput(question: string): Promise<void> {
   const text = question.trim()
   if (!text || streaming.value || executingProposal.value) return
+  const turn = ++quickTurn
+  session.retireDecisions()
   draft.value = ''
   messages.value.push({ role: 'user', content: text })
   scrollToBottom(true)
   try {
-    const result = await runQuickAction(text, props.target || 'local')
+    const result = await runQuickAction(text, props.target || 'local', props.sessionKey)
+    if (turn !== quickTurn) return
+    if (result.updatePackage && open.value) {
+      window.dispatchEvent(new CustomEvent('mynet:assistant-update', { detail: result.updatePackage }))
+    }
     messages.value.push({
       role: 'assistant',
       content: result.text,
       ...(result.proposal ? { proposals: [result.proposal] } : {}),
     })
   } catch (e) {
+    if (turn !== quickTurn) return
     messages.value.push({ role: 'assistant', content: `快捷操作执行失败：${(e as Error).message}` })
   }
   scrollToBottom(true)
@@ -497,7 +508,9 @@ async function onRollbackPreview(entry: AssistantHistoryEntry): Promise<void> {
   if (!entry.rollback_action || streaming.value || executingProposal.value) return
   historyOpen.value = false
   try {
-    const preview = await previewTrustedOperation(entry.rollback_action, entry.rollback_params || {})
+    const turn = ++quickTurn
+    const preview = await previewTrustedOperation(entry.rollback_action, entry.rollback_params || {}, { scope: props.sessionKey })
+    if (turn !== quickTurn) return
     session.retireDecisions()
     messages.value.push({
       role: 'assistant',
@@ -516,6 +529,7 @@ async function onRollbackPreview(entry: AssistantHistoryEntry): Promise<void> {
             name: entry.rollback_action,
             trusted_action: entry.rollback_action,
             trusted_operation_id: preview.operation_id,
+            trusted_binding: preview.binding,
             args: entry.rollback_params || {},
           },
           status: 'pending',

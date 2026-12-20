@@ -13,7 +13,8 @@ import type { ActionProposalCard } from './actionProposals'
 import type { AssistantTarget } from './assistantScope'
 import { searchCachedKb } from './publicKbSync'
 import { previewTrustedOperation } from './trustedExecution'
-import { localGatewayApi } from '../local/localApi'
+import { isLocalUpgradePlan, localUpgradeMessage, canConfirmLocalUpgrade } from '../../components/mynet/updateEntryLogic'
+import { localGatewayApi, localHttp } from '../local/localApi'
 
 export type QuickActionKind =
   | 'local_status'
@@ -35,6 +36,7 @@ export interface ParsedQuickAction {
 
 export interface QuickActionResult {
   text: string
+  updatePackage?: string
   proposal?: ActionProposalCard
 }
 
@@ -115,6 +117,7 @@ export function parseQuickAction(input: string): ParsedQuickAction {
 export async function runQuickAction(
   input: string,
   target: AssistantTarget = 'local',
+  scope = '',
 ): Promise<QuickActionResult> {
   const parsed = parseQuickAction(input)
 
@@ -156,7 +159,7 @@ export async function runQuickAction(
 
   if (parsed.kind === 'dns_toggle') {
     const enable = Boolean(parsed.enable)
-    const preview = await previewTrustedOperation('local.accel.toggle', { enabled: enable })
+    const preview = await previewTrustedOperation('local.accel.toggle', { enabled: enable }, { scope })
     const title = enable ? '开启 DNS 加速' : '关闭 DNS 加速'
     const summary =
       preview.summary ||
@@ -181,6 +184,7 @@ export async function runQuickAction(
           name: 'toggle_exit_accel',
           trusted_action: 'local.accel.toggle',
           trusted_operation_id: preview.operation_id,
+          trusted_binding: preview.binding,
           args: { enabled: enable },
         },
         status: 'pending',
@@ -200,7 +204,7 @@ export async function runQuickAction(
     const preview = await previewTrustedOperation('local.accel.domains.manage', {
       action: op,
       domains,
-    })
+    }, { scope })
 
     const added = preview.added_domains ?? (op === 'add' ? domains : [])
     const removed = preview.removed_domains ?? (op === 'remove' ? domains : [])
@@ -241,6 +245,7 @@ export async function runQuickAction(
           name: 'manage_exit_domains',
           trusted_action: 'local.accel.domains.manage',
           trusted_operation_id: preview.operation_id,
+          trusted_binding: preview.binding,
           args: { action: op, domains },
         },
         status: 'pending',
@@ -250,37 +255,17 @@ export async function runQuickAction(
 
   if (parsed.kind === 'upgrade_check') {
     const component = parsed.component === 'gnb' ? 'gnb' : 'all'
-    const preview = await previewTrustedOperation('local.upgrade.run', { component })
-    if (preview.requires_confirmation === false) {
-      return {
-        text: preview.summary || (component === 'gnb' ? '当前 GNB 已是最新版本，无需升级。' : '当前本机组件已是最新版本，无需升级。'),
-      }
+    const requested = component === 'gnb' ? component : ''
+    const { data } = await localHttp.get('/upgrade/plan', {
+      timeout: 75000, params: requested ? { package: requested } : undefined,
+    })
+    const plan = data?.data
+    if (data?.success !== true || !isLocalUpgradePlan(plan) || (plan.requested_package ?? '') !== requested) {
+      return { text: '无法确认目标组件的更新计划，请稍后重试。' }
     }
-    return {
-      text: '已检查组件版本并生成升级预览，请确认后执行。',
-      proposal: {
-        id: `quick-upgrade-${Date.now()}`,
-        kind: 'byo_local_change',
-        title: component === 'gnb' ? '升级本机 GNB 组件' : '升级本机组件',
-        summary:
-          preview.summary ||
-          '将按现有升级计划执行原位升级，保留节点身份与私钥，升级期间网络可能短暂重连。',
-        impact: preview.impact || '升级期间隧道可能短暂重连，完成后自动保留节点身份。',
-        mutating: true,
-        riskLevel: 'danger',
-        paramsPreview: [
-          { label: '设备', value: preview.target_device_name || '本机' },
-          { label: '目标组件', value: component === 'gnb' ? 'GNB 核心组件' : '本机组件包' },
-        ],
-        payload: {
-          name: 'run_local_upgrade',
-          trusted_action: 'local.upgrade.run',
-          trusted_operation_id: preview.operation_id,
-          args: { component },
-        },
-        status: 'pending',
-      },
-    }
+    if (!canConfirmLocalUpgrade(plan)) return { text: localUpgradeMessage(plan) }
+    const changes = plan.changes!.map(c => [c.package, c.from, '→', c.to].join(' ')).join('，')
+    return { text: changes + '。请在更新中心核对影响并确认。', updatePackage: component }
   }
 
   return { text: '未识别该快捷指令，请尝试「检查本机」「关闭 DNS 加速」「添加域名 a.com, b.com」或「检查 GNB 更新」。' }

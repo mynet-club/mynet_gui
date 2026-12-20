@@ -3,6 +3,7 @@
     v-if="serviceMode === 'official'"
     :key="key"
     :session-key="key"
+    :target="target"
     :model-value="modelValue"
     :ui-mode="uiMode"
     @update:model-value="emit('update:modelValue', $event)"

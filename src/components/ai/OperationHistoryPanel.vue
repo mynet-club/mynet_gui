@@ -44,7 +44,8 @@
 import { onMounted, ref } from 'vue'
 import { listTrustedOperationHistory, type AssistantHistoryEntry } from '../../services/ai/trustedExecution'
 
-defineProps<{
+const props = defineProps<{
+  scope: string
   busy?: boolean
 }>()
 
@@ -85,7 +86,7 @@ function formatTime(iso: string): string {
 async function load(): Promise<void> {
   loading.value = true
   try {
-    items.value = await listTrustedOperationHistory(20)
+    items.value = await listTrustedOperationHistory(20, props.scope)
   } finally {
     loading.value = false
   }

@@ -1,7 +1,9 @@
+import { localHttp } from '../../local/localApi'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   confirmAndExecuteTrustedOperation,
   interpretExecutionResult,
+  listTrustedOperationHistory,
   mapToolToTrustedAction,
   previewTrustedOperation,
   sanitizeSensitiveOutput,
@@ -85,6 +87,7 @@ describe('AS05 trustedExecution', () => {
 
     const out = await confirmAndExecuteTrustedOperation({
       operationId: 'op-tauri-1',
+      binding: { actor_id: 'local-user', session_id: 'local-session', target_device_id: 'dev1', normalized_params_digest: 'digest', pre_state_version: 'state' },
       action: 'local.accel.toggle',
       title: '关闭 DNS 加速',
       summary: '关闭加速',
@@ -94,43 +97,44 @@ describe('AS05 trustedExecution', () => {
     expect(invokeMock).toHaveBeenCalledWith(
       'confirm_and_execute_assistant_operation',
       expect.objectContaining({
-        request: expect.objectContaining({ operation_id: 'op-tauri-1', confirmed_by_user: true }),
+        input: expect.objectContaining({ operation_id: 'op-tauri-1', target_device_id: 'dev1', normalized_params_digest: 'digest', pre_state_version: 'state' }),
       }),
     )
     expect(out.status).toBe('done')
     expect(out.detail && 'confirmation_nonce' in out.detail).toBe(false)
   })
 
-  it('executes loopback WebUI flow via session-grant -> confirm -> execute without leaking nonce', async () => {
-    const calls: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      calls.push(url)
-      if (url.endsWith('/session-grant')) {
-        return new Response(JSON.stringify({ ok: true, data: { grant: 'hmac-grant-1' } }), { status: 200 })
-      }
-      if (url.endsWith('/confirm')) {
-        return new Response(JSON.stringify({ ok: true, data: { confirmation_nonce: 'nonce-1' } }), { status: 200 })
-      }
-      if (url.endsWith('/execute')) {
-        return new Response(JSON.stringify({ ok: true, data: { state: 'executed', message: '完成回读' } }), { status: 200 })
-      }
-      return new Response('{}', { status: 404 })
-    }) as typeof fetch
-
+  it('leaves WebUI previews unexecuted without requesting a browser grant', async () => {
+    globalThis.fetch = vi.fn()
     const out = await confirmAndExecuteTrustedOperation({
-      operationId: 'op-web-1',
-      action: 'local.accel.toggle',
-      title: '关闭 DNS 加速',
-      summary: '关闭加速',
-      trustedUserEvent: true,
+      operationId: 'op1', action: 'local.accel.toggle', title: '切换', summary: '本机', trustedUserEvent: true,
     })
+    expect(out.status).toBe('preview_only')
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+  })
 
-    expect(out.status).toBe('done')
-    expect(calls).toHaveLength(3)
-    expect(calls[0]).toContain('/session-grant')
-    expect(calls[1]).toContain('/confirm')
-    expect(calls[2]).toContain('/execute')
+  it('uses the daemon preview envelope and separates operation histories', async () => {
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/history?')) return Response.json({ success: true, items: [{
+        operation_id: 'op', state: 'succeeded', action_id: 'local.accel.toggle', recoverable: true,
+        rollback_action_id: 'local.accel.toggle', rollback_args: { enabled: true },
+      }] })
+      expect(JSON.parse(String(init?.body))).toMatchObject({
+        name: 'local.accel.toggle', arguments: { enabled: false }, session_id: expect.any(String),
+      })
+      return Response.json({ success: true, preview: {
+        operation_id: 'op', target_identity: 'node', normalized_params_digest: 'digest',
+        pre_state_version: 'before', preview_only: true,
+      } })
+    })
+    globalThis.fetch = fetcher as typeof fetch
+    const preview = await previewTrustedOperation('local.accel.toggle', { enabled: false }, { scope: 'first' })
+    expect(preview.binding?.target_device_id).toBe('node')
+    const history = await listTrustedOperationHistory(20, 'first')
+    expect(history[0]).toMatchObject({ id: 'op', status: 'succeeded', reversible: true, rollback_params: { enabled: true } })
+    await listTrustedOperationHistory(20, 'second')
+    expect(fetcher.mock.calls[1]?.[0]).toContain('session_id=' + preview.binding?.session_id)
+    expect(fetcher.mock.calls[2]?.[0]).not.toContain('session_id=' + preview.binding?.session_id)
   })
 
   it('maps legacy MCP tools to canonical trusted actions', () => {
@@ -193,8 +197,8 @@ describe('AS10/AS11/AS12 quickActions & batch DNS domains', () => {
     globalThis.fetch = vi.fn(async () =>
       new Response(
         JSON.stringify({
-          ok: true,
-          data: {
+          success: true,
+          preview: {
             operation_id: 'op-dom-1',
             added_domains: ['a.com', 'b.com'],
             ignored_domains: ['c.com'],
@@ -213,22 +217,14 @@ describe('AS10/AS11/AS12 quickActions & batch DNS domains', () => {
   })
 
   it('reports up-to-date GNB cleanly without false alert', async () => {
-    globalThis.fetch = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          ok: true,
-          data: {
-            requires_confirmation: false,
-            summary: '当前 GNB 已是最新版本 v1.5.8，无需升级。',
-          },
-        }),
-        { status: 200 },
-      ),
-    ) as typeof fetch
-
+    const get = vi.spyOn(localHttp, 'get').mockResolvedValue({ data: { success: true, data: {
+      plan_id: 'a'.repeat(64), generation: 'gen1234', channel: 'beta', requested_package: 'gnb',
+      strategy: 'none', availability: 'current', health: 'healthy', expires_at: '2035-01-01T00:00:00Z',
+    } } })
     const res = await runQuickAction('检查 GNB 更新', 'local')
     expect(res.proposal).toBeUndefined()
     expect(res.text).toContain('最新版本')
+    expect(get).toHaveBeenCalledWith('/upgrade/plan', expect.objectContaining({ params: { package: 'gnb' } }))
   })
 
   it('previewTrustedOperation surfaces backend errors clearly', async () => {

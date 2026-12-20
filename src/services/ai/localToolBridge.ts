@@ -32,7 +32,7 @@ import {
   resolveLegacyToolAction,
 } from './actionRegistry'
 import {
-  confirmAndExecuteTrustedOperation,
+  confirmAndExecuteTrustedOperation, previewTrustedOperation,
 } from './trustedExecution'
 import type { ByokToolDefinition } from './byokChat'
 
@@ -1735,7 +1735,7 @@ const previewTools = new Set(['remote_deploy_node', 'remote_deploy_openwrt', 're
 const directWrites = new Set(['run_local_repair', 'set_local_acceleration', 'set_local_utc_relay',
   'set_upgrade_config', 'run_upgrade', 'mynet_write_share_file', 'set_gateway_proxy'])
 
-export async function previewByoTool(name: string, raw: string): Promise<ToolExecutionResult> {
+export async function previewByoTool(name: string, raw: string, scope = ''): Promise<ToolExecutionResult> {
   const parsedArgs = JSON.parse(raw || '{}')
   if (!parsedArgs || typeof parsedArgs !== 'object' || Array.isArray(parsedArgs)) throw new Error('工具参数格式错误')
   const resolved = resolveLegacyToolAction(name, parsedArgs as Record<string, unknown>)
@@ -1753,6 +1753,8 @@ export async function previewByoTool(name: string, raw: string): Promise<ToolExe
       throw new Error('本机升级不能用于远端设备')
     }
     delete args.confirm
+    const preview = scope && ['set_local_acceleration', 'mynet_manage_exit_domains'].includes(resolvedName)
+      ? await previewTrustedOperation(resolved.action.action_id, args, { scope }) : undefined
     const normalOps = new Set(['set_local_acceleration', 'mynet_manage_exit_domains', 'set_upgrade_config', 'set_local_utc_relay'])
     const riskLevel: 'normal' | 'danger' = normalOps.has(resolvedName) ? 'normal' : 'danger'
     return {
@@ -1770,7 +1772,9 @@ export async function previewByoTool(name: string, raw: string): Promise<ToolExe
         } as Record<string, string>)[resolvedName] || '执行所选修复，相关服务可能短暂重启。',
         riskLevel, mutating: true, status: 'pending',
         paramsPreview: [{ label: '目标', value: '当前本机' }, { label: '参数', value: truncateRedacted(args) }],
-        payload: { name: resolvedName, args, action_id: resolved.action.action_id },
+        payload: { name: resolvedName, args, action_id: resolved.action.action_id,
+          trusted_operation_id: preview?.operation_id, trusted_binding: preview?.binding,
+          trusted_action: resolved.action.action_id },
       },
     }
   }
@@ -1789,6 +1793,7 @@ export async function confirmByoChange(card: ActionProposalCard, confirmed: bool
   if (typeof card.payload.trusted_operation_id === 'string' && card.payload.trusted_operation_id) {
     const trustedOut = await confirmAndExecuteTrustedOperation({
       operationId: card.payload.trusted_operation_id,
+      binding: card.payload.trusted_binding,
       action: String(card.payload.trusted_action || card.payload.name || ''),
       title: card.title,
       summary: card.summary,

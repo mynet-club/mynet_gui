@@ -3,7 +3,7 @@ import { localHttp } from '../../local/localApi'
 import { discoverByoTools, previewByoTool, toolFailed } from '../localToolBridge'
 import Assistant from '../../../components/ai/LocalByokAiAssistant.vue'
 import { streamByokChat } from '../byokChat'
-import { leaveByokSession, useByokAssistantController, resetAssistantSessionControllers } from '../assistantSessionController'
+import { createCloudAssistantController, leaveByokSession, useByokAssistantController, resetAssistantSessionControllers } from '../assistantSessionController'
 
 vi.mock('vue', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -320,4 +320,18 @@ it('never reports preview-only MCP as successful execution', async () => {
   await vm.onExecuteProposal(card, true)
   expect(card.status).toBe('error')
   expect(card.errorText).toContain('未执行')
+})
+
+it('does not dispatch a local cloud suggestion inside a remote session', async () => {
+  const vm = createCloudAssistantController('other-device', 'node:42')
+  const card = (await previewByoTool('run_upgrade', '{}')).proposal!
+  card.kind = 'local_acceleration_toggle'
+  card.payload = { enabled: true }
+  vm.messages.value.push({ role: 'assistant', content: '', proposals: [card] })
+  const post = vi.spyOn(localHttp, 'post')
+  await vm.onExecuteProposal(card, true)
+  expect(post).not.toHaveBeenCalled()
+  expect(card.status).toBe('error')
+  expect(card.errorText).toContain('仅提供操作建议')
+  vm.destroy()
 })

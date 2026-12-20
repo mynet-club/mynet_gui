@@ -79,7 +79,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { localHttp } from '../../services/local/localApi'
 import { syncPublicKb } from '../../services/ai/publicKbSync'
 import {
@@ -262,7 +262,7 @@ async function checkPlan() {
   }
 }
 
-async function check(background = false) {
+async function check(background = false): Promise<void> {
   if (checking.value || installing.value) return
   desktopConfirming.value = false
   executionMessage.value = ''
@@ -284,7 +284,7 @@ async function check(background = false) {
 
 function selectPackage(pkg: string) {
   selection.value = pkg
-  void check()
+  return check()
 }
 function open() {
   visible.value = true
@@ -435,7 +435,23 @@ async function installUnified() {
   }
 }
 
-onMounted(() => { if (invoke) void check(true) })
+function openAssistantPlan(event: Event) {
+  const pkg = (event as CustomEvent).detail
+  if (installing.value || (pkg !== 'gnb' && pkg !== 'all')) return
+  visible.value = true
+  if (checking.value) {
+    const stop = watch(checking, busy => {
+      if (busy) return
+      stop()
+      if (visible.value && !installing.value) selectPackage(pkg)
+    })
+  } else selectPackage(pkg)
+}
+onMounted(() => {
+  window.addEventListener('mynet:assistant-update', openAssistantPlan)
+  if (invoke) check(true).catch(e => { planError.value = errorText(e) })
+})
+onBeforeUnmount(() => window.removeEventListener('mynet:assistant-update', openAssistantPlan))
 
 watch(visible, open => {
   if (!open) grant.value = ''

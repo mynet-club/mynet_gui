@@ -4,15 +4,13 @@
  * 执行路径优先级：
  * 1. Tauri Desktop 原生宿主：调用 `confirm_and_execute_assistant_operation`，
  *    operator token 与 confirmation_nonce 全程留在 Rust 内存，不暴露给 WebView。
- * 2. 本机回环 WebUI（同源 + HttpOnly mynet_local cookie）：
- *    先向 `/api/v1/assistant/operations/session-grant` 申请 5 分钟短时 HMAC 授权，
- *    再调用 `/confirm` 与 `/execute`，`confirmation_nonce` 用后即焚，不写日志/历史。
- * 3. 其他/不可信环境：仅预览（preview_only），绝不把 HTTP 200 或 preview_only 当作成功。
+ * 2. 浏览器仅能预览，不能签发确认凭据。
  */
 
 export type TrustedExecutionStatus = 'done' | 'queued' | 'unknown' | 'error' | 'preview_only' | 'cancelled'
 
 export interface TrustedPreviewResponse {
+  binding?: Record<string, string>
   ok?: boolean
   preview_only?: boolean
   operation_id?: string
@@ -125,10 +123,26 @@ async function parseJsonSafe(response: Response): Promise<Record<string, unknown
   }
 }
 
+// Opaque per-scope history selector, not an authorization credential.
+const sessionIds = new Map<string, string>()
+function operationSession(scope = '') {
+  const key = 'mynet.assistant.scope.' + scope
+  let id = sessionIds.get(key)
+  if (!id) {
+    try { id = localStorage.getItem(key) || undefined } catch { /* memory only */ }
+    if (!id) {
+      id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
+      try { localStorage.setItem(key, id) } catch { /* memory only */ }
+    }
+    sessionIds.set(key, id)
+  }
+  return id
+}
+
 export async function previewTrustedOperation(
   action: string,
   params: Record<string, unknown>,
-  options: { targetDeviceId?: string; signal?: AbortSignal } = {},
+  options: { scope?: string | undefined; targetDeviceId?: string; signal?: AbortSignal } = {},
 ): Promise<TrustedPreviewResponse> {
   const response = await fetch(`${localApiBase()}/api/v1/assistant/operations/preview`, {
     method: 'POST',
@@ -136,27 +150,32 @@ export async function previewTrustedOperation(
     headers: { 'Content-Type': 'application/json' },
     signal: options.signal ?? null,
     body: JSON.stringify({
-      action,
-      params,
+      name: action,
+      session_id: operationSession(options.scope),
+      arguments: params,
       ...(options.targetDeviceId ? { target_device_id: options.targetDeviceId } : {}),
     }),
   })
 
   const body = sanitizeSensitiveOutput(await parseJsonSafe(response))
-  const data = (body.data && typeof body.data === 'object'
-    ? body.data
-    : body) as TrustedPreviewResponse
-
-  if (!response.ok || body.ok === false) {
-    const message = String(data.error || data.message || body.error || body.message || `预览失败（HTTP ${response.status}）`)
-    throw new Error(message)
+  const data = (body.preview ?? {}) as TrustedPreviewResponse & Record<string, unknown>
+  if (!response.ok || body.success !== true || (!data.operation_id && data.requires_confirmation !== false)) {
+    throw new Error(String(data.error || body.error || body.message || '未收到有效操作预览'))
   }
-
+  if (data.operation_id) {
+    data.binding = {
+      actor_id: 'local-user', session_id: operationSession(options.scope),
+      target_device_id: String(data.target_identity ?? ''),
+      normalized_params_digest: String(data.normalized_params_digest ?? ''),
+      pre_state_version: String(data.pre_state_version ?? ''),
+    }
+  }
   return data
 }
 
 async function invokeTauriConfirmAndExecute(params: {
   operationId: string
+  binding?: unknown
   action: string
   title: string
   summary: string
@@ -176,15 +195,22 @@ async function invokeTauriConfirmAndExecute(params: {
     }
   }
 
+  const binding = params.binding as Record<string, string> | undefined
+  if (!binding?.target_device_id || !binding.normalized_params_digest || !binding.pre_state_version) {
+    throw new Error('缺少设备或状态信息，请重新预览。')
+  }
   const rawResult = await invokeFn('confirm_and_execute_assistant_operation', {
-    request: {
+    input: {
       operation_id: params.operationId,
-      action: params.action,
+      actor_id: binding.actor_id,
+      session_id: binding.session_id,
+      target_device_id: binding.target_device_id,
+      normalized_params_digest: binding.normalized_params_digest,
+      pre_state_version: binding.pre_state_version,
       title: params.title,
       summary: params.summary,
-      device_label: params.deviceLabel,
-      impact: params.impact,
-      confirmed_by_user: true,
+      target_label: params.deviceLabel,
+      impact_note: params.impact,
     },
   })
 
@@ -225,7 +251,7 @@ export function interpretExecutionResult(
   }
 
   const state = String(data.state || data.status || '').toLowerCase()
-  const ok = data.ok ?? payload.ok
+  const ok = data.success ?? payload.success ?? data.ok ?? payload.ok
 
   if (ok === false || state === 'failed' || state === 'error' || state === 'auto_restored' || state === 'recovery_failed') {
     return {
@@ -255,7 +281,6 @@ export function interpretExecutionResult(
   }
 
   if (
-    ok === true ||
     state === 'executed' ||
     state === 'done' ||
     state === 'succeeded' ||
@@ -280,6 +305,7 @@ export function interpretExecutionResult(
 
 export async function confirmAndExecuteTrustedOperation(options: {
   operationId: string
+  binding?: unknown
   action: string
   title: string
   summary: string
@@ -298,6 +324,7 @@ export async function confirmAndExecuteTrustedOperation(options: {
   if (isTauriDesktopRuntime()) {
     return invokeTauriConfirmAndExecute({
       operationId: options.operationId,
+      binding: options.binding,
       action: options.action,
       title: options.title,
       summary: options.summary,
@@ -306,98 +333,13 @@ export async function confirmAndExecuteTrustedOperation(options: {
     })
   }
 
-  // 2. 回环 WebUI 短时 session-grant 路径
-  const base = localApiBase()
-  const grantRes = await fetch(`${base}/api/v1/assistant/operations/session-grant`, {
-    method: 'GET',
-    credentials: 'include',
-  })
-
-  if (grantRes.status === 401 || grantRes.status === 403 || grantRes.status === 404) {
-    return {
-      status: 'preview_only',
-      text: '当前入口未具备本机可信确认通道，操作仅保留在预览状态。请打开 MyNet 桌面端或本机控制台完成确认。',
-      operationId: options.operationId,
-    }
-  }
-
-  const grantBody = await parseJsonSafe(grantRes)
-  const grantData = (grantBody.data && typeof grantBody.data === 'object'
-    ? grantBody.data
-    : grantBody) as Record<string, unknown>
-  const grant = typeof grantData.grant === 'string' ? grantData.grant : ''
-
-  if (!grantRes.ok || !grant) {
-    return {
-      status: 'preview_only',
-      text: String(
-        grantData.error ||
-          grantData.message ||
-          '未能获取本机确认授权，操作仅保留在预览状态。',
-      ),
-      operationId: options.operationId,
-    }
-  }
-
-  const encodedId = encodeURIComponent(options.operationId)
-  const confirmRes = await fetch(`${base}/api/v1/assistant/operations/${encodedId}/confirm`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-MyNet-Assistant-Grant': grant,
-    },
-    body: JSON.stringify({
-      confirmed_by: 'webui_user_click',
-      user_event_trusted: true,
-    }),
-  })
-
-  const confirmBody = await parseJsonSafe(confirmRes)
-  const confirmData = (confirmBody.data && typeof confirmBody.data === 'object'
-    ? confirmBody.data
-    : confirmBody) as Record<string, unknown>
-
-  if (!confirmRes.ok || confirmBody.ok === false) {
-    throw new Error(String(confirmData.error || confirmData.message || `确认失败（HTTP ${confirmRes.status}）`))
-  }
-
-  const nonce = typeof confirmData.confirmation_nonce === 'string' ? confirmData.confirmation_nonce : ''
-  if (!nonce) {
-    throw new Error('确认成功但未返回有效执行凭据，已中止执行。')
-  }
-
-  const execRes = await fetch(`${base}/api/v1/assistant/operations/${encodedId}/execute`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-MyNet-Assistant-Grant': grant,
-    },
-    body: JSON.stringify({
-      confirmation_nonce: nonce,
-    }),
-  })
-
-  const execBody = sanitizeSensitiveOutput(await parseJsonSafe(execRes))
-  if (!execRes.ok) {
-    const errObj = (execBody.data && typeof execBody.data === 'object'
-      ? execBody.data
-      : execBody) as Record<string, unknown>
-    return {
-      status: 'error',
-      text: String(errObj.error || errObj.message || `执行失败（HTTP ${execRes.status}）`),
-      operationId: options.operationId,
-      detail: errObj,
-    }
-  }
-
-  return interpretExecutionResult(execBody, options.operationId)
+  return { status: 'preview_only', operationId: options.operationId,
+    text: '当前页面仅支持预览，未执行。请在 MyNet Desktop 中重新确认。' }
 }
 
-export async function listTrustedOperationHistory(limit = 20): Promise<AssistantHistoryEntry[]> {
+export async function listTrustedOperationHistory(limit = 20, scope = ''): Promise<AssistantHistoryEntry[]> {
   const response = await fetch(
-    `${localApiBase()}/api/v1/assistant/operations/history?limit=${encodeURIComponent(String(limit))}`,
+    `${localApiBase()}/api/v1/assistant/operations/history?session_id=${encodeURIComponent(operationSession(scope))}&limit=${encodeURIComponent(String(limit))}`,
     {
       method: 'GET',
       credentials: 'include',
@@ -407,5 +349,11 @@ export async function listTrustedOperationHistory(limit = 20): Promise<Assistant
   const body = sanitizeSensitiveOutput(await parseJsonSafe(response))
   const data = (body.data && typeof body.data === 'object' ? body.data : body) as Record<string, unknown>
   const items = Array.isArray(data.items) ? data.items : Array.isArray(body.items) ? body.items : []
-  return items as AssistantHistoryEntry[]
+  return items.map(row => ({
+    id: row.operation_id, operation_id: row.operation_id, action: row.action_id,
+    title: row.summary || row.action_id, summary: row.summary, status: row.state,
+    target_device_id: row.target_identity, created_at: row.created_at,
+    reversible: row.recoverable && !!row.rollback_action_id,
+    rollback_action: row.rollback_action_id, rollback_params: row.rollback_args,
+  }))
 }

@@ -150,6 +150,7 @@ const props = withDefaults(defineProps<{
   actions?: Array<{ id: string; title: string }>
   /** 是否解析动作标记（云端助手不开） */
   actionMarkers?: boolean
+  target?: import('../../services/ai/assistantScope').AssistantTarget
   uiMode?: AssistantUiMode | undefined
   sessionKey?: string | undefined
 }>(), {
@@ -171,7 +172,7 @@ const router = useRouter()
 const { t } = useI18n()
 
 const resolvedSessionKey = props.sessionKey || (props.actionMarkers ? 'cloud-local-diag' : 'cloud')
-const session = useCloudAssistantController(resolvedSessionKey)
+const session = useCloudAssistantController(resolvedSessionKey, props.target)
 
 const {
   messages,
