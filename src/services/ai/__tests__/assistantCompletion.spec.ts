@@ -1,4 +1,4 @@
-import { localHttp } from '../../local/localApi'
+import { localApi, localGatewayApi, localHttp } from '../../local/localApi'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   confirmAndExecuteTrustedOperation,
@@ -21,6 +21,7 @@ import {
   saveServiceMode,
 } from '../assistantMode'
 import {
+  continueDomains,
   parseBatchDomains,
   parseQuickAction,
   runQuickAction,
@@ -184,6 +185,9 @@ describe('AS10/AS11/AS12 quickActions & batch DNS domains', () => {
   })
 
   it('recognizes DNS toggle, batch domain, GNB upgrade, and local status intents without any LLM', () => {
+    expect(continueDomains('a.com,b.com', '删除域名')).toBe('删除域名 a.com,b.com')
+    expect(continueDomains('添加域名 a.com', '删除域名')).toBe('添加域名 a.com')
+    expect(continueDomains('检查本机', '删除域名')).toBe('检查本机')
     expect(parseQuickAction('关闭 DNS 加速')).toEqual({ kind: 'dns_toggle', enable: false })
     expect(parseQuickAction('检查 GNB 更新')).toEqual({ kind: 'upgrade_check', component: 'gnb' })
     expect(parseQuickAction('检查本机')).toEqual({ kind: 'local_status' })
@@ -261,5 +265,38 @@ describe('AS14 assistantMode persistence & privacy notice', () => {
     expect(isOfficialNoticeAcknowledged()).toBe(false)
     acknowledgeOfficialNotice()
     expect(isOfficialNoticeAcknowledged()).toBe(true)
+  })
+})
+
+describe('local quick commands without model credentials', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+  it('reads the daemon fields for tunnel, active peers, DNS and UTC', async () => {
+    vi.spyOn(localGatewayApi, 'getNodeStatus').mockResolvedValue({ overlay_ip: '10.0.0.5', tun_up: true, process_up: true, routes_ok: true,
+      peers: [{ node_name: 'A', link: 'direct' }, { node_name: 'B', link: 'relay' }, { node_name: 'old', link: 'unknown' }] })
+    vi.spyOn(localApi, 'getAcceleration').mockResolvedValue({ enabled: true, dns_enabled: true, dns_sources: [], custom_domains: ['test.example'] })
+    vi.spyOn(localApi, 'getUtcStatus').mockResolvedValue({ enabled: true, configured: true, running: false, edge_candidates: [], peers: [] })
+    expect((await runQuickAction('查看当前 IP')).text).toContain('10.0.0.5')
+    const online = (await runQuickAction('在线设备')).text
+    expect(online).toContain('直连')
+    expect(online).toContain('中继')
+    expect(online).not.toContain('old')
+    expect((await runQuickAction('查看 DNS 加速域名')).text).toContain('test.example')
+    expect((await runQuickAction('查看 UTC 状态')).text).toContain('未运行')
+  })
+  it('reads installed GNB and share state without returning private paths', async () => {
+    vi.spyOn(localHttp, 'get').mockResolvedValueOnce({ data: { success: true, data: { component_states: { gnb: { current_version: 'v1.6.9' } } } } })
+      .mockResolvedValueOnce({ data: { success: true, data: { running: true, path: '/private' } } })
+    expect((await runQuickAction('查看 GNB 版本')).text).toContain('v1.6.9')
+    expect((await runQuickAction('查看共享状态')).text).toBe('文件共享 · 运行中')
+  })
+  it.each([['重启组网服务', 'local.repair.restart_gnb'], ['重新应用配置', 'local.repair.apply_config']])('only previews %s', async (prompt, name) => {
+    const request = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ success: true, preview: { operation_id: 'op' } }))
+    expect((await runQuickAction(prompt, 'node:123')).proposal).toBeUndefined()
+    expect(request).not.toHaveBeenCalled()
+    const result = await runQuickAction(prompt)
+    expect(result.proposal?.status).toBe('pending')
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls[0]?.[0]).toContain('/operations/preview')
+    expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body)).name).toBe(name)
   })
 })

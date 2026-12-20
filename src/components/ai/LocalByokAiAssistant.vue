@@ -118,10 +118,10 @@
         :streaming="streaming"
         :busy="streaming || executingProposal"
         :send-cooldown="sendCooldown"
-        :can-send-quick="isConfigured"
+        :can-send-quick="isQuickMode || isConfigured"
         empty-title="MyNet 智能助手"
         empty-hint="请先核对上方会话目标。切换设备后，原会话的待确认操作将取消。"
-        :quick-questions="target && target !== 'local' ? [] : quickQuestions"
+        :quick-questions="target && target !== 'local' ? [] : isQuickMode ? localPrompts : quickQuestions"
         :copied-message-index="copiedMessageIndex"
         :is-near-bottom="isNearBottom"
         show-user-copy
@@ -133,7 +133,7 @@
         :run-action-label="id => `执行：${actionTitle(id)}`"
         @scroll="onMessagesScroll"
         @scroll-to-bottom="scrollToBottom(true)"
-        @ask-quick="q => askQuick(q)"
+        @ask-quick="q => isQuickMode ? runQuickInput(q) : askQuick(q)"
         @toggle-traces="toggleTraces"
         @markdown-click="onMarkdownClick"
         @cancel-proposal="card => { card.status = 'cancelled' }"
@@ -260,7 +260,7 @@ import OperationHistoryPanel from './OperationHistoryPanel.vue'
 import { repairProposal } from '../../services/ai/actionProposals'
 import { detectCrossDeviceWriteIntent, type AssistantTarget, type KnownScopeNode } from '../../services/ai/assistantScope'
 import type { AssistantServiceMode } from '../../services/ai/assistantMode'
-import { runQuickAction } from '../../services/ai/quickActions'
+import { continueDomains, runQuickAction } from '../../services/ai/quickActions'
 import { previewTrustedOperation, type AssistantHistoryEntry } from '../../services/ai/trustedExecution'
 import {
   REPAIR_ACTIONS,
@@ -401,6 +401,8 @@ function toggleTraces(index: number): void {
 }
 
 const knownActionIds = REPAIR_ACTIONS.map((a) => a.id)
+const localPrompts = ['检查本机', '本机 IP', '添加加速域名', '删除加速域名', '查看在线设备', '查看 DNS 加速域名', '开启 DNS 加速', '关闭 DNS 加速',
+  '查看 GNB 版本', '检查 GNB 更新', '查看 UTC 状态', '查看共享状态', '重新应用配置', '重启组网服务']
 const quickQuestions = [
   '新手上手：检查我的进度，一步步带我完成注册、建节点和分享加速',
   '帮我深度检查本机健康状态、对端一致性和最近日志',
@@ -410,7 +412,7 @@ const quickQuestions = [
 
 const matchedSlashCommands = computed(() => matchSlashCommands(draft.value, 'local'))
 const slashMenuOpen = computed(
-  () => !streaming.value && !slashMenuDismissed.value && matchedSlashCommands.value.length > 0,
+  () => !isQuickMode.value && !streaming.value && !slashMenuDismissed.value && matchedSlashCommands.value.length > 0,
 )
 
 watch(draft, () => {
@@ -467,6 +469,11 @@ function actionTitle(id: string): string {
 }
 
 let quickTurn = 0
+let domainPrompt: string | undefined
+watch(() => [props.target, props.sessionKey, props.serviceMode, open.value], () => {
+  quickTurn++
+  domainPrompt = undefined
+})
 onBeforeUnmount(() => { quickTurn++ })
 
 async function runQuickInput(question: string): Promise<void> {
@@ -478,8 +485,11 @@ async function runQuickInput(question: string): Promise<void> {
   messages.value.push({ role: 'user', content: text })
   scrollToBottom(true)
   try {
-    const result = await runQuickAction(text, props.target || 'local', props.sessionKey)
+    const input = continueDomains(text, domainPrompt)
+    domainPrompt = undefined
+    const result = await runQuickAction(input, props.target || 'local', props.sessionKey)
     if (turn !== quickTurn) return
+    domainPrompt = result.domainPrompt
     if (result.updatePackage && open.value) {
       window.dispatchEvent(new CustomEvent('mynet:assistant-update', { detail: result.updatePackage }))
     }
@@ -550,7 +560,7 @@ function onInputEnter(): void {
       return
     }
   }
-  const exact = resolveExactSlashCommand(draft.value, 'local')
+  const exact = !isQuickMode.value && resolveExactSlashCommand(draft.value, 'local')
   if (exact) {
     executeSlashCommand(exact)
     return

@@ -14,10 +14,11 @@ import type { AssistantTarget } from './assistantScope'
 import { searchCachedKb } from './publicKbSync'
 import { previewTrustedOperation } from './trustedExecution'
 import { isLocalUpgradePlan, localUpgradeMessage, canConfirmLocalUpgrade } from '../../components/mynet/updateEntryLogic'
-import { localGatewayApi, localHttp } from '../local/localApi'
+import { localApi, localGatewayApi, localHttp } from '../local/localApi'
 
 export type QuickActionKind =
   | 'local_status'
+  | 'peers' | 'utc' | 'share' | 'dns_status' | 'gnb_version' | 'restart' | 'apply'
   | 'dns_toggle'
   | 'dns_domains_batch'
   | 'upgrade_check'
@@ -36,6 +37,7 @@ export interface ParsedQuickAction {
 
 export interface QuickActionResult {
   text: string
+  domainPrompt?: string
   updatePackage?: string
   proposal?: ActionProposalCard
 }
@@ -45,7 +47,7 @@ const DOMAIN_PATTERN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$
 /** 解析逗号、空格、换行、分号或顿号分隔的域名列表，返回去重合法列表与无效项。 */
 export function parseBatchDomains(raw: string): { valid: string[]; invalid: string[] } {
   const cleaned = raw
-    .replace(/^(?:批量)?(?:添加|新增|加入|删除|移除|去掉|取消)?(?:加速|DNS|dns)?域名[：:\s]*/i, '')
+    .replace(/^(?:批量)?(?:添加|新增|增加|加入|删除|移除|去掉|取消)?\s*(?:一个|一组)?\s*(?:DNS\s*)?(?:加速)?域名[：:\s]*/i, '')
     .trim()
   if (!cleaned) return { valid: [], invalid: [] }
 
@@ -71,21 +73,26 @@ export function parseBatchDomains(raw: string): { valid: string[]; invalid: stri
 }
 
 export function parseQuickAction(input: string): ParsedQuickAction {
-  const text = input.trim()
+  const text = input.trim().replace(/[。！!？?]+$/, '')
   if (!text) return { kind: 'unknown', query: '' }
+
+  if (/^(?:请|帮我)?(?:重新应用|应用当前|重载)(?:本机|组网)?配置$/.test(text)) return { kind: 'apply' }
+  if (/^(?:请|帮我)?重启(?:本机)?(?:gnb|组网)(?:服务|内核)?$/i.test(text.replace(/\s/g, ''))) return { kind: 'restart' }
+  if (/在线设备|在线节点|在线对端/.test(text)) return { kind: 'peers' }
+  if (/utc.*(?:状态|运行)|查看.*utc$/i.test(text)) return { kind: 'utc' }
+  if (/共享.*(?:状态|运行)|查看.*共享$/.test(text)) return { kind: 'share' }
+  if (/gnb.*版本/i.test(text) && !/更新|升级/.test(text)) return { kind: 'gnb_version' }
 
   // 1. 批量域名增删（AS11）
   const isRemoveDomain = /(?:删除|移除|去掉|取消).*(?:域名|domain)/i.test(text)
   const isAddDomain = /(?:添加|新增|加入|增加).*(?:域名|domain)/i.test(text)
   if (isRemoveDomain || isAddDomain) {
     const { valid, invalid } = parseBatchDomains(text)
-    if (valid.length > 0 || invalid.length > 0) {
-      return {
-        kind: 'dns_domains_batch',
-        domainOp: isRemoveDomain ? 'remove' : 'add',
-        domains: valid,
-        invalidTokens: invalid,
-      }
+    return {
+      kind: 'dns_domains_batch',
+      domainOp: isRemoveDomain ? 'remove' : 'add',
+      domains: valid,
+      invalidTokens: invalid,
     }
   }
 
@@ -97,6 +104,7 @@ export function parseQuickAction(input: string): ParsedQuickAction {
     return { kind: 'dns_toggle', enable: true }
   }
 
+  if (/DNS|加速域名/i.test(text)) return { kind: 'dns_status' }
   // 3. 升级检查 / GNB 独立升级（AS12）
   if (/(?:升级|更新|检查版本|检查更新).*(?:gnb|组件|本机|客户端|agent)?/i.test(text)) {
     return {
@@ -106,12 +114,18 @@ export function parseQuickAction(input: string): ParsedQuickAction {
   }
 
   // 4. 本机状态 / 健康检查（AS10）
-  if (/(?:检查本机|本机状态|健康检查|节点状态|查看状态|状态如何)/i.test(text)) {
+  if (/(?:检查本机|本机状态|健康检查|节点状态|查看状态|状态如何|组网体检|本机体检|(?:本机|当前|查看|组网)\s*IP)/i.test(text)) {
     return { kind: 'local_status' }
   }
 
   // 5. 本地知识库帮助检索（AS10 / AS13）
   return { kind: 'kb_help', query: text }
+}
+
+export function continueDomains(text: string, prompt?: string): string {
+  if (!prompt || /域名/u.test(text)) return text
+  const { valid, invalid } = parseBatchDomains(text)
+  return valid.length && !invalid.length ? prompt + ' ' + text : text
 }
 
 export async function runQuickAction(
@@ -136,30 +150,63 @@ export async function runQuickAction(
     }
   }
 
-  if (target !== 'local' && (parsed.kind === 'dns_toggle' || parsed.kind === 'dns_domains_batch' || parsed.kind === 'upgrade_check')) {
+  if (target !== 'local') {
     return {
       text: '当前会话不是「本机」，快捷修改操作仅针对本机生效。请切换到「本机」会话后再试。',
     }
   }
 
   if (parsed.kind === 'local_status') {
-    const [nodeStatus, statusObj] = await Promise.all([
-      localGatewayApi.getNodeStatus().catch(() => ({} as Record<string, unknown>)),
-      localGatewayApi.getStatus().catch(() => ({} as Record<string, unknown>)),
-    ])
-    const nodeName = String(nodeStatus.node_name || statusObj.node_name || '本机节点')
-    const state = String(nodeStatus.state || statusObj.state || 'unknown')
-    const vip = String(nodeStatus.virtual_ip || statusObj.virtual_ip || '未分配')
-    const accel = statusObj.exit_accel_enabled ?? statusObj.dns_accel_enabled
-    const accelText = accel === true ? '已开启' : accel === false ? '未开启' : '未知'
-    return {
-      text: `**本机状态检查完成**\n- 节点：${nodeName}\n- 运行状态：${state}\n- 虚拟 IP：${vip}\n- DNS 加速：${accelText}`,
-    }
+    const node = await localGatewayApi.getNodeStatus()
+    const acc = await localApi.getAcceleration().catch(() => null)
+    const dns = !acc ? '未知' : acc.enabled && acc.dns_enabled !== false ? '已开启' : '已关闭'
+    return { text: [
+      '**本机状态**', '组网 IP：' + (node.overlay_ip || '未分配'),
+      '运行状态：' + (node.one_line || node.state || '未知'),
+      ...([['GNB', node.process_up], ['隧道', node.tun_up], ['路由', node.routes_ok]] as const)
+        .map(([name, ok]) => name + '：' + (ok == null ? '未知' : ok ? '正常' : '未就绪')),
+      'DNS 加速：' + dns,
+    ].join('\n') }
+  }
+  if (parsed.kind === 'peers') {
+    const peers = (await localGatewayApi.getNodeStatus()).peers
+    if (!peers) return { text: '暂时无法获取在线设备。' }
+    const online = peers.filter(p => !p.is_self && ['direct', 'relay'].includes(p.link || ''))
+    return { text: ['本机在线对端 · ' + online.length, ...online.map(p =>
+      [p.node_name || p.node_id, p.overlay, p.link === 'direct' ? '直连' : '中继'].join(' · '))].join('\n') }
+  }
+  if (parsed.kind === 'dns_status') {
+    const cfg = await localApi.getAcceleration()
+    const domains = cfg.custom_domains || []
+    return { text: ['DNS 加速' + (cfg.enabled && cfg.dns_enabled !== false ? '已开启' : '已关闭'),
+      '自定义域名 · ' + domains.length, ...domains].join('\n') }
+  }
+  if (parsed.kind === 'utc') {
+    const utc = await localApi.getUtcStatus()
+    return { text: 'UTC · ' + (utc.running ? '运行中' : utc.enabled ? '已启用，未运行' : '未启用') }
+  }
+  if (parsed.kind === 'share' || parsed.kind === 'gnb_version') {
+    const { data } = await localHttp.get(parsed.kind === 'share' ? '/share/config' : '/upgrade/status')
+    if (!data?.success || !data.data) throw new Error('暂时无法获取状态')
+    if (parsed.kind === 'share') return { text: '文件共享 · ' + (data.data.running ? '运行中' : data.data.enabled ? '已启用，未运行' : '未启用') }
+    return { text: '本机 GNB 版本 · ' + (data.data.component_states?.gnb?.current_version || '未知') }
+  }
+  if (parsed.kind === 'restart' || parsed.kind === 'apply') {
+    const restart = parsed.kind === 'restart'
+    const action = restart ? 'local.repair.restart_gnb' : 'local.repair.apply_config'
+    const preview = await previewTrustedOperation(action, {}, { scope })
+    return { text: '请核对本机操作。', proposal: {
+      id: 'repair-' + preview.operation_id, kind: 'byo_local_change', status: 'pending', mutating: true,
+      title: restart ? '重启组网服务' : '重新应用配置',
+      summary: restart ? '停止并重新启动本机 GNB。' : '按当前配置重新设置组网与路由。',
+      impact: '组网连接可能短暂中断。', paramsPreview: [{ label: '目标', value: '本机' }],
+      payload: { trusted_action: action, trusted_operation_id: preview.operation_id, trusted_binding: preview.binding },
+    } }
   }
 
   if (parsed.kind === 'dns_toggle') {
     const enable = Boolean(parsed.enable)
-    const preview = await previewTrustedOperation('local.accel.toggle', { enabled: enable }, { scope })
+    const preview = await previewTrustedOperation('local.accel.toggle', { enabled: enable, dns_enabled: enable }, { scope })
     const title = enable ? '开启 DNS 加速' : '关闭 DNS 加速'
     const summary =
       preview.summary ||
@@ -196,6 +243,10 @@ export async function runQuickAction(
     const domains = parsed.domains ?? []
     const invalid = parsed.invalidTokens ?? []
     if (domains.length === 0) {
+      if (!invalid.length) {
+        const verb = parsed.domainOp === 'remove' ? '删除' : '添加'
+        return { domainPrompt: verb + '域名', text: '要' + verb + '哪些加速域名？多个域名可以用逗号分隔。下一步会展示变更，确认后才生效。' }
+      }
       return {
         text: `未识别到合法域名${invalid.length > 0 ? `（无效项：${invalid.join('、')}）` : ''}。请提供如 \`example.com, api.example.com\` 格式的域名列表。`,
       }
