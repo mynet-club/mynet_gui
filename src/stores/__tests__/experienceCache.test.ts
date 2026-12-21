@@ -47,6 +47,25 @@ describe('本机状态缓存', () => {
     expect(api.getAccelerationStatus).toHaveBeenCalledTimes(2)
   })
 
+  it('切回 Lite 复用在途与已完成请求，过期、写入或失败后重新获取', async () => {
+    const store = useExperienceStore()
+    const read = vi.fn().mockResolvedValue(1)
+    const get = () => store.readSetting('lite:devices', read, false, 300_000)
+    await Promise.all([get(), get()])
+    await store.readSetting('lite:share', read)
+    store.invalidateSettings('lite:share')
+    vi.advanceTimersByTime(299_999)
+    await get()
+    expect(read).toHaveBeenCalledTimes(2)
+    vi.advanceTimersByTime(1)
+    read.mockRejectedValueOnce(new Error('offline'))
+    await expect(get()).rejects.toThrow('offline')
+    await get()
+    expect(read).toHaveBeenCalledTimes(4)
+    await store.readSetting('lite:devices', read, true)
+    expect(read).toHaveBeenCalledTimes(5)
+  })
+
   it('状态迁移后下个周期复用 Agent 判定，不重复采集', async () => {
     const store = useExperienceStore()
     await store.refreshAll(false)

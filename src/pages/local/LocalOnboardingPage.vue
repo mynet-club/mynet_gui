@@ -3,7 +3,7 @@
     <div class="row items-center q-mb-md">
       <div class="text-h5">配置向导</div>
       <q-space />
-      <q-btn v-if="!embedded" flat dense label="关闭" @click="goHome" />
+      <q-btn flat dense label="退出向导" :disable="busy" @click="goHome" />
     </div>
 
     <!-- 步骤条（登录统一走专属 /auth/login，本向导专注设备部署与接入） -->
@@ -24,7 +24,7 @@
       </p>
       <div class="row q-gutter-sm">
         <q-btn color="primary" label="前往登录" @click="goToLogin" />
-        <q-btn v-if="!embedded" flat label="稍后再说" @click="goHome" />
+        <q-btn flat label="稍后再说" @click="goHome" />
       </div>
     </MynetConfigCard>
 
@@ -132,7 +132,12 @@
     </MynetConfigCard>
 
     <!-- 所有已有节点共用选择与确认流程，包括本机历史匹配。 -->
-    <q-dialog :model-value="showNodePickerModal" persistent no-esc-dismiss no-backdrop-dismiss>
+    <q-dialog
+      :model-value="showNodePickerModal"
+      :persistent="busy"
+      no-backdrop-dismiss
+      @update:model-value="open => { if (!open && showNodePickerModal) goHome() }"
+    >
       <q-card style="width: 720px; max-width: 92vw; max-height: 86vh; display: flex; flex-direction: column">
         <q-card-section class="row items-center q-pb-sm">
           <div>
@@ -142,6 +147,7 @@
             </div>
           </div>
           <q-space />
+          <q-btn flat dense label="退出向导" :disable="busy" @click="goHome" />
           <q-btn flat dense color="primary" label="重新检测" :disable="busy" @click="resolveMachine" />
           <q-badge color="primary" outline>{{ email || '已登录' }}</q-badge>
         </q-card-section>
@@ -270,6 +276,7 @@
           </template>
         </q-card-section>
         <q-card-actions align="right">
+          <q-btn flat label="退出向导" :disable="busy" @click="goHome" />
           <q-btn flat label="返回重选" :disable="busy" @click="closeDeploymentDialog" />
           <q-btn
             v-if="!deploymentTarget?.online"
@@ -362,6 +369,7 @@ const connectFailed = ref(false)
 let pollGeneration = 0
 let expectedNodeId = ''
 let unmounted = false
+const lookup = new AbortController()
 
 const isPureNewUser = computed(
   () => !resolving.value && !lookupFailed.value && !matchedNode.value && unboundNodes.value.length === 0 && boundNodes.value.length === 0
@@ -440,12 +448,15 @@ function resetAccountScopedState() {
 }
 
 function goHome() {
+  if (busy.value || unmounted) return
+  lookup.abort()
+  deployPrivateHex.value = ''
   cancelPolling()
   if (props.embedded) {
     emit('close')
     return
   }
-  router.push('/local/home')
+  router.replace('/local/home')
 }
 
 function finishOnboarding() {
@@ -454,7 +465,7 @@ function finishOnboarding() {
     emit('completed')
     return
   }
-  router.push('/local/home')
+  router.replace('/local/home')
 }
 
 function toast(ok: boolean, text: string) {
@@ -479,7 +490,8 @@ function normalizeCandidate(raw: Record<string, unknown>): MachineCandidateNode 
 
 async function refreshSession() {
   try {
-    const r = await localHttp.get('/wizard/state')
+    const r = await localHttp.get('/wizard/state', { signal: lookup.signal })
+    if (lookup.signal.aborted) return
     const d = (r.data as {
       data?: {
         logged_in?: boolean
@@ -511,7 +523,8 @@ async function resolveMachine() {
   msg.value = ''
   matchedNode.value = null
   try {
-    const res = await localHttp.post('/wizard/resolve-machine', {}, { timeout: 60000 })
+    const res = await localHttp.post('/wizard/resolve-machine', {}, { timeout: 60000, signal: lookup.signal })
+    if (lookup.signal.aborted) return
     const data = (res.data as { data?: Record<string, unknown> })?.data || {}
     if (data.matched !== true && data.matched !== false) throw new Error('设备识别结果不完整')
     resolvedMachine.value = String(data.machine_id || '')
@@ -539,10 +552,12 @@ async function resolveMachine() {
     unboundNodes.value = (candidates.unbound_precreated || []).map(normalizeCandidate).filter((n) => n.node_id)
     boundNodes.value = (candidates.bound_devices || []).map(normalizeCandidate).filter((n) => n.node_id)
   } catch (e) {
+    if (lookup.signal.aborted) return
     // 云端 resolve-machine 暂不可用/返回 401/404/410 时，兜底拉取 /config/cloud 展示已有节点，
     // 绝不把接口失败误判成“账号下 0 个节点的新用户”。
     try {
-      const cloudRes = await localHttp.get('/config/cloud', { timeout: 30000 })
+      const cloudRes = await localHttp.get('/config/cloud', { timeout: 30000, signal: lookup.signal })
+      if (lookup.signal.aborted) return
       const cloudData = (cloudRes.data as { data?: { nodes?: Record<string, unknown>[] } | Record<string, unknown>[] })?.data
       const arr = Array.isArray(cloudData)
         ? cloudData
@@ -572,6 +587,7 @@ async function resolveMachine() {
     } catch {
       /* 兜底列表拉取也失败，按原错误提示 */
     }
+    if (lookup.signal.aborted) return
     lookupFailed.value = true
     const isAuthErr =
       (e instanceof LocalApiError && e.needLogin) ||
@@ -861,18 +877,18 @@ watch(
 
 onMounted(async () => {
   await refreshSession()
-  await store.refreshAll().catch(() => undefined)
+  if (lookup.signal.aborted) return
   if (logged.value) {
     step.value = 3
     await resolveMachine()
   } else {
     step.value = 2
-    goToLogin()
   }
 })
 
 onUnmounted(() => {
   unmounted = true
+  lookup.abort()
   cancelPolling()
 })
 </script>

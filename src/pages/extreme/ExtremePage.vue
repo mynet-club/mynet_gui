@@ -99,7 +99,7 @@
 
       <!-- 未初始化本机节点时，直接在 Lite / 极致版内嵌初始化向导，完成后自动刷新并留在极致版 -->
       <div v-else-if="needsOnboarding" style="padding: 8px 0">
-        <LocalOnboardingPage embedded @completed="onOnboardingCompleted" />
+        <LocalOnboardingPage embedded @completed="onOnboardingCompleted" @close="router.replace('/local/home')" />
       </div>
 
       <!-- 未登录云端时的温和提示（不阻塞已初始化本机节点与本机分流操作） -->
@@ -169,7 +169,7 @@
             type="button"
             class="ex-btn"
             :class="action === 'stop' || phase === 'stopping' ? 'danger' : 'primary'"
-            :disabled="busy || loading || !action"
+            :disabled="busy || refreshingLocal || !action"
             :aria-busy="busy"
             aria-live="polite"
             @click="tunnel.toggle"
@@ -177,7 +177,7 @@
             {{ button }}
           </button>
           <button type="button" class="ex-btn" :disabled="loading || busy" @click="refreshAll()">
-            {{ loading ? '刷新中...' : '刷新' }}
+            {{ refreshingLocal ? '刷新中...' : '刷新' }}
           </button>
           <span v-if="selectedDevice.isLocal && tunnelError" class="text-negative" role="alert">
             {{ tunnelError }}
@@ -232,7 +232,7 @@
                 type="button"
                 class="ex-btn"
                 :class="shareConfig.running ? 'danger' : 'primary'"
-                :disabled="togglingShare || (!shareConfig.running && !selectedDevice.vip)"
+                :disabled="detailsLoading || togglingShare || (!shareConfig.running && !selectedDevice.vip)"
                 @click="toggleShareServe"
               >
                 {{ togglingShare ? '处理中...' : shareConfig.running ? '停止共享' : '开启共享' }}
@@ -529,7 +529,7 @@
                 type="button"
                 class="ex-switch"
                 :class="{ on: utcEnabled }"
-                :disabled="togglingUtc"
+                :disabled="detailsLoading || togglingUtc"
                 aria-label="切换本机 UTC 网络加速"
                 @click="toggleUtc"
               >
@@ -984,6 +984,9 @@ const experienceStore = useExperienceStore()
 
 const loading = ref(false)
 const hasProbed = ref(false)
+const detailsLoading = ref(false)
+const refreshingLocal = ref(false)
+let disposed = false
 const cloudAuthMissing = ref(false)
 const devices = ref<ExtremeDevice[]>([])
 const deviceStatusMap = ref<Record<string, 'online' | 'waiting' | 'offline'>>({})
@@ -1337,13 +1340,11 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
   const map = new Map<string, ExtremeDevice>()
 
   const local = isLocalMode()
-  const [nodeStatusRes, identityRes, capRes, accRes, utcRes, shareRes] = await Promise.allSettled([
+  const [nodeStatusRes, identityRes, capRes, accRes] = await Promise.allSettled([
     local ? experienceStore.nodeStatus : localGatewayApi.getNodeStatus(),
     local ? { data: { data: experienceStore.identityInfo } } : localHttp.get('/config/identity'),
     local ? experienceStore.capabilities : localApi.getCapabilities(),
     local ? experienceStore.acceleration : localApi.getAccelerationStatus(),
-    localApi.getUtcStatus(),
-    peerSessionService.getLocalShareConfig(),
   ])
 
   let identityName = ''
@@ -1430,6 +1431,27 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
     }
   }
 
+  return map
+}
+
+// Lite 的补充资料不能阻塞本机面板。按用户、网络区和本机节点隔离，切换视图复用在途请求。
+function liteKey(name: string) {
+  return JSON.stringify(['lite', authStore.user?.user_id || authStore.user?.email,
+    authStore.currentTenant?.tenant_id, localNodeId.value, name])
+}
+
+function liteRead<T>(name: string, fetchValue: () => Promise<T>, force: boolean, ttl = Infinity) {
+  return experienceStore.readSetting(liteKey(name), fetchValue, force, ttl)
+}
+
+async function loadDetails(force: boolean) {
+  const scope = liteKey('details')
+  const [utcRes, shareRes] = await Promise.allSettled([
+    liteRead('utc', () => localApi.getUtcStatus(), force, runtimeInterval),
+    liteRead('share', () => peerSessionService.getLocalShareConfig(), force),
+  ])
+  detailsLoading.value = false
+  if (disposed || scope !== liteKey('details')) return
   if (utcRes.status === 'fulfilled') {
     utcEnabled.value = !!utcRes.value.enabled
     utcConfigured.value = !!utcRes.value.configured
@@ -1442,8 +1464,6 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
     sharePathInput.value = shareRes.value.path || DEFAULT_SHARE_PATH
     shareAllowFriends.value = shareRes.value.allow_friends !== false
   }
-
-  return map
 }
 
 /**
@@ -1455,7 +1475,8 @@ async function refreshAvailablePeerShares() {
     return
   }
   try {
-    availablePeerShares.value = await peerSessionService.listAvailablePeerShares(localNodeId.value || undefined)
+    availablePeerShares.value = await liteRead('shares',
+      () => peerSessionService.listAvailablePeerShares(localNodeId.value || undefined), true, runtimeInterval)
   } catch {
     /* 云端共享列表瞬时失败时保留当前缓存 */
   }
@@ -1468,20 +1489,22 @@ function switchShareTab(tab: 'mine' | 'sharedWithMe') {
   }
 }
 
-async function mergeCloudLayer(map: Map<string, ExtremeDevice>) {
+async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) {
   if (!authStore.isAuthenticated && !tokenManager.getAccessToken()) {
     cloudAuthMissing.value = true
     availablePeerShares.value = []
     return
   }
 
+  const scope = liteKey('cloud')
   const [nodesRes, routesRes, reqRes, setRes, sharesRes] = await Promise.allSettled([
-    nodeService.getNodes({ per_page: 100 }, true),
-    routesService.getOverview(),
-    pairingService.listRequests(),
-    pairingService.getSettings(),
-    peerSessionService.listAvailablePeerShares(localNodeId.value || undefined),
+    liteRead('nodes', () => nodeService.getNodes({ per_page: 100 }, force), force, 5 * runtimeInterval),
+    liteRead('routes', () => routesService.getOverview(), force, 5 * runtimeInterval),
+    liteRead('requests', () => pairingService.listRequests(), force, runtimeInterval),
+    liteRead('pairing', () => pairingService.getSettings(), force),
+    liteRead('shares', () => peerSessionService.listAvailablePeerShares(localNodeId.value || undefined), force, runtimeInterval),
   ])
+  if (disposed || scope !== liteKey('cloud')) return
 
   if (sharesRes.status === 'fulfilled') {
     availablePeerShares.value = sharesRes.value
@@ -1587,14 +1610,32 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>) {
   }
 }
 
+function displayDevices(map: Map<string, ExtremeDevice>) {
+  const list = Array.from(map.values())
+  devices.value = list
+  if (!selectedId.value || !map.has(selectedId.value)) {
+    selectedId.value = localDevice.value?.id || list[0]?.id || ''
+  }
+}
+
 async function refreshAll(force = true) {
   if (busy.value || loading.value) return
   tunnelError.value = ''
   loading.value = true
+  refreshingLocal.value = true
+  detailsLoading.value = true
   try {
     if (isLocalMode()) {
+      // 从专业版进入时先展示确认过的本机数据，过期检查和云端请求都不挡首屏。
+      if (!force && experienceStore.nodeReady && !experienceStore.nodeStale && experienceStore.experience) {
+        const cached = await loadLocalLayer()
+        if (disposed) return
+        displayDevices(cached)
+        hasProbed.value = true
+      }
       await experienceStore.refreshAll(force)
       if (!force || !experienceStore.nodeReady) await experienceStore.refreshNode(false)
+      if (disposed) return
       const wizard = experienceStore.experience?.wizard as
         | { logged_in?: boolean; user_email?: string; user_id?: string | number; tenant_id?: string | number }
         | undefined
@@ -1602,14 +1643,21 @@ async function refreshAll(force = true) {
         authStore.syncFromLocalSession(wizard)
       }
     }
+    if (disposed) return
     const map = await loadLocalLayer()
-    await mergeCloudLayer(map)
-    const list = Array.from(map.values())
-    devices.value = list
-    if (!selectedId.value || !list.some((d) => d.id === selectedId.value)) {
-      selectedId.value = localDevice.value?.id || list[0]?.id || ''
+    if (disposed) return
+    refreshingLocal.value = false
+    if ((!devices.value.length || !force) && map.size) {
+      displayDevices(map)
+      hasProbed.value = true
     }
+    const details = loadDetails(force)
+    await mergeCloudLayer(map, force)
+    if (!disposed) displayDevices(map)
+    await details
   } finally {
+    refreshingLocal.value = false
+    detailsLoading.value = false
     loading.value = false
     hasProbed.value = true
   }
@@ -1690,6 +1738,7 @@ async function toggleUtc() {
       utcRefsReady.value = !!synced.refs_ready
     }
     const res = await localApi.putUtcAcceleration(next)
+    experienceStore.invalidateSettings(liteKey('utc'))
     utcEnabled.value = !!res.enabled
     utcConfigured.value = !!res.configured
     utcRefsReady.value = !!res.refs_ready
@@ -1789,6 +1838,7 @@ async function saveShareConfig() {
       path: sharePathInput.value.trim() || DEFAULT_SHARE_PATH,
       allow_friends: shareAllowFriends.value,
     })
+    experienceStore.invalidateSettings(liteKey('share'))
     shareConfig.value = res
     sharePathInput.value = res.path || sharePathInput.value
     shareAllowFriends.value = res.allow_friends !== false
@@ -1811,6 +1861,7 @@ async function toggleShareServe() {
       action,
       action === 'start' ? localDevice.value?.vip : undefined
     )
+    experienceStore.invalidateSettings(liteKey('share'))
     shareConfig.value = res
     syncLocalShareStatusToCloud(res).catch(() => undefined)
     notify(action === 'start' ? '本机共享文件夹已开启' : '本机共享文件夹已停止', 'positive')
@@ -2115,6 +2166,7 @@ async function savePairingSettings() {
   savingSettings.value = true
   try {
     const res = await pairingService.updateSettings(editOutboundLimit.value)
+    experienceStore.invalidateSettings(liteKey('pairing'))
     pairingSettings.value = res
     showSettingsModal.value = false
     notify('主动关联配额已更新', 'positive')
@@ -2168,6 +2220,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   tunnel.dispose()
   clearInterval(tunnelTimer)
   if (countdownTimer) clearInterval(countdownTimer)

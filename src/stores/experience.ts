@@ -76,19 +76,22 @@ export const useExperienceStore = defineStore('experience', () => {
   }
 
   // 页面级只读配置缓存，仅驻留内存。登录切换、显式刷新和配置写入时清空。
-  const settings = new Map<string, Promise<unknown>>()
+  const settings = new Map<string, { task: Promise<unknown>; expires: number }>()
   let sessionEpoch = 0
-  function readSetting<T>(key: string, fetchValue: () => Promise<T>, force = false): Promise<T> {
+  function readSetting<T>(key: string, fetchValue: () => Promise<T>, force = false, ttl = Infinity): Promise<T> {
     const cached = settings.get(key)
-    if (!force && cached) return cached as Promise<T>
+    if (!force && cached && Date.now() < cached.expires) return cached.task as Promise<T>
     const task = fetchValue().catch(e => {
-      if (settings.get(key) === task) settings.delete(key)
+      if (settings.get(key)?.task === task) settings.delete(key)
       throw e
     })
-    settings.set(key, task)
+    settings.set(key, { task, expires: Date.now() + ttl })
     return task
   }
-  function invalidateSettings() { settings.clear() }
+  function invalidateSettings(key?: string) {
+    if (key === undefined) settings.clear()
+    else settings.delete(key)
+  }
 
   function syncNames() {
     nodeNames.value = loadPersistedNames()
