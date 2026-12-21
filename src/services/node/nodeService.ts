@@ -30,7 +30,27 @@ import type {
  * 节点服务类
  * 提供节点的基础CRUD操作
  */
+export interface MobileAdvice {
+  node_id: string
+  node_name: string
+  os: string
+  mtu: number
+  target: number
+}
+
 export class NodeService {
+  async mobileRecommendations(): Promise<MobileAdvice[]> {
+    const { data } = await api.get('/nodes/mobile-recommendations', this.noCacheConfig(true))
+    if (!data.success || !Array.isArray(data.data)) throw new Error('获取移动设备建议失败')
+    return data.data
+  }
+
+  async optimizeMobileMtu(id: string): Promise<{ changed: boolean; mtu: number }> {
+    const { data } = await api.post('/nodes/' + id + '/optimize-mobile-mtu')
+    if (!data.success || !data.data) throw new Error('优化 MTU 失败')
+    return data.data
+  }
+
   
   private noCacheConfig(forceRefresh?: boolean, params?: Record<string, any>) {
     if (!forceRefresh) {
@@ -77,8 +97,8 @@ export class NodeService {
    * @param nodeName 节点名称 (3-255字符)
    * @returns 创建结果，含节点信息、配置和下一步操作提示
    */
-  async quickCreateNode(nodeName: string, vpnType: 'gnb' | 'wireguard' = 'gnb', description?: string): Promise<QuickCreateNodeResponse> {
-    const response = await api.post('/nodes/quick-create', { node_name: nodeName, vpn_type: vpnType, ...(description && { description }) })
+  async quickCreateNode(nodeName: string, vpnType: 'gnb' | 'wireguard' = 'gnb', description?: string, deviceOS?: string): Promise<QuickCreateNodeResponse> {
+    const response = await api.post('/nodes/quick-create', { node_name: nodeName, ...(deviceOS && { device_os: deviceOS }), vpn_type: vpnType, ...(description && { description }) })
     return response.data
   }
 
