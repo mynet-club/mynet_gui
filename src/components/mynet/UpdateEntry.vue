@@ -20,7 +20,9 @@
           <q-badge v-if="view.channel" outline>{{ view.channel }}</q-badge>
         </div>
         <p role="status">{{ executionMessage || view.statusMessage }}</p>
-        <q-linear-progress v-if="checking || installing" indeterminate class="q-my-sm" />
+        <q-linear-progress v-if="installing && transaction?.phase === 'DOWNLOADING' && transaction.total_bytes"
+          :value="(transaction.downloaded_bytes || 0) / transaction.total_bytes" class="q-my-sm" />
+        <q-linear-progress v-else-if="checking || installing" indeterminate class="q-my-sm" />
         <q-btn v-if="selection !== 'all'" flat dense color="primary" icon="arrow_back"
           :disable="checking || installing" label="返回全部组件" @click="selectPackage('all')" />
         <template v-if="!checking">
@@ -67,7 +69,7 @@
         <q-btn v-if="!desktopConfirming" flat :loading="checking" :disable="installing" label="重新检查" @click="check()" />
         <template v-if="view.canInstall && !executionMessage && !cliCommand && !cliCommandGuidance">
           <q-btn v-if="!invoke && (!localBrowser || desktopConfirming)" flat label="查看终端命令" @click="confirmLite" />
-          <q-btn v-if="(invoke || localBrowser) && !desktopConfirming" color="primary" unelevated :label="view.actionLabel" @click="desktopConfirming = true" />
+          <q-btn v-if="(invoke || localBrowser) && !desktopConfirming" color="primary" unelevated :label="view.actionLabel" @click="invoke && plan && !fullInstaller ? installUnified() : desktopConfirming = true" />
           <template v-if="desktopConfirming">
             <q-btn flat label="取消" @click="desktopConfirming = false" />
             <q-btn color="primary" unelevated :disable="localBrowser && !grant" :label="'确认' + view.actionLabel" @click="installUnified" />
@@ -291,6 +293,40 @@ function open() {
   if (!checking.value) selectPackage('all')
 }
 
+const trackingKey = 'mynet.pending-update'
+let disposed = false
+async function trackUpdate(payload: NonNullable<ReturnType<typeof buildV2RunPayload>>) {
+  agentMessage.value = '后台服务正在应用更新，等待确认…'
+  for (let i = 0; i < 1800 && !disposed; i++) {
+    await delay(2000)
+    let polled: LocalUpgradeTransaction | undefined
+    try {
+      const resp = await localHttp.get('/upgrade/status', { timeout: 4000 })
+      polled = resp.data?.data as LocalUpgradeTransaction | undefined
+    } catch { continue }
+    if (!polled?.phase || !matchesUpgradeRequest(polled, payload)) {
+      if (i >= 60 && polled?.phase) break
+      continue
+    }
+    transaction.value = polled
+    agentMessage.value = localTransactionMessage(polled)
+    if (['COMMITTED', 'ROLLED_BACK', 'FAILED'].includes(polled.phase)) sessionStorage.removeItem(trackingKey)
+    if (polled.phase === 'COMMITTED') {
+      agentMessage.value = '更新完成，正在刷新…'
+      await syncPublicKb({ force: true }).catch(() => undefined)
+      await reportDesktopHello()
+      return { ok: true, message: agentMessage.value }
+    }
+    if (['ROLLED_BACK', 'FAILED'].includes(polled.phase)) {
+      agentMessage.value = `${localTransactionMessage(polled)}${polled.reason ? ` · ${polled.reason}` : ''}`
+      return { ok: false, message: agentMessage.value }
+    }
+  }
+  if (!disposed) sessionStorage.removeItem(trackingKey)
+  agentMessage.value = '尚未确认更新结果，请稍后重新检查。'
+  return { ok: false, message: agentMessage.value }
+}
+
 async function runAgentUpgrade(): Promise<{ ok: boolean; message: string }> {
   if (isLocalUpgradePlan(plan.value)) {
     const requestID = `desktop-${Date.now()}-${plan.value.plan_id.slice(0, 12)}`
@@ -303,7 +339,7 @@ async function runAgentUpgrade(): Promise<{ ok: boolean; message: string }> {
     try {
       const { data } = await localHttp.post('/upgrade/run', payload, {
         timeout: 900000,
-        ...(localBrowser ? { headers: { 'X-MyNet-Upgrade-Grant': grant.value } } : {}),
+        headers: localBrowser ? { 'X-MyNet-Upgrade-Grant': grant.value } : { 'X-MyNet-Desktop-Confirm': '1' },
       })
       const tx = data?.data as LocalUpgradeTransaction | undefined
       if (tx?.phase) {
@@ -318,29 +354,8 @@ async function runAgentUpgrade(): Promise<{ ok: boolean; message: string }> {
           agentMessage.value = `${localTransactionMessage(tx)}${tx.reason ? ` · ${tx.reason}` : ''}`
           return { ok: false, message: agentMessage.value }
         }
-        agentMessage.value = '后台服务正在应用更新，等待确认…'
-        for (let i = 0; i < 65; i++) {
-          await delay(2000)
-          let polled: LocalUpgradeTransaction | undefined
-          try {
-            const resp = await localHttp.get('/upgrade/status', { timeout: 4000 })
-            polled = resp.data?.data as LocalUpgradeTransaction | undefined
-          } catch { continue }
-          if (!polled?.phase || !matchesUpgradeRequest(polled, payload)) continue
-          transaction.value = polled
-          if (polled.phase === 'COMMITTED') {
-            agentMessage.value = '更新完成，正在刷新…'
-            await syncPublicKb({ force: true }).catch(() => undefined)
-            await reportDesktopHello()
-            return { ok: true, message: agentMessage.value }
-          }
-          if (['ROLLED_BACK', 'FAILED'].includes(polled.phase)) {
-            agentMessage.value = `${localTransactionMessage(polled)}${polled.reason ? ` · ${polled.reason}` : ''}`
-            return { ok: false, message: agentMessage.value }
-          }
-        }
-        agentMessage.value = '尚未确认更新结果，请稍后重新检查。'
-        return { ok: false, message: agentMessage.value }
+        sessionStorage.setItem(trackingKey, JSON.stringify(payload))
+        return await trackUpdate(payload)
       }
       agentMessage.value = '更新请求已提交，请稍后重新检查。'
       return { ok: false, message: agentMessage.value }
@@ -351,10 +366,7 @@ async function runAgentUpgrade(): Promise<{ ok: boolean; message: string }> {
         return { ok: false, message: '授权无效、已过期或服务不支持。请重新检查后授权，或使用终端命令。' }
       }
       if (httpStatus === 403) {
-        const built = buildLocalUpgradeCommand(plan.value, requestID)
-        cliCommand.value = built.command
-        cliCommandGuidance.value = built.guidance
-        agentMessage.value = built.command ? '目标设备升级需要高权限确认，请按下方提示执行终端命令。' : built.guidance
+        agentMessage.value = '未获得本机确认，或更新计划已变化。请重新检查后重试。'
         return { ok: false, message: agentMessage.value }
       }
       agentMessage.value = '更新未确认 · ' + errorText(e)
@@ -390,7 +402,8 @@ async function runAgentUpgrade(): Promise<{ ok: boolean; message: string }> {
           return { ok: false, message: agentMessage.value }
         }
       }
-      agentMessage.value = '尚未确认更新结果，请稍后重新检查。'
+      if (!disposed) sessionStorage.removeItem(trackingKey)
+  agentMessage.value = '尚未确认更新结果，请稍后重新检查。'
       return { ok: false, message: agentMessage.value }
     }
 
@@ -449,9 +462,22 @@ function openAssistantPlan(event: Event) {
 }
 onMounted(() => {
   window.addEventListener('mynet:assistant-update', openAssistantPlan)
+  const pending = sessionStorage.getItem(trackingKey)
+  if (pending) {
+    installing.value = true
+    visible.value = true
+    trackUpdate(JSON.parse(pending)).then(result => {
+      executionMessage.value = result.message
+      if (result.ok) window.location.reload()
+    }).finally(() => { installing.value = false })
+    return
+  }
   if (invoke) check(true).catch(e => { planError.value = errorText(e) })
 })
-onBeforeUnmount(() => window.removeEventListener('mynet:assistant-update', openAssistantPlan))
+onBeforeUnmount(() => {
+  disposed = true
+  window.removeEventListener('mynet:assistant-update', openAssistantPlan)
+})
 
 watch(visible, open => {
   if (!open) grant.value = ''
