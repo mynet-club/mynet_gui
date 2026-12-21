@@ -4,7 +4,7 @@
     <AppPageHeader
       title="域名加速"
       subtitle="按域名规则将指定流量经优选出口节点转发，并支持 DNS 接管与本地三名单叠加。"
-      :badge="draft.enabled ? '运行中' : '已关闭'"
+      :badge="!draft.enabled ? '已关闭' : draft.global_mode && !store.acceleration?.runtime?.active ? '未就绪' : '运行中'"
       :badge-tone="draft.enabled ? 'ok' : 'muted'"
       :badge-dot="true"
     >
@@ -32,10 +32,15 @@
     <AppNoticeBanner
       v-else-if="!draft.enabled"
       tone="info"
-      message="域名加速当前已关闭；开启下方主开关后，出口转发与 DNS 接管将立即生效。"
+      message="加速当前已关闭。开启后可分别设置全局模式和 DNS 接管。"
     />
     <AppNoticeBanner
-      v-else-if="!draft.dns_enabled"
+      v-else-if="draft.global_mode && !store.acceleration?.runtime?.active"
+      tone="warn"
+      :message="store.acceleration?.runtime?.state === 'global_error' ? '全局模式应用失败，请检查防火墙权限和路由。IPv6 阻断未确认。' : '全局模式尚未确认生效，请刷新状态检查 IPv6 阻断与出口路由。'"
+    />
+    <AppNoticeBanner
+      v-else-if="!draft.dns_enabled && !draft.global_mode"
       tone="warn"
       message="域名加速已开启，但 DNS 接管未开启：当前仅按出口/路由转发，不做域名加速。"
     />
@@ -52,7 +57,7 @@
           </div>
           <div>
             <div class="ui-hero-title">
-              <span>{{ draft.enabled ? '域名分流加速已生效' : '域名加速已暂停' }}</span>
+              <span>{{ !draft.enabled ? '域名加速已暂停' : draft.global_mode ? '全局模式 · IPv4' : '域名分流加速已生效' }}</span>
               <span
                 v-if="draft.enabled && exitNodeLine"
                 class="ui-pill"
@@ -98,6 +103,18 @@
         title="转发与规则配置"
         description="点击右侧按钮在独立浮层中完成配置，保存后立即下发至本机域名加速。"
       >
+        <AppSettingRow v-if="store.isDesktop" label="全局模式"
+          hint="除本机直连网段、常用私网、传输端点和直连 IP 外，所有 IPv4 流量均走所选出口。启用期间阻断 IPv6 网络流量，关闭后解除阻断。">
+          <div class="row-sub">
+            {{ draft.global_mode ? '全局模式优先于域名和 IP 名单，关闭后恢复原分流。' :
+              !primaryExitOption ? '请先选择出口节点。' : !draft.enabled ? '请先开启加速。' : '当前按名单分流。' }}
+          </div>
+          <template #action>
+            <q-toggle v-model="draft.global_mode" aria-label="全局模式" class="ui-accent-toggle"
+              :disable="store.applying || (!draft.global_mode && (!primaryExitOption || !draft.enabled))"
+              @update:model-value="onToggleGlobal" />
+          </template>
+        </AppSettingRow>
         <!-- Row 1：出口节点 -->
         <AppSettingRow
           label="出口节点"
@@ -809,6 +826,7 @@ function notify(message: string, type: 'positive' | 'warning' | 'negative' = 'po
 function resetDraftFromStore() {
   const acc = store.acceleration as {
     enabled?: boolean
+    global_mode?: boolean
     dns_enabled?: boolean
     exit_peer?: string
     dns_sources?: string[]
@@ -817,6 +835,7 @@ function resetDraftFromStore() {
   } | null
   draft.value = {
     enabled: acc?.enabled ?? false,
+    global_mode: !!acc?.global_mode,
     dns_enabled: acc?.dns_enabled ?? false,
     dns_sources: (acc?.dns_sources && acc.dns_sources.length ? acc.dns_sources : ['custom', 'tenant', 'peer', 'clean_public']) as string[],
     custom_dns: [...(acc?.custom_dns || draft.value.custom_dns || [])],
@@ -932,10 +951,22 @@ async function onRefreshAll() {
   }
 }
 
+async function onToggleGlobal(v: boolean) {
+  errorMsg.value = ''
+  draft.value.global_mode = v
+  try {
+    await store.applyAcceleration(draft.value)
+    notify('已保存，PC 加速会话将在下一次刷新时更新路由。')
+  } catch (e) {
+    errorMsg.value = displayError(e)
+    resetDraftFromStore()
+  }
+}
+
 async function onToggleEnabled(v: boolean | number | null) {
   errorMsg.value = ''
   draft.value.enabled = !!v
-  if (!draft.value.enabled) draft.value.dns_enabled = false
+  if (!draft.value.enabled) { draft.value.dns_enabled = false; draft.value.global_mode = false }
   try {
     await store.applyAcceleration(draft.value)
     try { await savePluginProxyPatch({ exits: exitMulti.value }) } catch { /* 不挡总开关 */ }

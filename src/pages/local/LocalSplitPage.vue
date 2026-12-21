@@ -66,18 +66,34 @@
 
       <div class="row items-center q-mt-md q-gutter-sm">
         <q-btn outline color="primary" label="即时刷新" :disable="busy" @click="load" />
-        <q-btn outline color="primary" label="从云端拉取" :loading="pulling" @click="onPull" />
+        <q-btn outline color="primary" label="从云端拉取" :loading="pulling" :disable="busy" @click="onPull" />
         <q-space />
         <div v-if="dirty" class="text-caption text-warning">有未保存更改</div>
         <q-btn flat label="重置" :disable="busy || !dirty" @click="resetDraft" />
-        <q-btn color="primary" label="保存并生效" :loading="busy" :disable="busy || !dirty" @click="save" />
+        <q-btn color="primary" label="保存并生效" :loading="submitting" :disable="busy || !dirty" @click="save" />
       </div>
       <q-banner v-if="msg" dense class="q-mt-sm" :class="msgOk ? 'bg-positive' : 'bg-negative'" style="color:#fff">{{ msg }}</q-banner>
+      <template v-if="showSourcePlan">
+        <SourceAclEditor
+          v-if="experience.feature('source_acl')"
+          :value="data.source_acl"
+          :active="!!data.local?.policy?.enabled && data.local.policy.role !== 'server'"
+          :conflict="!!proxy.full_tunnel || proxy.doh_mode === 'tunnel'"
+          :busy="submitting || loading || pulling || dirty"
+          @editing="sourceEditing = $event"
+          @saved="data.source_acl = $event"
+        />
+        <p v-else class="q-mt-md text-caption">来源控制需要支持此功能的 MyNet 网关和 nftables。</p>
+        <SourceAclPlan class="q-mt-md" />
+      </template>
     </MynetAsyncState>
   </div>
 </template>
 
 <script setup lang="ts">
+import SourceAclEditor from './SourceAclEditor.vue'
+import SourceAclPlan from './SourceAclPlan.vue'
+import { useExperienceStore } from '../../stores/experience'
 import { errorMessage } from '../../utils/feedback'
 import { computed, onMounted, ref, watch } from 'vue'
 import { localGatewayApi, LocalApiError } from '../../services/local/localApi'
@@ -86,10 +102,17 @@ import MynetAsyncState from '../../components/mynet/MynetAsyncState.vue'
 import MynetConfigCard from '../../components/mynet/MynetConfigCard.vue'
 import MynetFieldRow from '../../components/mynet/MynetFieldRow.vue'
 
+const experience = useExperienceStore()
+const showSourcePlan = computed(() => experience.isGateway &&
+  experience.feature('proxy_policy') &&
+  /^(linux|openwrt)(\/|$)/i.test(experience.capabilities?.platform ?? ''))
+
 const data = ref<PluginProxyStatus>({})
 const err = ref<LocalApiError | null>(null)
 const loading = ref(false)
-const busy = ref(false)
+const submitting = ref(false)
+const sourceEditing = ref(false)
+const busy = computed(() => submitting.value || sourceEditing.value)
 const pulling = ref(false)
 const msg = ref('')
 const msgOk = ref(true)
@@ -189,14 +212,16 @@ const baseProxied = computed(() => proxy.value.domain_rules?.proxied || [])
 const customProxiedCount = computed(() => draft.value.domain_rules?.custom_domains?.length || 0)
 
 function resetDraft() {
-  const p = proxy.value
+  const p = showSourcePlan.value ? data.value.local?.policy ?? proxy.value : proxy.value
   draft.value = {
+    ...(showSourcePlan.value ? p : {}),
     enabled: !!p.enabled,
     local_only: p.local_only ?? true,
     role: p.role || 'client',
     region: p.region || 'domestic',
     policy: p.policy || 'whitelist',
     domain_rules: {
+      ...(showSourcePlan.value ? p.domain_rules : {}),
       platform_dns: p.domain_rules?.platform_dns || '',
       tunnel_server: p.domain_rules?.tunnel_server || '',
       exit_dns: p.domain_rules?.exit_dns || '',
@@ -244,10 +269,12 @@ async function onPull() {
 }
 
 async function save() {
-  busy.value = true
+  submitting.value = true
   msg.value = ''
   try {
-    await localGatewayApi.postPluginProxy(draft.value)
+    const payload = { ...draft.value }
+    if (payload.region !== proxy.value.region || payload.policy !== proxy.value.policy) delete payload.split
+    await localGatewayApi.postPluginProxy(payload)
     msgOk.value = true
     msg.value = '已保存并生效'
     await load()
@@ -255,7 +282,7 @@ async function save() {
     msgOk.value = false
     msg.value = errorMessage(e)
   } finally {
-    busy.value = false
+    submitting.value = false
   }
 }
 

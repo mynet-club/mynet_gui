@@ -108,6 +108,7 @@ export interface ExitProbeStatus {
 }
 
 export interface AccelerationStatus {
+  global_mode?: boolean
   enabled: boolean
   dns_enabled?: boolean
   lifecycle: AccelerationLifecycle
@@ -136,6 +137,7 @@ export interface AccelerationStatus {
 }
 
 export interface AccelerationConfig {
+  global_mode?: boolean
   enabled: boolean
   dns_enabled?: boolean
   dns_sources: string[]
@@ -268,7 +270,20 @@ export interface ProxyIntentView {
   policy?: ProxyPolicyView
 }
 
+export type SourceAction = 'direct' | 'proxy' | 'whitelist' | 'blacklist' | 'deny'
+export interface SourceRule {
+  action: SourceAction
+  all?: boolean
+  groups?: { addresses?: string[]; macs?: string[]; nodes?: string[] }[]
+}
+export interface SourceACL {
+  enabled: boolean
+  lan: string[]
+  rules: SourceRule[]
+}
+
 export interface PluginProxyStatus {
+  source_acl?: SourceACL
   effective?: ProxyIntentView | null
   local?: ProxyIntentView | null
   cloud?: ProxyIntentView | null
