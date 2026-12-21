@@ -284,7 +284,7 @@ async function check(background = false) {
 
 function selectPackage(pkg: string) {
   selection.value = pkg
-  void check()
+  check()
 }
 function open() {
   visible.value = true
@@ -435,7 +435,7 @@ async function installUnified() {
   }
 }
 
-onMounted(() => { if (invoke) void check(true) })
+onMounted(() => { if (invoke) check(true) })
 
 watch(visible, open => {
   if (!open) grant.value = ''
