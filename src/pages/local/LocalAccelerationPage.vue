@@ -568,7 +568,7 @@ import { notifyError } from 'src/composables/useNotify'
 import { errorMessage as displayError } from 'src/utils/feedback'
 import { computed, onMounted, ref, watch } from 'vue'
 import { LocalStorage, useQuasar } from 'quasar'
-import { mergePersistedNames, loadPersistedNames, peerDisplayName, type NodeNameSource } from '../../utils/nodeDisplay'
+import { peerDisplayName } from '../../utils/nodeDisplay'
 import { formatExitNodeDetail, formatExitNodeLine, exitNodeTone } from '../../utils/exitProbe'
 import {
   AI_DOMAIN_PRESETS,
@@ -581,7 +581,7 @@ import {
 } from '../../utils/aiDomainPresets'
 import { useExperienceStore } from '../../stores/experience'
 import { localApi, localGatewayApi } from '../../services/local/localApi'
-import type { AccelerationConfig, LocalPeer } from '../../types/local'
+import type { AccelerationConfig } from '../../types/local'
 import MynetAsyncState from '../../components/mynet/MynetAsyncState.vue'
 import AppPageHeader from '../../components/ui/AppPageHeader.vue'
 import AppSettingGroup from '../../components/ui/AppSettingGroup.vue'
@@ -608,8 +608,8 @@ const dnsDrawerOpen = ref(false)
 const domainsModalOpen = ref(false)
 
 const exitMulti = ref<string[]>([])
-const peerList = ref<LocalPeer[]>([])
-const nodeNames = ref<NodeNameSource>({})
+const peerList = computed(() => store.nodeStatus.peers || [])
+const nodeNames = computed(() => store.nodeNames)
 const cloudDomains = ref<string[]>([])
 const cloudSearch = ref('')
 const domainExpertMode = ref<boolean>(LocalStorage.getItem<boolean>(DOMAIN_EXPERT_MODE_KEY) ?? false)
@@ -851,7 +851,7 @@ function resetDraftFromStore() {
 
 async function loadPluginProxyData() {
   try {
-    const d = await localGatewayApi.getPluginProxy() as {
+    const d = await store.readSetting('proxy', () => localGatewayApi.getPluginProxy()) as {
       effective?: { policy?: { exits?: { node_id?: string; enabled?: boolean; order?: number }[] } }
       local?: {
         policy?: {
@@ -894,11 +894,12 @@ async function savePluginProxyPatch(opts: { customDirect?: string[]; exits?: str
     policy.exits = opts.exits.map((id, i) => ({ node_id: id, enabled: true, weight: 10, order: i + 1 }))
   }
   await localGatewayApi.postPluginProxy(policy)
+  store.invalidateSettings()
 }
 
 async function loadDomainsData() {
   try {
-    const res = await localApi.getDomains()
+    const res = await store.readSetting('domains', () => localApi.getDomains())
     cloudDomains.value = res.cloud_domains ?? []
     blockedText.value = (res.custom_blocked || []).join('\n')
     blockEnabled.value = res.blocked_enabled !== false
@@ -911,7 +912,7 @@ async function loadDomainsData() {
 
 async function loadDnsConfig() {
   try {
-    const r = await localGatewayApi.runCommand(['proxy', 'dns-hook', 'dns', 'status', '--json'], 10000)
+    const r = await store.readSetting('dns', () => localGatewayApi.runCommand(['proxy', 'dns-hook', 'dns', 'status', '--json'], 10000))
     const d = JSON.parse(r.stdout || '{}') as { upstreams?: string[] }
     dnsUpstreams.value = d.upstreams || []
   } catch {
@@ -921,7 +922,7 @@ async function loadDnsConfig() {
 
 async function loadAdblock() {
   try {
-    const r = await localGatewayApi.runCommand(['proxy', 'dns-hook', 'ad-block', 'status'], 15000)
+    const r = await store.readSetting('adblock', () => localGatewayApi.runCommand(['proxy', 'dns-hook', 'ad-block', 'status'], 15000))
     const t = r.stdout || ''
     const on = /enabled=true|已启用/.test(t)
     const m = t.match(/domains=(\d+)/)
@@ -942,8 +943,7 @@ async function onRefreshAll() {
       loadPluginProxyData(),
       loadDnsConfig(),
       loadDomainsData(),
-      loadAdblock(),
-      localGatewayApi.getNodeStatus().then((st) => { peerList.value = st.peers || [] })
+      loadAdblock()
     ])
     resetDraftFromStore()
   } finally {
@@ -1040,6 +1040,7 @@ async function onRefreshDomains() {
   refreshingDomains.value = true
   try {
     const res = await localApi.refreshDomains()
+    store.invalidateSettings()
     cloudDomains.value = res.cloud_domains ?? []
     notify('云端加速清单已刷新')
   } catch (e) {
@@ -1060,6 +1061,7 @@ async function onSaveDomainsModal() {
       notify('AI 与开发加速设置已保存生效')
     } else if (domainTab.value === 'block') {
       await localApi.putBlocked(parseLines(blockedText.value), blockEnabled.value)
+      store.invalidateSettings()
       await loadAdblock()
       notify('拦截名单已保存生效')
     } else if (domainTab.value === 'direct') {
@@ -1079,11 +1081,7 @@ async function onSaveDomainsModal() {
 }
 
 onMounted(() => {
-  Promise.allSettled([store.refreshAll(), loadPluginProxyData()]).then(() => resetDraftFromStore())
-  localGatewayApi.getNodeStatus().then((st) => { peerList.value = st.peers || [] }).catch(() => undefined)
-  localApi.getNodeNames()
-    .then((res) => { nodeNames.value = mergePersistedNames(res.names || {}) })
-    .catch(() => { nodeNames.value = loadPersistedNames() })
+  Promise.allSettled([store.refreshAll(false), loadPluginProxyData()]).then(() => resetDraftFromStore())
   loadAdblock()
   loadDnsConfig()
   loadDomainsData()

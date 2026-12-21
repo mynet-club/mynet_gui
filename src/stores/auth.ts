@@ -192,6 +192,7 @@ export const useAuthStore = defineStore('auth', () => {
         if (!options?.skipLocalSync) {
           try {
             const { useExperienceStore } = await import('./experience')
+            useExperienceStore().resetSession()
             await useExperienceStore().refreshAll()
           } catch (expError) {
             debug.warn('🔧 [AUTH] Experience refresh skipped after local login:', expError)
@@ -315,6 +316,7 @@ export const useAuthStore = defineStore('auth', () => {
       if (!options?.skipLocalSync) {
         try {
           const { useExperienceStore } = await import('./experience')
+          useExperienceStore().resetSession()
           await useExperienceStore().refreshAll()
         } catch {
           /* ignore */

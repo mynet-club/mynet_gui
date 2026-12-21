@@ -49,6 +49,7 @@ vi.mock('../../services/tenant/tenantService', () => ({
 
 vi.mock('../experience', () => ({
   useExperienceStore: () => ({
+    resetSession: vi.fn(),
     refreshAll
   })
 }))

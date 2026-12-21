@@ -70,7 +70,7 @@
 import { errorMessage } from '../../utils/feedback'
 import { useExperienceStore } from '../../stores/experience'
 import { computed, onMounted, ref, watch } from 'vue'
-import { mergePersistedNames, loadPersistedNames, peerDisplayName, type NodeNameSource } from '../../utils/nodeDisplay'
+import { peerDisplayName } from '../../utils/nodeDisplay'
 import { localGatewayApi, LocalApiError } from '../../services/local/localApi'
 import type { PluginProxyStatus, ProxyACLView, ProxyExitView, UiState } from '../../types/local'
 import MynetAsyncState from '../../components/mynet/MynetAsyncState.vue'
@@ -79,7 +79,7 @@ import MynetFieldRow from '../../components/mynet/MynetFieldRow.vue'
 
 const store = useExperienceStore()
 const data = ref<PluginProxyStatus>({})
-const nodeNames = ref<NodeNameSource>({})
+const nodeNames = computed(() => store.nodeNames)
 const err = ref<LocalApiError | null>(null)
 const loading = ref(false)
 const busy = ref(false)
@@ -142,7 +142,7 @@ async function load() {
   loading.value = true
   err.value = null
   try {
-    data.value = await localGatewayApi.getPluginProxy()
+    data.value = await store.readSetting('proxy', () => localGatewayApi.getPluginProxy())
     resetDraft()
   } catch (e) {
     err.value = e instanceof LocalApiError ? e : new LocalApiError({ success: false, message: errorMessage(e) })
@@ -163,7 +163,8 @@ async function save() {
       acl: acl.value
     }
     await localGatewayApi.postPluginProxy(body)
-    await load()
+    store.invalidateSettings()
+    await Promise.all([load(), store.refreshAcceleration()])
   } catch (e) {
     err.value = e instanceof LocalApiError ? e : new LocalApiError({ success: false, message: errorMessage(e) })
   } finally {
@@ -176,19 +177,8 @@ function displayExit(id?: string) {
   return nodeNames.value[id] || peerDisplayName({ node_id: id }, nodeNames.value)
 }
 
-async function loadNames() {
-  try {
-    const { localApi } = await import('../../services/local/localApi')
-    const res = await localApi.getNodeNames()
-    nodeNames.value = mergePersistedNames(res.names || {})
-  } catch {
-    nodeNames.value = loadPersistedNames()
-  }
-}
-
 onMounted(() => {
   load()
-  loadNames()
 })
 </script>
 

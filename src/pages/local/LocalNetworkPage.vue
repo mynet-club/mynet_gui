@@ -401,13 +401,13 @@
 <script setup lang="ts">
 import { notifyError } from 'src/composables/useNotify'
 import { errorMessage } from '../../utils/feedback'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
-import { mergePersistedNames, loadPersistedNames, type NodeNameSource } from '../../utils/nodeDisplay'
+
 import { buildEndpointTree, parseSystemRoutes, type SystemRouteEntry } from '../../utils/networkRoutes'
-import { localGatewayApi, LocalApiError } from '../../services/local/localApi'
-import type { LocalNodeStatus } from '../../types/local'
+import { localGatewayApi } from '../../services/local/localApi'
+import { useExperienceStore } from '../../stores/experience'
 import MynetTopology from '../../components/mynet/MynetTopology.vue'
 import AppPageHeader from '../../components/ui/AppPageHeader.vue'
 import AppNoticeBanner from '../../components/ui/AppNoticeBanner.vue'
@@ -416,9 +416,10 @@ import AppConfirmDialog from '../../components/ui/AppConfirmDialog.vue'
 const $q = useQuasar()
 const router = useRouter()
 const tab = ref<'peers' | 'tree' | 'topo' | 'sysRoutes'>('peers')
-const status = ref<LocalNodeStatus>({})
-const nodeNames = ref<NodeNameSource>({})
-const err = ref<LocalApiError | null>(null)
+const store = useExperienceStore()
+const status = computed(() => store.nodeStatus)
+const nodeNames = computed(() => store.nodeNames)
+const err = computed(() => store.nodeError)
 const loading = ref(false)
 
 const collapsedNodes = reactive<Record<string, boolean>>({})
@@ -577,31 +578,12 @@ async function confirmDeleteRoute(): Promise<void> {
 
 async function loadAll(): Promise<void> {
   loading.value = true
-  err.value = null
   try {
-    status.value = await localGatewayApi.getNodeStatus()
-    await loadNodeNames()
-  } catch (e) {
-    err.value = e instanceof LocalApiError ? e : new LocalApiError({ success: false, message: errorMessage(e) })
+    await store.refreshNode()
   } finally {
     loading.value = false
   }
 }
-
-async function loadNodeNames(): Promise<void> {
-  try {
-    const { localApi } = await import('../../services/local/localApi')
-    const ids = (status.value.peers || []).map((p) => p.node_id).filter((x): x is string => !!x)
-    const res = await localApi.getNodeNames(ids)
-    nodeNames.value = mergePersistedNames(res.names || {})
-  } catch {
-    nodeNames.value = loadPersistedNames()
-  }
-}
-
-onMounted(() => {
-  loadAll()
-})
 </script>
 
 <style lang="scss" scoped>

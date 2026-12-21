@@ -7,7 +7,7 @@
  */
 export type NodeNameSource = Record<string, string>
 
-const NODE_NAMES_KEY = 'mynet:node-names'
+export const NODE_NAMES_KEY = 'mynet:node-names'
 
 /** 本机持久名称（localStorage 镜像，mynetd 文件为主，浏览器清空则重新学习）。 */
 export function loadPersistedNames(): NodeNameSource {

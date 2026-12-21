@@ -92,7 +92,7 @@
       <!-- 本机服务不可用时的明确可恢复提示 -->
       <div v-if="daemonUnavailable" class="ex-banner-warn" style="margin: 12px 0">
         <span>本机 MyNet 服务暂未就绪或不可访问，请确认后台服务已启动后重试。</span>
-        <button type="button" class="ex-btn primary" :disabled="loading" @click="refreshAll">
+        <button type="button" class="ex-btn primary" :disabled="loading" @click="refreshAll()">
           {{ loading ? '检测中...' : '重新检测' }}
         </button>
       </div>
@@ -176,7 +176,7 @@
           >
             {{ button }}
           </button>
-          <button type="button" class="ex-btn" :disabled="loading || busy" @click="refreshAll">
+          <button type="button" class="ex-btn" :disabled="loading || busy" @click="refreshAll()">
             {{ loading ? '刷新中...' : '刷新' }}
           </button>
           <span v-if="selectedDevice.isLocal && tunnelError" class="text-negative" role="alert">
@@ -960,6 +960,7 @@ import {
 import { localApi, localGatewayApi, localHttp } from '../../services/local/localApi'
 import { tokenManager } from '../../utils/tokenManager'
 import { useAuthStore } from '../../stores/auth'
+import { runtimeInterval } from '../../stores/localRead'
 import { useExperienceStore } from '../../stores/experience'
 import { resolveOnboardingState } from '../../utils/onboardingState'
 import {
@@ -1335,11 +1336,12 @@ function formatPlatform(raw: string): string {
 async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
   const map = new Map<string, ExtremeDevice>()
 
+  const local = isLocalMode()
   const [nodeStatusRes, identityRes, capRes, accRes, utcRes, shareRes] = await Promise.allSettled([
-    localGatewayApi.getNodeStatus(),
-    localHttp.get('/config/identity'),
-    localApi.getCapabilities(),
-    localApi.getAccelerationStatus(),
+    local ? experienceStore.nodeStatus : localGatewayApi.getNodeStatus(),
+    local ? { data: { data: experienceStore.identityInfo } } : localHttp.get('/config/identity'),
+    local ? experienceStore.capabilities : localApi.getCapabilities(),
+    local ? experienceStore.acceleration : localApi.getAccelerationStatus(),
     localApi.getUtcStatus(),
     peerSessionService.getLocalShareConfig(),
   ])
@@ -1354,7 +1356,7 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
   }
 
   let localPlatform = ''
-  if (capRes.status === 'fulfilled') {
+  if (capRes.status === 'fulfilled' && capRes.value) {
     localPlatform = formatPlatform(capRes.value.platform || '')
   }
 
@@ -1384,7 +1386,7 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
     if (peers.length > 0) {
       let peerNames: Record<string, string> = {}
       try {
-        const res = await localApi.getNodeNames(peers.map((p) => String(p.node_id)))
+        const res = local ? { names: experienceStore.nodeNames } : await localApi.getNodeNames(peers.map((p) => String(p.node_id)))
         peerNames = res.names || {}
       } catch {
         /* 无缓存时回退 peer.node_name / node_id */
@@ -1407,7 +1409,7 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
     }
   }
 
-  if (accRes.status === 'fulfilled') {
+  if (accRes.status === 'fulfilled' && accRes.value) {
     const acc = accRes.value
     selectedExitPeer.value = acc.exit_peer || ''
     lastAppliedExitPeer.value = selectedExitPeer.value
@@ -1585,13 +1587,14 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>) {
   }
 }
 
-async function refreshAll() {
+async function refreshAll(force = true) {
   if (busy.value || loading.value) return
   tunnelError.value = ''
   loading.value = true
   try {
     if (isLocalMode()) {
-      await experienceStore.refreshExperience().catch(() => undefined)
+      await experienceStore.refreshAll(force)
+      if (!force || !experienceStore.nodeReady) await experienceStore.refreshNode(false)
       const wizard = experienceStore.experience?.wizard as
         | { logged_in?: boolean; user_email?: string; user_id?: string | number; tenant_id?: string | number }
         | undefined
@@ -2151,11 +2154,11 @@ async function probeMcp() {
 }
 
 onMounted(() => {
-  refreshAll()
+  refreshAll(false)
   if (isLocalMode()) {
     tunnelTimer = setInterval(() => {
       if (!loading.value && !document.hidden && selectedDevice.value?.isLocal) tunnel.poll()
-    }, 15000)
+    }, runtimeInterval)
   }
   probeMcp()
   pollIncomingRemote()

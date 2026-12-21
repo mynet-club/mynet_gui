@@ -65,7 +65,7 @@
       </div>
 
       <div class="row items-center q-mt-md q-gutter-sm">
-        <q-btn outline color="primary" label="即时刷新" :disable="busy" @click="load" />
+        <q-btn outline color="primary" label="即时刷新" :disable="busy" @click="load(true)" />
         <q-btn outline color="primary" label="从云端拉取" :loading="pulling" :disable="busy" @click="onPull" />
         <q-space />
         <div v-if="dirty" class="text-caption text-warning">有未保存更改</div>
@@ -239,11 +239,11 @@ function resetDraft() {
   savedJson.value = JSON.stringify(draft.value)
 }
 
-async function load() {
+async function load(force = false) {
   loading.value = true
   err.value = null
   try {
-    data.value = await localGatewayApi.getPluginProxy()
+    data.value = await experience.readSetting('proxy', () => localGatewayApi.getPluginProxy(), force)
     resetDraft()
   } catch (e) {
     err.value = e instanceof LocalApiError ? e : new LocalApiError({ success: false, message: errorMessage(e) })
@@ -257,7 +257,7 @@ async function onPull() {
   msg.value = ''
   try {
     await localGatewayApi.runCommand(['config', 'pull', '--json'], 90000)
-    await load()
+    await Promise.all([experience.refreshAll(), load(true)])
     msgOk.value = true
     msg.value = '已从云端刷新'
   } catch (e) {
@@ -277,7 +277,8 @@ async function save() {
     await localGatewayApi.postPluginProxy(payload)
     msgOk.value = true
     msg.value = '已保存并生效'
-    await load()
+    experience.invalidateSettings()
+    await Promise.all([experience.refreshAcceleration(), load(true)])
   } catch (e) {
     msgOk.value = false
     msg.value = errorMessage(e)
@@ -286,5 +287,5 @@ async function save() {
   }
 }
 
-onMounted(load)
+onMounted(() => load())
 </script>

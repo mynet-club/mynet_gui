@@ -1,7 +1,7 @@
 <template>
   <div class="local-overview">
     <div class="text-h5 q-mb-md">总览</div>
-    <MynetAsyncState :state="uiState" :error="err" @retry="load">
+    <MynetAsyncState :state="uiState" :error="err" @retry="store.refreshNode()">
       <div class="row q-col-gutter-md q-mb-md">
         <div class="col-12 col-md-4">
           <MynetMetricCard label="节点状态" :value="stateLabel" :sub="status.one_line || status.detail || ''" :tone="stateTone" />
@@ -59,21 +59,19 @@
 </template>
 
 <script setup lang="ts">
-import { errorMessage } from '../../utils/feedback'
-import { computed, onMounted, ref } from 'vue'
-import { localGatewayApi, LocalApiError } from '../../services/local/localApi'
-import type { LocalNodeStatus, LocalPeer, UiState } from '../../types/local'
+import { computed } from 'vue'
+import { useExperienceStore } from '../../stores/experience'
+import type { LocalPeer, UiState } from '../../types/local'
 import MynetAsyncState from '../../components/mynet/MynetAsyncState.vue'
 import MynetMetricCard from '../../components/mynet/MynetMetricCard.vue'
 import MynetConfigCard from '../../components/mynet/MynetConfigCard.vue'
 
-const status = ref<LocalNodeStatus>({})
-const err = ref<LocalApiError | null>(null)
-const loading = ref(false)
+const store = useExperienceStore()
+const status = computed(() => store.nodeStatus)
+const err = computed(() => store.nodeError)
 
 const uiState = computed<UiState>(() => {
-  if (loading.value && !status.value.state) return 'loading'
-  if (err.value && !status.value.state) return 'error'
+  if (!store.nodeReady) return err.value ? 'error' : 'loading'
   return 'ready'
 })
 
@@ -129,17 +127,4 @@ const peerCols = [
   { name: 'reach', label: '可达', field: 'reach', align: 'left' as const }
 ]
 
-async function load() {
-  loading.value = true
-  err.value = null
-  try {
-    status.value = await localGatewayApi.getNodeStatus()
-  } catch (e) {
-    err.value = e instanceof LocalApiError ? e : new LocalApiError({ success: false, message: errorMessage(e) })
-  } finally {
-    loading.value = false
-  }
-}
-
-onMounted(load)
 </script>

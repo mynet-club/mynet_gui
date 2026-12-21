@@ -505,7 +505,7 @@ onMounted(async () => {
 
   await refreshLocalDaemon()
   daemonTimer = window.setInterval(() => {
-    refreshLocalDaemon().catch(() => undefined)
+    if (!document.hidden) refreshLocalDaemon().catch(() => undefined)
   }, 60_000)
 })
 
