@@ -39,6 +39,27 @@
         </template>
       </AppNoticeBanner>
 
+      <AppNoticeBanner
+        v-for="item in mobileAdvice"
+        :key="item.node_id"
+        :tone="item.state === 'done' ? 'ok' : item.state === 'error' ? 'err' : 'info'"
+        :message="item.node_name + '（' + item.os + '） · ' + (item.state === 'done' ? 'MTU 已优化' : '建议优化移动网络 MTU')"
+        :detail="adviceDetail(item)"
+        :dismissible="item.state === 'done'"
+        @dismiss="mobileAdvice = mobileAdvice.filter(row => row.node_id !== item.node_id)"
+      >
+        <template v-if="item.state !== 'done'" #actions>
+          <button
+            type="button"
+            class="ui-btn ui-btn--primary ui-btn--sm"
+            :disabled="item.state === 'saving'"
+            @click="optimize(item)"
+          >
+            {{ item.state === 'saving' ? '正在保存…' : item.state === 'error' ? '重试' : '一键优化 MTU' }}
+          </button>
+        </template>
+      </AppNoticeBanner>
+
       <!-- 待关注事项集中条 -->
       <AppNoticeBanner
         v-if="attentionItems.length > 0"
@@ -338,9 +359,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
+import { useMobileAdvice, adviceDetail } from '../../composables/useMobileAdvice'
 import { useDashboard } from '../../composables/useDashboard'
 import { useIPPools } from '../../composables/useIPPools'
 import { utcService } from '../../services/utc/utcService'
@@ -365,6 +387,11 @@ const {
 
 const { statistics: ipStats, fetchStatistics } = useIPPools()
 
+const { mobileAdvice, loadAdvice, optimize } = useMobileAdvice()
+watch(() => authStore.currentTenant?.tenant_id, () => {
+  mobileAdvice.value = []
+  void loadAdvice().catch(() => { /* 手动刷新时重试 */ })
+})
 const extraLoading = ref(false)
 const pageLoading = computed(() => isLoading.value || extraLoading.value)
 const currentTenantName = computed(() => authStore.currentTenant?.name || '')
@@ -485,6 +512,7 @@ async function fetchSecondaryAssets() {
   extraLoading.value = true
   try {
     await Promise.allSettled([
+      loadAdvice(),
       fetchStatistics(),
       utcService.getAcceleration().then((res) => {
         const items = res?.items || []

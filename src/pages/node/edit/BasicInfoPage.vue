@@ -79,6 +79,9 @@
             {{ type.label }}
           </q-btn>
         </div>
+        <div v-if="!validNodeType(form.node_type)" role="alert" class="text-negative">
+          {{ $t('nodes.edit.basic.invalidType') }}
+        </div>
         <div class="text-caption text-grey-6 q-mt-sm">
           {{ $t('nodes.edit.basic.currentSelection') }}: {{ form.node_type }} ({{ getNodeTypeNames() }})
         </div>
@@ -145,7 +148,7 @@
           color="grey-7"
           outline
           @click="resetForm"
-          :disable="saving || !hasChanges || loading"
+          :disable="saving || !hasChanges || loading || !validNodeType(form.node_type)"
         >
           <q-icon name="refresh" class="q-mr-sm" />
           {{ $t('common.reset') }}
@@ -156,6 +159,7 @@
 </template>
 
 <script setup lang="ts">
+import { validNodeType } from '../../../services/node/nodeDefaults'
 import { ref, computed, onMounted, watch, inject } from 'vue'
 import debug from 'src/utils/debug'
 import { useRoute } from 'vue-router'
@@ -292,7 +296,7 @@ const initializeForm = () => {
       description: node.value.description || '',
       vpn_type: (Array.isArray(node.value.vpn_type) ? node.value.vpn_type[0] : (node.value.vpn_type || '')) as VpnType | '',
       node_app_version: node.value.node_app_version || '',
-      node_type: typeof node.value.node_type === 'number' ? node.value.node_type : 0,
+      node_type: Number(node.value.node_type) || 0,
       node_status_active: nodeStatus,
       auto_mesh: node.value.auto_mesh !== false
     }
@@ -331,6 +335,7 @@ const resetForm = () => {
 }
 
 const onSubmit = async () => {
+  if (!validNodeType(form.value.node_type)) return
   try {
     // 后端 NodeController::update 读取 status（而非 node_status）；
     // 仅在状态开关确实变更时提交 status，避免把在线(2)节点误改写为启用(1)；
@@ -341,9 +346,9 @@ const onSubmit = async () => {
       const updateData: UpdateNodeRequest & Record<string, any> = {
         node_name: form.value.node_name,
         ...(form.value.description !== originalData.value.description && { description: form.value.description }),
-        ...(form.value.vpn_type && { vpn_type: form.value.vpn_type }),
+        ...(form.value.vpn_type && form.value.vpn_type !== originalData.value.vpn_type && { vpn_type: form.value.vpn_type }),
         ...(form.value.node_app_version !== originalData.value.node_app_version && { node_app_version: form.value.node_app_version }),
-        ...(form.value.node_type > 0 && { node_type: form.value.node_type }),
+        ...(form.value.node_type !== originalData.value.node_type && { node_type: form.value.node_type }),
         ...(form.value.node_status_active !== originalData.value.node_status_active && { status: form.value.node_status_active }),
         ...(form.value.auto_mesh !== originalData.value.auto_mesh && { auto_mesh: form.value.auto_mesh })
       }

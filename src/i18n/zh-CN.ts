@@ -549,7 +549,7 @@ export default {
     // 列表页面
     createNode: '创建设备',
     quickCreateTitle: '一键快速创建设备',
-    quickCreateDesc: '只需输入设备名称，系统将自动应用默认配置（GNB、端口9016、MTU 1450）并自动分配 IP 地址。',
+    quickCreateDesc: '只需输入设备名称，系统将自动应用默认配置（GNB、端口9016、MTU 1400）并自动分配 IP 地址。',
     quickCreateSuccess: '设备一键创建成功',
     quickCreateNextStep: '设备已创建，请前往设备详情页生成密鑰以完成配置。',
     quickCreateIpPoolEmpty: 'IP池中没有可用的IP地址，请联系管理员分配 IP 池。',
@@ -934,6 +934,7 @@ export default {
         nameMaxLength: '设备名称长度不能超过50个字符',
         descriptionMaxLength: '描述长度不能超过500个字符',
         versionPlaceholder: '软件版本 (例如: v1.0.0)',
+        invalidType: '请至少选择一种有效的设备类型',
         nodeTypeMultiSelect: '设备类型 (可多选)',
         currentSelection: '当前选择值',
         currentStatus: '当前状态: {status}',
