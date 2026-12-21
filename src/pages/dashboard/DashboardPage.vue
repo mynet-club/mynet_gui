@@ -390,7 +390,7 @@ const { statistics: ipStats, fetchStatistics } = useIPPools()
 const { mobileAdvice, loadAdvice, optimize } = useMobileAdvice()
 watch(() => authStore.currentTenant?.tenant_id, () => {
   mobileAdvice.value = []
-  void loadAdvice().catch(() => { /* 手动刷新时重试 */ })
+  loadAdvice().catch(() => { /* 手动刷新时重试 */ })
 })
 const extraLoading = ref(false)
 const pageLoading = computed(() => isLoading.value || extraLoading.value)
