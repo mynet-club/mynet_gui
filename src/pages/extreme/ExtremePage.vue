@@ -107,14 +107,6 @@
           <button
             type="button"
             class="ex-btn ghost icon"
-            aria-label="MyNet 助手"
-            @click="openAssistant()"
-          >
-            <ExtremeIcon name="sparkle" :size="20" />
-          </button>
-          <button
-            type="button"
-            class="ex-btn ghost icon"
             aria-label="账户"
             style="padding: 0"
             @click="showAccountMenu = true"
@@ -418,14 +410,10 @@
                 </span>
                 <span v-if="p.badge > 0" class="ex-badge">{{ p.badge }}</span>
               </button>
-              <button type="button" class="ex-quick-tile ex-quick-assistant" @click="openAssistant">
-                <span class="ex-glyph k-ai"><ExtremeIcon name="sparkle" :size="18" /></span>
-                <span class="q-title">MyNet 助手</span>
-              </button>
             </div>
 
             <section v-if="unverifiedPeers.length" class="ex-card">
-              <b>待确认归属的设备</b>
+              <b>其他设备（仅查看）</b>
               <div v-for="peer in unverifiedPeers" :key="peer.id" class="ex-hint">
                 {{ peer.name }} · {{ peer.vip || '未分配 IP' }} · 仅查看
               </div>
@@ -735,7 +723,7 @@
                   </div>
                   <div class="ex-row-trail">
                     <button
-                      v-if="fr.shareRunning || fr.vip"
+                      v-if="fr.shareRunning || fr.routeId"
                       type="button"
                       class="ex-btn tonal ex-sm"
                       :disabled="!fr.vip || configStatusKey(fr) !== 'online' || openingSharePeerId === fr.id"
@@ -799,18 +787,12 @@
 
         <div class="ex-insp-spacer" />
 
-        <button type="button" class="ex-assist ex-glass" @click="openAssistant()">
-          <span class="ex-assist-ico">
-            <ExtremeIcon name="sparkle" :size="20" :stroke-width="2" />
-          </span>
-          <span style="flex: 1; min-width: 0">
-            <div style="font-weight: 650">MyNet 助手</div>
-            <div style="font-size: 12px; color: var(--label-2)">诊断网络、解答配置问题</div>
-          </span>
-          <span style="color: var(--label-3)"><ExtremeIcon name="chevR" :size="16" /></span>
-        </button>
       </aside>
     </div>
+
+    <button type="button" class="ex-assistant-fab" aria-label="MyNet 助手" title="MyNet 助手" @click="openAssistant()">
+      <ExtremeIcon name="sparkle" :size="24" />
+    </button>
 
     <!-- ==================== 弹层 1：添加配置（2 步） ==================== -->
     <div v-if="showAddConfigModal" class="ex-overlay" role="dialog" aria-modal="true" aria-label="添加配置">
@@ -950,17 +932,20 @@
                   复制指令
                 </button>
               </div>
-              <pre class="ex-code">{{ currentAgentPrompt }}</pre>
+              <details class="ex-more">
+                <summary>查看指令</summary>
+                <pre class="ex-code">{{ currentAgentPrompt }}</pre>
+              </details>
             </div>
 
-            <details class="ex-more">
+            <details open class="ex-more">
               <summary>
                 <ExtremeIcon name="chevR" :size="16" :stroke-width="2.2" />
                 手动配置步骤
               </summary>
               <ol class="ex-ol">
                 <li v-for="(step, idx) in currentManualSteps" :key="idx">
-                  <span>{{ step }}</span>
+                  <span>{{ step }}<strong v-if="idx === 0 && desktopInstalled" class="ex-tag accent">本机已完成</strong></span>
                 </li>
               </ol>
             </details>
@@ -1721,6 +1706,8 @@ import ExtremeIcon, { type ExtremeIconName } from './ExtremeIcon.vue'
 import { isLocalMode } from '../../config/localMode'
 import { createTunnelControl } from './tunnelControl'
 import { nodeService } from '../../services/node/nodeService'
+import { socialService } from '../../services/social/socialService'
+import { isTauriDesktopRuntime } from '../../services/ai/trustedExecution'
 import { routesService } from '../../services/route/routesService'
 import { enrollUtcEndpoint } from '../../utils/utcEnrollment'
 import { utcService } from '../../services/utc/utcService'
@@ -2064,6 +2051,10 @@ const currentAgentPrompt = computed(() =>
   ),
 )
 
+const desktopInstalled = computed(() => isTauriDesktopRuntime() && (
+  (addTargetPlatform.value === 'macos' && /Macintosh|Mac OS X/.test(navigator.userAgent)) ||
+  (addTargetPlatform.value === 'windows' && /Windows/.test(navigator.userAgent))
+))
 const currentManualSteps = computed(() =>
   manualStepsFor(
     addTargetPlatform.value,
@@ -2077,7 +2068,7 @@ const playItems = computed(() => [
   {
     id: 'add-config',
     kind: 'devices' as ExtremeIconName,
-    short: '添加设备',
+    short: '添加配置',
     title: '和另一台设备组网',
     sub: '绑定 Windows、macOS、手机、Linux 或 OpenWrt',
     on: false,
@@ -2425,7 +2416,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
   }
 
   const scope = liteKey('cloud')
-  const [nodesRes, routesRes, reqRes, setRes, sharesRes] = await Promise.allSettled([
+  const [nodesRes, routesRes, reqRes, setRes, sharesRes, friendsRes] = await Promise.allSettled([
     liteRead('nodes', () => nodeService.getNodes({ per_page: 100 }, force), force, 5 * runtimeInterval),
     liteRead('routes', () => routesService.getOverview(), force, 5 * runtimeInterval),
     liteRead('requests', () => pairingService.listRequests(), force, runtimeInterval),
@@ -2436,6 +2427,12 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
       force,
       runtimeInterval,
     ),
+    liteRead('friends', async () => {
+      const res = await socialService.getAllFriendNodes()
+      const groups = res?.data?.friends_nodes ?? res?.data?.data?.friends_nodes ?? res?.friends_nodes
+      if (!Array.isArray(groups) || res?.success === false) throw new Error('好友设备获取失败')
+      return groups
+    }, force),
   ])
   if (disposed || scope !== liteKey('cloud')) return
 
@@ -2557,6 +2554,29 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
     }
   }
 
+  if (friendsRes.status === 'fulfilled') {
+    for (const group of friendsRes.value) {
+      if (!Array.isArray(group?.nodes)) continue
+      for (const node of group.nodes) {
+        const id = String(node?.id ?? node?.node_id ?? '')
+        if (!id || ownNodeIds.has(id)) continue
+        const peer = map.get(id)
+        const share = peerShareById.get(id)
+        const online = Boolean(peer?.online || node.status === 'online')
+        deviceStatusMap.value[id] = online ? 'online' : 'offline'
+        map.set(id, {
+          ...peer, id, online, isFriend: true, isLocal: false, unverified: false, bound: true,
+          ownerName: String(node.friend_alias || group.friend_alias || node.owner_name || group.friend_name || '好友'),
+          name: String(node.name || node.node_name || peer?.name || '设备'),
+          vip: peer?.vip || String(node.vpn_ip || ''),
+          os: peer?.os || '',
+          isExitCandidate: peer?.isExitCandidate ?? false,
+          ...(share?.share_name ? { shareName: share.share_name, shareRunning: true } : {}),
+        })
+      }
+    }
+  }
+
   if (reqRes.status === 'fulfilled') {
     incomingRequests.value = (reqRes.value.incoming || []).filter((r) => r.status === 'pending')
   }
@@ -2577,6 +2597,7 @@ function displayDevices(map: Map<string, ExtremeDevice>) {
 
 // 云端写操作只淘汰受影响的数据，避免连带重读本机配置和无关的云端信息。
 function refreshCloudChanges(...keys: string[]) {
+  if (keys.includes('routes')) keys.push('friends')
   for (const name of keys) experienceStore.invalidateSettings(liteKey(name))
   return refreshAll(false, true)
 }
@@ -2616,7 +2637,7 @@ async function refreshAll(force = true, cloudChange = false) {
     const map = await loadLocalLayer()
     if (disposed) return
     refreshingLocal.value = false
-    if ((!devices.value.length || (!force && !cloudChange)) && map.size) {
+    if (!devices.value.length && map.size) {
       displayDevices(map)
       hasProbed.value = true
     }

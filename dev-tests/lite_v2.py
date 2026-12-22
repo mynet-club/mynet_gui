@@ -21,6 +21,9 @@ data = {
     '/experience/capabilities': dict(form='pc', platform='darwin', features={}),
     '/acceleration/status': dict(config=config, runtime={}), '/acceleration': config,
     '/share/config': dict(path='/mock', running=False), '/peer-sessions/remote/incoming': incoming,
+    '/social/friends/all/nodes': {'friends_nodes': [dict(friend_alias='Alice', nodes=[
+        dict(id=999999, name='Studio', status='enabled'), dict(id=123456, name='Collision'),
+        dict(id=888888, name='Phone', vpn_ip='10.12.13.88', status='online')])]},
     '/nodes': {'nodes': [
         dict(node_id='123456', node_name='Home', online=True),
         dict(node_id='456789', node_name='Spare', online=False),
@@ -59,11 +62,14 @@ def check(page):
     dialog = page.locator('.ex-dialog')
     text = lambda label: page.get_by_text(label, exact=True)
     expect(nav).to_have_count(4)
-    expect(text('待确认归属的设备')).to_be_visible()
+    expect(text('Alice · Studio')).to_be_visible()
+    expect(text('Alice · Phone')).to_be_visible()
+    expect(text('其他设备（仅查看）')).to_have_count(0)
+    expect(text('Alice · Collision')).to_have_count(0)
     for width in (1450, 1200, 970, 750, 390):
         page.set_viewport_size(dict(width=width, height=800))
         expect(text('强制断开')).to_be_visible()
-        expect(page.locator('.ex-assist:visible,.ex-quick-assistant:visible,[aria-label="MyNet 助手"]:visible')).to_have_count(1)
+        expect(page.locator('[aria-label="MyNet 助手"]:visible')).to_have_count(1)
         if width < 720:
             page.locator('.ex-m-switch').click()
             expect(dialog).to_be_visible()
@@ -99,9 +105,18 @@ def check(page):
     expect(dialog).to_have_count(0)
     assert writes == [('/acceleration', dict(config, custom_domains=['github.com', 'example.net']))]
 
+    page.evaluate("window.__TAURI__ = {}; Object.defineProperty(navigator, 'userAgent', {value:'Macintosh'})")
     page.locator('button[aria-label="添加配置"]').click()
     text('创建并继续').dblclick()
     text('重新签发认领令牌').click()
+    page.set_viewport_size(dict(width=1160, height=755))
+    dialog.get_by_text('macOS', exact=True).click()
+    expect(dialog.locator('.ex-ol li').first).to_be_in_viewport(ratio=1)
+    expect(text('本机已完成')).to_be_visible()
+    dialog.get_by_text('Windows', exact=True).click()
+    expect(text('本机已完成')).to_have_count(0)
+    expect(dialog.locator('pre')).to_be_hidden()
+    text('查看指令').click()
     expect(dialog.locator('pre')).to_contain_text('mynet node claim --token')
     assert calls['/nodes/quick-create'] == 1 and calls['/nodes/777777/claim-token'] == 2
     for platform in ('Windows', 'macOS', 'Linux', 'OpenWrt', '安卓', 'iPhone'):

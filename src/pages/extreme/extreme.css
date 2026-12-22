@@ -781,27 +781,23 @@ body.body--dark .ex-v2 .ex-seg button.on,
 .ex-v2 .ex-play-sub { font-size: 12.5px; color: var(--label-2); margin-top: 3px; line-height: 1.45; }
 .ex-v2 .ex-play .chev { color: var(--label-3); align-self: center; }
 .ex-v2 .ex-insp-spacer { flex: 1; min-height: 12px; }
-.ex-v2 .ex-assist {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
-  border-radius: 20px;
-  width: 100%;
-  text-align: left;
-  transition: transform 0.15s var(--ease);
-}
-.ex-v2 .ex-assist:hover { transform: translateY(-1px); }
-.ex-v2 .ex-assist-ico {
-  width: 38px;
-  height: 38px;
-  border-radius: 12px;
+.ex-v2 .ex-assistant-fab {
+  position: absolute;
+  right: 22px;
+  bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+  z-index: 30;
+  width: 50px;
+  height: 50px;
   display: grid;
   place-items: center;
-  color: #ffffff;
-  flex-shrink: 0;
+  border-radius: 50%;
+  color: white;
   background: var(--accent);
+  box-shadow: 0 5px 18px rgb(0 87 217 / 30%);
 }
+.ex-v2 .ex-assistant-fab:hover { transform: translateY(-2px); }
+.ex-v2 .ex-ol li span { overflow-wrap: anywhere; }
+
 
 /* ============ 中等宽度：隐藏右栏，玩法进入主区 ============ */
 @container exapp (max-width: 1199px) {
@@ -811,7 +807,7 @@ body.body--dark .ex-v2 .ex-seg button.on,
 }
 @container exapp (max-width: 919px) {
   .ex-v2 .ex-shell { grid-template-columns: 228px minmax(0, 1fr); }
-  .ex-v2 .ex-main-inner { padding: 20px 22px 40px; }
+  .ex-v2 .ex-main-inner { padding: 20px 22px 90px; }
   .ex-v2 .ex-quick-tile { flex-direction: column; align-items: flex-start; gap: 10px; }
 }
 
@@ -823,7 +819,7 @@ body.body--dark .ex-v2 .ex-seg button.on,
   .ex-v2 .ex-sidebar,
   .ex-v2 .ex-inspector { display: none; }
   .ex-v2 .ex-main { height: 100%; }
-  .ex-v2 .ex-main-inner { padding: 6px 16px calc(32px + var(--safe-bottom)); gap: 22px; }
+  .ex-v2 .ex-main-inner { padding: 6px 16px calc(90px + var(--safe-bottom)); gap: 22px; }
   .ex-v2 .ex-m-nav {
     display: flex;
     align-items: center;
@@ -1189,10 +1185,4 @@ body.body--dark .ex-v2 .ex-seg button.on,
   .ex-v2 .ex-packs { grid-template-columns: 1fr; }
   .ex-v2 .ex-code-display { font-size: 28px; }
   .ex-v2 .ex-req-acts .ex-btn { flex: 1; }
-}
-
-.ex-v2 .ex-quick-assistant { display: none; }
-@container exapp (min-width: 720px) and (max-width: 1199px) {
-  .ex-v2 .ex-quick { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .ex-v2 .ex-quick-assistant { display: flex; }
 }
