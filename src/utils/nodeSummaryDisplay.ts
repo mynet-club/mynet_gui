@@ -90,6 +90,7 @@ export function getConnTypeText(connType?: string): string {
     'direct': 'P2P 直连',
     'direct_ipv4': '直连 IPv4',
     'direct_ipv6': '直连 IPv6',
+    'dual_stack': '双栈直连',
     'auto_mesh': '自动组网',
     'explicit_mesh': '显式互通',
     'friend_route': '好友直连',

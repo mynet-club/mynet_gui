@@ -11,6 +11,9 @@ export interface ExtremeDevice {
   isExitCandidate: boolean
   unverified?: boolean
   bound?: boolean
+  legacyBinding?: boolean
+  machineId?: string | null
+  cloudLabel?: string
   deviceName?: string
   ownerName?: string
   ownerId?: string

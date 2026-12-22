@@ -5,8 +5,9 @@
  * 供所有视图（Card/List/Topology）复用
  */
 
+import { snapshotLink } from '../utils/peerLink'
 import type { NodeSummary, IpAddress, NodeStatus, LinkStatus } from '../types/nodeSummary'
-import type { ConnectionData, NodeMetadata } from './useConnectionsData'
+import type { NodeMetadata } from './useConnectionsData'
 
 /**
  * 从 API 原始数据提炼 NodeSummary
@@ -33,8 +34,8 @@ export function extractNodeSummary(
     ? metadata.node_status 
     : -1 as NodeStatus
   
-  // 链路状态 - 从 connection.online 直接读取（不要重新计算！）
-  const link_status: LinkStatus = connection.online 
+  // API 返回的是历史快照，链路必须有新鲜收包证据。
+  const link_status: LinkStatus = snapshotLink(connection) !== '未连接'
     ? 1 as LinkStatus  // LinkStatus.ONLINE
     : 0 as LinkStatus  // LinkStatus.OFFLINE
   

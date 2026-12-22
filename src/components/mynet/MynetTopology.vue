@@ -462,7 +462,7 @@ function linkMeta(ep: EndpointTreeNode): {
   if (l === 'offline' || !ep.routed) {
     return {
       kind: 'offline',
-      text: '不可达',
+      text: '未连接',
       color: '#ef4444',
       iconStroke: '#b91c1c',
       iconFill: '#fef2f2',

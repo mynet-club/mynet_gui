@@ -22,7 +22,6 @@ import type {
 } from '../../types/node'
 import type { 
   ApiResponse, 
-  PaginatedApiResponse,
   NodesListApiResponse
 } from '../../types/api'
 
@@ -110,6 +109,11 @@ export class NodeService {
    */
   async updateNode(nodeId: string, data: UpdateNodeRequest): Promise<ApiResponse<Node>> {
     const response = await api.put(`/nodes/${nodeId}`, data)
+    return response.data
+  }
+
+  async unbindMachine(nodeId: string, machineId: string | null): Promise<ApiResponse<void>> {
+    const response = await api.post('/nodes/' + nodeId + '/unbind-machine', { machine_id: machineId })
     return response.data
   }
 

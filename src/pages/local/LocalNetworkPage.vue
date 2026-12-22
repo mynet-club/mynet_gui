@@ -493,7 +493,7 @@ function linkLabel(link: string): string {
   const l = String(link || '').toLowerCase()
   if (l === 'direct' || l === 'local') return '直连'
   if (l === 'relay') return '中继'
-  if (l === 'offline') return '离线'
+  if (l === 'offline' || l === 'indirect') return '未连接'
   return '未知'
 }
 

@@ -229,6 +229,9 @@
                     {{ configStatusLabel(selectedConfig) }}
                   </span>
 
+                  <span v-if="!selectedConfig.isLocal && localDriver === 'OpenGNB'" class="ex-hint">
+                    本机链路 · {{ peerLinks[selectedConfig.id] || '未连接' }}
+                  </span>
                   <span v-if="isConfigBound(selectedConfig)" class="ex-hero-device">
                     <b>{{ selectedConfig.deviceName || selectedConfig.name }}</b>
                     <span v-if="selectedConfig.os">· {{ selectedConfig.os }}</span>
@@ -239,6 +242,8 @@
               <div v-if="!previewOnly" class="ex-hero-actions">
                 <!-- 本机配置操作 -->
                 <template v-if="selectedConfig.isLocal && isLocalMode()">
+                  <button v-if="phase === 'stopped' && selectedConfig.machineId"
+                    type="button" class="ex-btn" @click="confirmUnbind(selectedConfig)">解绑设备</button>
                   <button
                     v-if="configStatusKey(selectedConfig) !== 'online'"
                     type="button"
@@ -262,6 +267,8 @@
 
                 <!-- 非本机已绑定配置操作 -->
                 <template v-else-if="isConfigBound(selectedConfig)">
+                  <button v-if="canBind(selectedConfig) && selectedConfig.machineId !== undefined"
+                    type="button" class="ex-btn" @click="confirmUnbind(selectedConfig)">解绑设备</button>
                   <button
                     type="button"
                     class="ex-btn"
@@ -1773,6 +1780,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
+import { peerLink } from '../../utils/peerLink'
 import { notifyError } from 'src/composables/useNotify'
 import { accountLabelFor, errorMessage as displayError, feedback } from 'src/utils/feedback'
 import UpdateEntry from '../../components/mynet/UpdateEntry.vue'
@@ -1837,6 +1845,7 @@ const refreshingLocal = ref(false)
 let disposed = false
 const cloudAuthMissing = ref(false)
 const devices = ref<ExtremeDevice[]>([])
+const peerLinks = ref<Record<string, string>>({})
 const deviceStatusMap = ref<Record<string, 'online' | 'waiting' | 'offline'>>({})
 const selectedId = ref('')
 const localNodeId = ref('')
@@ -2187,8 +2196,7 @@ const playItems = computed(() => [
 // ======================== 视觉与状态辅助函数 ========================
 function isConfigBound(dev: ExtremeDevice): boolean {
   if (dev.isLocal || dev.isFriend) return true
-  if (dev.bound !== undefined) return dev.bound
-  return Boolean(dev.online || dev.os || dev.deviceName)
+  return dev.bound === true || dev.legacyBinding === true
 }
 
 function configGlyphKind(dev: ExtremeDevice): ExtremeIconName {
@@ -2209,11 +2217,13 @@ function configStatusKey(dev: ExtremeDevice): 'online' | 'waiting' | 'offline' |
 }
 
 function configStatusLabel(dev: ExtremeDevice): string {
+  if (dev.legacyBinding) return '旧配置 · 待核对绑定'
+  if (dev.cloudLabel && dev.cloudLabel !== '已启用') return dev.cloudLabel
   const key = configStatusKey(dev)
   if (key === 'unbound') return dev.id === waitingExit.value ? '等待安装' : '未绑定'
   if (dev.isLocal && isLocalMode()) return tunnel.label.value
   if (key === 'online') return '在线'
-  if (key === 'waiting') return '待连接'
+  if (key === 'waiting') return dev.cloudLabel || '待连接'
   return '离线'
 }
 
@@ -2372,6 +2382,7 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
     localPlatform = formatPlatform(capRes.value.platform || '')
   }
 
+  peerLinks.value = {}
   tunnel.sync(nodeStatusRes.status === 'fulfilled' ? nodeStatusRes.value : undefined)
   if (nodeStatusRes.status === 'fulfilled') {
     const ns = nodeStatusRes.value
@@ -2396,6 +2407,9 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
     }
 
     const peers = (ns.peers || []).filter((p) => !p.is_self && p.node_id)
+    if (online && ns.driver === 'gnb') {
+      for (const peer of peers) peerLinks.value[String(peer.node_id)] = peerLink(peer.link)
+    }
     if (peers.length > 0) {
       let peerNames: Record<string, string> = {}
       try {
@@ -2415,7 +2429,7 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
           name: pName,
           vip: String(p.overlay || ''),
           os: '',
-          online: !!p.routed,
+          online: false,
           unverified: true,
           bound: true,
           isLocal: false,
@@ -2581,6 +2595,9 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
         os,
         online: isLocal && existing ? existing.online : st === 'online',
         bound: machineBound(item),
+        legacyBinding: item.legacy_binding === true && !machineBound(item),
+        machineId: String(item.machine_id ?? '').trim() || null,
+        cloudLabel: ({ '-1': '未完成配置', '0': '已禁用', '1': '已启用', '99': '维护中' } as Record<string, string>)[String(item.node_status)] || '',
         ...(deviceName ? { deviceName } : {}),
         isLocal,
         isFriend: false,
@@ -2887,6 +2904,24 @@ async function executeBindLocal(cfg: ExtremeDevice) {
     bindingLocal.value = false
     switchLocalTarget.value = null
     await refreshAll(true)
+  }
+}
+
+function confirmUnbind(cfg: ExtremeDevice) {
+  const stoppedHere = isOwned(cfg) && cfg.isLocal && phase.value === 'stopped'
+  if ((!stoppedHere && !canBind(cfg)) || !isConfigBound(cfg) || cfg.machineId === undefined) return
+  const expected = cfg.machineId
+  dangerDialog.value = {
+    title: '解除「' + cfg.name + '」的设备绑定？',
+    desc: '保留配置和组网 IP，撤销原设备凭据。原设备需要重新绑定才能再次接入。',
+    btnText: '解绑设备',
+    run: async () => {
+      const result = await nodeService.unbindMachine(cfg.id, expected)
+      if (!result.success) throw new Error(result.message || '解绑失败')
+      experienceStore.invalidateSettings(liteKey('nodes'))
+      await refreshCloudChanges('nodes', 'routes', 'shares')
+      notify('已解绑设备，配置和组网 IP 已保留', 'positive')
+    },
   }
 }
 
@@ -3588,7 +3623,18 @@ onMounted(() => {
   refreshAll(false)
   if (isLocalMode()) {
     tunnelTimer = setInterval(() => {
-      if (!loading.value && !document.hidden && selectedConfig.value?.isLocal) tunnel.poll()
+      if (loading.value || document.hidden) return
+      if (selectedConfig.value?.isLocal) tunnel.poll()
+      else if (localDriver.value === 'OpenGNB') {
+        experienceStore.refreshNode(false).then(() => {
+          const ns = experienceStore.nodeStatus
+          peerLinks.value = {}
+          if (ns.driver !== 'gnb' || !ns.process_up || !ns.tun_up) return
+          for (const p of ns.peers || []) {
+            if (!p.is_self && p.node_id) peerLinks.value[String(p.node_id)] = peerLink(p.link)
+          }
+        }).catch(() => { peerLinks.value = {} })
+      }
     }, runtimeInterval)
   }
   probeMcp()

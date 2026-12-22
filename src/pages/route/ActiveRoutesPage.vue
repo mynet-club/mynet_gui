@@ -336,7 +336,7 @@
 import { getTopologyLinkStatusLabel, isTopologyLinkOnline } from '../../components/route/topologyHelpers'
 import { notifyError } from 'src/composables/useNotify'
 import { errorMessage as displayError, feedback } from 'src/utils/feedback'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
 import debug from '../../utils/debug'
@@ -561,7 +561,7 @@ const loadMyNodes = async () => {
       .map((raw: any) => {
         const id = String(raw.node_id ?? raw.id ?? '')
         const nodeStatus = Number(normalizeNodeStatus(raw.node_status, raw.status))
-        const online = nodeStatus === NODE_STATUS.ONLINE
+        const online = nodeStatus === NODE_STATUS.ONLINE && raw.recently_online !== false
         return {
           id,
           name: raw.node_name || raw.name || `设备 #${id}`,
@@ -641,6 +641,7 @@ const formatDialogConnType = (connType?: string): string => {
     auto_mesh: '同账号自动组网（Auto-Mesh）',
     explicit_mesh: '同账号显式互通',
     friend_route: '跨账号好友直连',
+    dual_stack: '双栈直连',
     relay: '中继转发',
     unknown: '未知（暂无实时监控数据）',
     offline: '当前未连接'
@@ -675,7 +676,12 @@ watch(
   }
 )
 
+let refreshTimer: ReturnType<typeof setInterval>
+onUnmounted(() => clearInterval(refreshTimer))
 onMounted(async () => {
+  refreshTimer = setInterval(() => {
+    if (!document.hidden && !routesLoading.value && activeNodeId.value) fetchNodeConnections(activeNodeId.value)
+  }, 30000)
   syncDisplayModeFromRoute()
   await loadMyNodes()
   await resolveAndLoadActiveNode()

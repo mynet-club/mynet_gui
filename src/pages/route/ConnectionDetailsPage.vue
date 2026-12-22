@@ -79,12 +79,12 @@
 
         <!-- 中间连接桥 -->
         <div class="link-bridge">
-          <div class="link-bridge__line" :class="{ 'link-bridge__line--ok': bothOnline }" />
-          <div class="link-bridge__badge" :class="bothOnline ? 'link-bridge__badge--ok' : ''">
-            <q-icon :name="bothOnline ? 'sync_alt' : 'link_off'" size="18px" />
+          <div class="link-bridge__line" :class="{ 'link-bridge__line--ok': linkUp }" />
+          <div class="link-bridge__badge" :class="linkUp ? 'link-bridge__badge--ok' : ''">
+            <q-icon :name="linkUp ? 'sync_alt' : 'link_off'" size="18px" />
             <span>{{ linkSummaryLabel }}</span>
           </div>
-          <div class="link-bridge__line" :class="{ 'link-bridge__line--ok': bothOnline }" />
+          <div class="link-bridge__line" :class="{ 'link-bridge__line--ok': linkUp }" />
         </div>
 
         <!-- 对端节点 -->
@@ -165,13 +165,13 @@
             <div class="summary-item__label">数据面通道</div>
             <div class="summary-item__val">
               <template v-if="liveSnapshot">
-                {{ formatConnType(liveSnapshot.conn_type) }}
-                <span v-if="liveSnapshot.latency > 0" class="text-grey-7 q-ml-xs">
+                {{ liveSnapshot.conn_type }}
+                <span v-if="linkUp && liveSnapshot.latency > 0" class="text-grey-7 q-ml-xs">
                   ({{ liveSnapshot.latency.toFixed(1) }} ms)
                 </span>
               </template>
               <span v-else class="text-grey-7">
-                {{ bothOnline ? '双方在线（直连 / 中继由驱动自动协商）' : '等待对端上线' }}
+                未连接（暂无链路数据）
               </span>
             </div>
           </div>
@@ -210,9 +210,10 @@
 </template>
 
 <script setup lang="ts">
+import { snapshotLink } from '../../utils/peerLink'
 import { notifyError } from 'src/composables/useNotify'
 import { feedback } from 'src/utils/feedback'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
 import AppPageHeader from '../../components/ui/AppPageHeader.vue'
@@ -258,9 +259,7 @@ const pageTitle = computed(() => {
   return `${src} ↔ ${dst}`
 })
 
-const bothOnline = computed(() =>
-  Boolean(sourceNode.value?.online && peerNode.value?.online)
-)
+const linkUp = computed(() => liveSnapshot.value?.online === true)
 
 const sharedDrivers = computed(() => {
   const a = sourceNode.value?.drivers || ['gnb']
@@ -270,14 +269,12 @@ const sharedDrivers = computed(() => {
 
 const linkSummaryLabel = computed(() => {
   if (sharedDrivers.value.length === 0) return '驱动不兼容'
-  if (bothOnline.value) return '双方在线'
-  if (!sourceNode.value?.online && !peerNode.value?.online) return '双方离线'
-  return '单端在线'
+  return liveSnapshot.value?.conn_type || '未连接'
 })
 
 const relationModeText = computed(() => {
   if (!peerNode.value) return '—'
-  if (!peerNode.value.isOwn) return '跨账号好友直连'
+  if (!peerNode.value.isOwn) return '跨账号好友组网'
   if (autoMeshEnabled.value === true) return '同账号自动组网（Auto-Mesh）'
   if (isExplicitMeshPeer.value) return '同账号显式按需互通'
   return '同账号设备'
@@ -286,13 +283,6 @@ const relationModeText = computed(() => {
 const formatDriver = (drv: string): string => {
   const s = String(drv || 'gnb').toLowerCase()
   return s === 'wireguard' || s === 'wg' ? 'WireGuard' : 'GNB'
-}
-
-const formatConnType = (raw?: string): string => {
-  const s = String(raw || '').toLowerCase()
-  if (s === 'direct' || s === 'p2p') return 'P2P 直连'
-  if (s === 'relay' || s === 'indirect') return '中继转发'
-  return raw || '已建立'
 }
 
 const parseDrivers = (raw: unknown): string[] => {
@@ -346,8 +336,8 @@ const mapRawNode = (raw: any, isOwn: boolean): LinkNodeInfo => {
     id,
     name: raw.node_name || raw.name || `设备 #${id}`,
     ip: formatVirtualIp(raw.vpn_ip ?? raw.virtual_ip ?? raw.node_ip),
-    online: status === NODE_STATUS.ONLINE,
-    statusLabel: formatStatusLabel(status),
+    online: status === NODE_STATUS.ONLINE && raw.recently_online !== false,
+    statusLabel: status === NODE_STATUS.ONLINE && raw.recently_online === false ? '离线' : formatStatusLabel(status),
     drivers: parseDrivers(raw.vpn_type ?? raw.driver_type),
     isOwn
   }
@@ -399,10 +389,11 @@ const loadLinkInfo = async () => {
 
     if (snapshotRes.status === 'fulfilled' && snapshotRes.value.data?.success) {
       const conn = snapshotRes.value.data.data?.connections?.[0]
-      if (conn) {
+      if (conn && String(conn.peer_id) === peerId.value) {
+        const link = snapshotLink(conn)
         liveSnapshot.value = {
-          online: Boolean(conn.online),
-          conn_type: String(conn.conn_type || ''),
+          online: link !== '未连接',
+          conn_type: link,
           latency: Number(conn.latency || 0)
         }
       }
@@ -429,7 +420,12 @@ watch([nodeId, peerId], () => {
   loadLinkInfo()
 })
 
+let refreshTimer: ReturnType<typeof setInterval>
+onUnmounted(() => clearInterval(refreshTimer))
 onMounted(() => {
+  refreshTimer = setInterval(() => {
+    if (!document.hidden && !loading.value) loadLinkInfo()
+  }, 30000)
   loadLinkInfo()
 })
 </script>

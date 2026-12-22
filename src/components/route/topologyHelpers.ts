@@ -1,4 +1,4 @@
-import { LinkStatus, NodeStatus, type NodeSummary } from '../../models/nodeSummary'
+import { LinkStatus, type NodeSummary } from '../../models/nodeSummary'
 
 export type VisualConnection = NodeSummary & { x: number; y: number; angle: number }
 
@@ -30,7 +30,7 @@ export function getTopologyConnectionColor(conn: Pick<NodeSummary, 'link_status'
     return '#bbb'
   }
   const connType = conn.conn_type || 'none'
-  if (connType === 'direct_ipv4' || connType === 'direct_ipv6' || connType.startsWith('direct')) {
+  if (connType === 'dual_stack' || connType === 'direct_ipv4' || connType === 'direct_ipv6' || connType.startsWith('direct')) {
     return '#4caf50'
   }
   if (connType === 'relay' || connType === 'derp') {
