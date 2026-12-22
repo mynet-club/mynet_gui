@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { QuickCreateNodeResponse } from '../../types/node'
-import { availableExits, initialExit, validateAcceleration, accelerationDraft, canBind, createdDevice, isOwned, mergeAcceleration } from './liteConfig'
+import { availableExits, initialExit, validateAcceleration, accelerationDraft, machineBound, canBind, createdDevice, isOwned, mergeAcceleration } from './liteConfig'
 import { buildAgentPrompt, manualStepsFor, SERVICE_PACKS, TARGET_PLATFORMS } from './extremePresets'
 
 const config = {
@@ -90,4 +90,10 @@ describe('Lite 加速出口', () => {
     expect(() => validateAcceleration(live, { ...draft, customDomainsText: ' , ' })).toThrow('服务')
     expect(() => validateAcceleration(undefined, { ...draft, enabled: false })).not.toThrow()
   })
+})
+
+it('仅依机器绑定信息判定，历史设备信息不影响可用性', () => {
+  expect(machineBound({ machine_id: null, os: 'linux', last_seen: '2026-01-01' })).toBe(false)
+  expect(machineBound({ machine_id: 'v1:abcd' })).toBe(true)
+  expect(machineBound({ machine_bound: true })).toBe(true)
 })

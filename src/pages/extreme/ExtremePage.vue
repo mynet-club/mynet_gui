@@ -278,8 +278,9 @@
                   <button
                     type="button"
                     class="ex-btn ghost-danger icon"
-                    title="删除配置"
-                    aria-label="删除配置"
+                    v-if="canBind(selectedConfig)"
+                    title="释放配置"
+                    aria-label="释放配置"
                     @click="confirmDeleteConfig(selectedConfig)"
                   >
                     <ExtremeIcon name="trash" :size="17" />
@@ -287,6 +288,7 @@
                   <button
                     type="button"
                     class="ex-btn"
+                    :disabled="!canBind(selectedConfig)"
                     @click="openBindOtherDevice(selectedConfig)"
                   >
                     {{ waitingExit === selectedConfig.id ? '改绑其他设备' : '绑定其他设备' }}
@@ -295,7 +297,7 @@
                   <button v-else
                     type="button"
                     class="ex-btn primary"
-                    :disabled="bindingLocal"
+                    :disabled="bindingLocal || !canBind(selectedConfig)"
                     @click="handleBindToLocal(selectedConfig)"
                   >
                     {{ bindingLocal ? '绑定中…' : '绑定到本机' }}
@@ -379,8 +381,8 @@
             <!-- 无配置空态 -->
             <div v-if="!selectedConfig && !loading" class="ex-card ex-empty">
               <span class="ex-glyph ex-lg k-devices"><ExtremeIcon name="devices" :size="26" /></span>
-              <div class="ex-empty-title">还没有配置</div>
-              <div class="ex-empty-sub">添加第一个配置，把这台设备接入你的私人组网。</div>
+              <div class="ex-empty-title">{{ myConfigs.length ? '请选择配置' : '还没有配置' }}</div>
+              <div class="ex-empty-sub">{{ myConfigs.length ? '从配置列表中选择要查看或绑定的配置。' : '添加第一个配置，把这台设备接入你的私人组网。' }}</div>
               <button type="button" class="ex-btn primary" :disabled="previewOnly" @click="openAddConfigModal">
                 <ExtremeIcon name="plus" :size="16" :stroke-width="2.2" />
                 添加配置
@@ -1727,7 +1729,7 @@ import { useQuasar } from 'quasar'
 import { notifyError } from 'src/composables/useNotify'
 import { accountLabelFor, errorMessage as displayError, feedback } from 'src/utils/feedback'
 import UpdateEntry from '../../components/mynet/UpdateEntry.vue'
-import { availableExits, initialExit, validateAcceleration, accelerationDraft, canBind, createdDevice, isOwned, mergeAcceleration } from './liteConfig'
+import { availableExits, initialExit, validateAcceleration, accelerationDraft, machineBound, canBind, createdDevice, isOwned, mergeAcceleration } from './liteConfig'
 import { bindAndConnect } from '../../services/local/deviceBinding'
 import LocalOnboardingPage from '../local/LocalOnboardingPage.vue'
 import ExtremeIcon, { type ExtremeIconName } from './ExtremeIcon.vue'
@@ -1791,6 +1793,7 @@ const devices = ref<ExtremeDevice[]>([])
 const deviceStatusMap = ref<Record<string, 'online' | 'waiting' | 'offline'>>({})
 const selectedId = ref('')
 const localNodeId = ref('')
+const localMachineId = ref('')
 const localDriver = ref('')
 const tunnel = createTunnelControl(localGatewayApi, () => localNodeId.value)
 const { phase, button, action, busy, error: tunnelError } = tunnel
@@ -1948,7 +1951,7 @@ const friendConfigs = computed(() => {
 const localDevice = computed(() => myConfigs.value.find((d) => d.isLocal) || null)
 
 const selectedConfig = computed(
-  () => myConfigs.value.find((d) => d.id === selectedId.value) || localDevice.value || myConfigs.value[0] || null,
+  () => myConfigs.value.find((d) => d.id === selectedId.value) || localDevice.value || null,
 )
 
 const displayedFriends = computed(() => {
@@ -2242,6 +2245,7 @@ function startCountdown(seconds: number) {
 }
 
 function resolveCloudStatusState(item: Record<string, unknown>): 'online' | 'waiting' | 'offline' {
+  if (typeof item.recently_online === 'boolean' && Number(item.node_status) === 2) return item.recently_online ? 'online' : 'offline'
   const ns = item.node_status ?? item.status
   if (ns === 2 || ns === '2' || ns === 'online' || item.is_online === true || item.online === true) {
     return 'online'
@@ -2313,6 +2317,7 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
   tunnel.sync(nodeStatusRes.status === 'fulfilled' ? nodeStatusRes.value : undefined)
   if (nodeStatusRes.status === 'fulfilled') {
     const ns = nodeStatusRes.value
+    localMachineId.value = ns.machine_id || ''
     const id = String(ns.node_id || localNodeId.value || '')
     if (id) localNodeId.value = id
     localDriver.value = ns.driver === 'wireguard' ? 'WireGuard' : ns.driver ? 'OpenGNB' : ''
@@ -2504,21 +2509,12 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
       const os = formatPlatform(
         String(item.os_type ?? item.os_name ?? item.os ?? item.platform ?? existing?.os ?? ''),
       )
-      const isLocal = existing?.isLocal || (localNodeId.value !== '' && id === localNodeId.value)
+      const cachedLocal = existing?.isLocal || (localNodeId.value !== '' && id === localNodeId.value)
+      const isLocal = cachedLocal && machineBound(item) &&
+        (!localMachineId.value || !('machine_id' in item) || item.machine_id === localMachineId.value)
+      if (cachedLocal && !isLocal) localNodeId.value = ''
       const st = resolveCloudStatusState(item)
       const deviceName = String(item.device_name ?? item.hostname ?? item.machine_name ?? '').trim()
-      const hasBoundEvidence = Boolean(
-        isLocal ||
-          st === 'online' ||
-          os ||
-          deviceName ||
-          item.machine_id ||
-          item.device_id ||
-          item.last_heartbeat ||
-          item.last_heartbeat_at ||
-          item.last_seen ||
-          item.last_seen_at,
-      )
       deviceStatusMap.value[id] = isLocal && existing?.online ? 'online' : st
       const shareInfo = peerShareById.get(id)
       map.set(id, {
@@ -2527,7 +2523,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
         vip: existing?.vip || formatOverlayIp(item.virtual_ip ?? item.node_ip ?? item.vip ?? item.ip),
         os,
         online: isLocal && existing ? existing.online : st === 'online',
-        bound: isLocal || st === 'online' || (typeof item.machine_bound === 'boolean' ? item.machine_bound : hasBoundEvidence),
+        bound: machineBound(item),
         ...(deviceName ? { deviceName } : {}),
         isLocal,
         isFriend: false,
@@ -2618,7 +2614,7 @@ function displayDevices(map: Map<string, ExtremeDevice>) {
   devices.value = list
   const own = list.filter(isOwned)
   if (!selectedId.value || !own.some((d) => d.id === selectedId.value)) {
-    selectedId.value = own.find((d) => d.isLocal)?.id || own[0]?.id || ''
+    selectedId.value = own.find((d) => d.isLocal)?.id || ''
   }
 }
 
@@ -2802,7 +2798,7 @@ async function openBindOtherDevice(cfg: ExtremeDevice, forExit = false) {
   await issueClaimTokenFor(cfg.id)
 }
 
-// ======================== 更换设备 / 绑定本机 / 删除配置 ========================
+// ======================== 更换设备 / 绑定本机 / 释放配置 ========================
 function openReplaceDeviceModal(cfg: ExtremeDevice) {
   replaceTargetConfig.value = cfg
 }
@@ -2850,13 +2846,14 @@ async function executeBindLocal(cfg: ExtremeDevice) {
 function confirmDeleteConfig(cfg: ExtremeDevice) {
   if (!canBind(cfg) || isConfigBound(cfg)) return
   dangerDialog.value = {
-    title: `删除配置「${cfg.name}」？`,
-    desc: `组网 IP ${cfg.vip || ''} 将被回收，此操作不可撤销。`,
-    btnText: '删除配置',
+    title: `释放配置「${cfg.name}」？`,
+    desc: `组网 IP ${cfg.vip || ''} 将被回收，其他节点的路由将同步更新。此操作不可撤销。`,
+    btnText: '释放配置',
     run: async () => {
-      await nodeService.deleteNode(cfg.id)
+      const result = await nodeService.deleteNode(cfg.id)
+      if (!result.success) throw new Error(result.message || '释放配置失败')
       experienceStore.invalidateSettings(liteKey('nodes'))
-      notify(`已删除配置「${cfg.name}」`, 'positive')
+      notify(`已释放配置「${cfg.name}」`, 'positive')
       if (selectedId.value === cfg.id) selectedId.value = ''
       await refreshCloudChanges('nodes', 'routes', 'shares')
     },

@@ -198,6 +198,7 @@ export interface LocalIndexNode {
 }
 
 export interface LocalNodeStatus {
+  machine_id?: string
   state?: string
   one_line?: string
   detail?: string
