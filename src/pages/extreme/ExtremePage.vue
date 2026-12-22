@@ -457,7 +457,7 @@
                     :aria-selected="shareTab === 'sharedWithMe'"
                     @click="switchShareTab('sharedWithMe')"
                   >
-                    共享给我
+                    共享给我的
                     <span style="color: var(--label-3)">{{ sharedWithMePeers.length }}</span>
                   </button>
                 </div>
@@ -477,7 +477,7 @@
                         <span>{{ shareConfig.share_name || 'MyNetShare' }}</span>
                       </div>
                       <div class="ex-row-sub">
-                        {{ shareConfig.running ? '正在共享给组网内的设备' : '已停止共享' }}
+                        {{ shareConfig.running ? '正在共享' : '已停止共享' }}
                       </div>
                     </div>
                     <button
@@ -487,11 +487,23 @@
                       role="switch"
                       :aria-checked="shareConfig.running"
                       aria-label="共享文件夹开关"
-                      :disabled="detailsLoading || togglingShare || (!shareConfig.running && !selectedConfig.vip)"
+                      :disabled="detailsLoading || editingSharePath || savingShareConfig || togglingShare || (!shareConfig.running && !selectedConfig.vip)"
                       @click="toggleShareServe"
                     />
                   </div>
 
+                  <label class="ex-kv">
+                    <span class="ex-kv-k">授权 IP</span>
+                    <input v-model="shareIPs" class="ex-input ex-mono" placeholder="多个组网 IP 用逗号分隔"
+                      :disabled="shareConfig.running || togglingShare || savingShareConfig" />
+                  </label>
+                  <label class="ex-kv">
+                    <span class="ex-kv-k">写入权限</span>
+                    <span class="ex-kv-v">
+                      <input v-model="shareWritable" type="checkbox" :disabled="shareConfig.running || togglingShare || savingShareConfig" />
+                      {{ shareWritable ? '允许写入和删除' : '允许写入（当前只读）' }}
+                    </span>
+                  </label>
                   <div v-if="editingSharePath" class="ex-kv">
                     <span class="ex-kv-k">目录</span>
                     <input
@@ -534,7 +546,7 @@
                       >
                         {{ openingShareDir ? '打开中…' : '打开' }}
                       </button>
-                      <button type="button" class="ex-btn ghost ex-sm" @click="startEditSharePath">更改</button>
+                      <button type="button" class="ex-btn ghost ex-sm" :disabled="shareConfig.running || togglingShare" @click="startEditSharePath">更改</button>
                     </span>
                   </div>
 
@@ -557,24 +569,6 @@
                     </span>
                   </div>
 
-                  <div class="ex-kv">
-                    <span class="ex-kv-k">好友访问</span>
-                    <span class="ex-kv-v" :class="{ muted: !shareAllowFriends }" style="font-weight: 500">
-                      {{ shareAllowFriends ? '已连接的好友可以打开' : '仅我自己的设备可以打开' }}
-                    </span>
-                    <span class="ex-kv-act">
-                      <button
-                        type="button"
-                        class="ex-switch"
-                        :class="{ on: shareAllowFriends }"
-                        role="switch"
-                        :aria-checked="shareAllowFriends"
-                        aria-label="允许好友访问"
-                        :disabled="savingShareConfig"
-                        @click="toggleShareAllowFriends"
-                      />
-                    </span>
-                  </div>
                 </div>
               </template>
 
@@ -623,7 +617,7 @@
                           :disabled="!peer.vip || configStatusKey(peer) !== 'online' || openingSharePeerId === peer.id"
                           @click="openPeerShareForDevice(peer)"
                         >
-                          {{ openingSharePeerId === peer.id ? '挂载中…' : '打开' }}
+                          {{ openingSharePeerId === peer.id ? '挂载中…' : '挂载并打开' }}
                         </button>
                       </div>
                     </div>
@@ -677,7 +671,7 @@
                         :disabled="!selectedConfig.vip || configStatusKey(selectedConfig) !== 'online' || openingShare"
                         @click="openPeerShareForDevice(selectedConfig)"
                       >
-                        {{ openingShare ? '挂载中…' : '打开' }}
+                        {{ openingShare ? '挂载中…' : '挂载并打开' }}
                       </button>
                     </div>
                   </div>
@@ -1828,7 +1822,7 @@ const dangerDialog = ref<{ title: string; desc: string; btnText: string; run: ()
 const dangerBusy = ref(false)
 
 // 共享文件夹状态
-const DEFAULT_SHARE_PATH = '~/MyNetShare'
+const DEFAULT_SHARE_PATH = '~/Documents/MyNet/Share'
 const SHARED_WITH_ME_PAGE_SIZE = 4
 const shareTab = ref<'mine' | 'sharedWithMe'>('mine')
 const sharedWithMePage = ref(1)
@@ -1842,7 +1836,8 @@ const shareConfig = ref<LocalShareConfig>({
   running: false,
 })
 const sharePathInput = ref(DEFAULT_SHARE_PATH)
-const shareAllowFriends = ref(true)
+const shareWritable = ref(false)
+const shareIPs = ref('')
 const editingSharePath = ref(false)
 const openingShareDir = ref(false)
 const savingShareConfig = ref(false)
@@ -2410,7 +2405,8 @@ async function loadDetails(force: boolean) {
   if (shareRes.status === 'fulfilled' && shareRes.value) {
     shareConfig.value = shareRes.value
     sharePathInput.value = shareRes.value.path || DEFAULT_SHARE_PATH
-    shareAllowFriends.value = shareRes.value.allow_friends !== false
+    shareWritable.value = shareRes.value.writable === true
+    shareIPs.value = shareRes.value.allowed_ips?.join(', ') ?? ''
   }
 }
 
@@ -3116,12 +3112,10 @@ async function saveShareConfig() {
   try {
     const res = await peerSessionService.updateLocalShareConfig({
       path: sharePathInput.value.trim() || DEFAULT_SHARE_PATH,
-      allow_friends: shareAllowFriends.value,
     })
     experienceStore.invalidateSettings(liteKey('share'))
     shareConfig.value = res
     sharePathInput.value = res.path || sharePathInput.value
-    shareAllowFriends.value = res.allow_friends !== false
     editingSharePath.value = false
     syncLocalShareStatusToCloud(res).catch(() => undefined)
     notify('共享目录配置已保存', 'positive')
@@ -3133,15 +3127,19 @@ async function saveShareConfig() {
   }
 }
 
-async function toggleShareAllowFriends() {
-  shareAllowFriends.value = !shareAllowFriends.value
-  await saveShareConfig()
-}
-
 async function toggleShareServe() {
   const op = shareConfig.value.running ? 'stop' : 'start'
   togglingShare.value = true
   try {
+    if (op === 'start') {
+      const ips = [...new Set(shareIPs.value.split(/[,，\s]+/).filter(Boolean))]
+      if (!ips.length) return notify('请填写允许访问的组网 IP', 'negative')
+      const saved = await peerSessionService.updateLocalShareConfig({ writable: shareWritable.value, allowed_ips: ips })
+      if (saved.writable !== shareWritable.value || saved.allowed_ips?.join() !== ips.join()) {
+        return notify('本机服务未确认共享权限，请升级后重试', 'negative')
+      }
+      shareConfig.value = saved
+    }
     const res = await peerSessionService.toggleLocalShareServe(
       op,
       op === 'start' ? localDevice.value?.vip : undefined,
@@ -3183,14 +3181,14 @@ async function openPeerShareForDevice(target: ExtremeDevice) {
       share_name: shareName,
       username,
     })
-    if (mountRes.mounted) {
-      notify('已拉起系统文件管理器连接共享目录', 'positive')
+    if (mountRes.mounted && mountRes.path) {
+      notify(mountRes.guidance || `已挂载到 ${mountRes.path}`, 'positive')
     } else {
-      notify(mountRes.guidance || '未能自动打开，请复制访问地址手动连接', 'negative')
+      notify(mountRes.guidance || '未确认挂载位置，请检查本机服务版本', 'negative')
     }
   } catch (err) {
     const errInfo = parseShareErrorPayload(err)
-    notify(errInfo.message || '原生挂载未就绪，请复制访问地址手动连接', 'negative')
+    notify(errInfo.message || '挂载失败，请检查共享权限和系统 SMB 凭据', 'negative')
   } finally {
     if (openingSharePeerId.value === target.id) openingSharePeerId.value = ''
     openingShare.value = false

@@ -252,15 +252,9 @@
     </q-dialog>
 
     <!-- 本地 AI 排障抽屉 -->
-    <UserAiAssistant
+    <ScopedByokAssistant
       :key="JSON.stringify([auth.currentTenant?.tenant_id, auth.user?.user_id, status?.node_id])"
       v-model="aiOpen"
-      :title-override="t('ai.localTitle')"
-      :subtitle-override="t('ai.localSubtitle')"
-      :context-snapshot="aiSnapshot"
-      :actions="actionOptions"
-      action-markers
-      @action-request="onActionRequest"
     />
   </div>
 </template>
@@ -273,14 +267,11 @@ import type { LocalNodeStatus } from '../../types/local'
 import ActionProposalCard from '../../components/ai/ActionProposalCard.vue'
 import { executeActionProposal, repairProposal, type ActionProposalCard as RepairCard } from '../../services/ai/actionProposals'
 import { useAuthStore } from '../../stores/auth'
-import UserAiAssistant from '../../components/ai/UserAiAssistant.vue'
+import ScopedByokAssistant from '../../components/ai/ScopedByokAssistant.vue'
 import AppPageHeader from '../../components/ui/AppPageHeader.vue'
 import AppSettingRow from '../../components/ui/AppSettingRow.vue'
-import { buildLocalDiagnosticSnapshot } from '../../services/ai/localContext'
 import {
   REPAIR_ACTIONS as repairActions,
-  actionCatalogForPrompt,
-  getRepairAction,
 
   type RepairAction,
 } from '../../services/local/repairActions'
@@ -310,22 +301,6 @@ async function confirmRepair(card: RepairCard, confirmed: boolean): Promise<void
   }
   await loadStatus()
   await runCheck().catch(() => undefined)
-}
-
-const aiSnapshot = computed(() => buildLocalDiagnosticSnapshot({
-  scope: typeof statusObj.value.scope === 'string' ? statusObj.value.scope : null,
-  state: typeof status.value.state === 'string' ? status.value.state : null,
-  status: statusObj.value,
-  parity: parity.value,
-  checkOutput: checkOut.value,
-  actionCatalog: actionCatalogForPrompt(),
-}))
-
-const actionOptions = repairActions.map((action) => ({ id: action.id, title: action.title }))
-
-function onActionRequest(id: string): void {
-  const action = getRepairAction(id)
-  if (action) openRepair(action)
 }
 
 const tab = ref<'check' | 'parity' | 'facts' | 'raw' | 'repair'>('check')

@@ -34,6 +34,8 @@ export interface AvailablePeerShare {
 }
 
 export interface LocalShareConfig {
+  writable?: boolean
+  allowed_ips?: string[]
   enabled: boolean
   allow_friends: boolean
   path: string
@@ -88,6 +90,7 @@ export interface LocalShareOpenResult {
 
 export interface LocalShareMountResult {
   mounted: boolean
+  path?: string
   vip?: string
   share_name?: string
   url?: string
@@ -129,6 +132,8 @@ export function parseLocalShareConfig(raw: unknown): LocalShareConfig | undefine
   if (typeof obj.running !== 'boolean') return undefined
   return {
     enabled: obj.enabled === true,
+    writable: obj.writable === true,
+    allowed_ips: Array.isArray(obj.allowed_ips) ? obj.allowed_ips.filter((ip): ip is string => typeof ip === "string") : [],
     allow_friends: obj.allow_friends !== false,
     path: obj.path,
     share_name: typeof obj.share_name === 'string' && obj.share_name.trim() ? obj.share_name : 'MyNetShare',
@@ -207,6 +212,7 @@ export function parseLocalShareMountResult(raw: unknown): LocalShareMountResult 
   if (!obj || typeof obj.mounted !== 'boolean') return undefined
   return {
     mounted: obj.mounted,
+    ...(typeof obj.path === 'string' && obj.path ? { path: obj.path } : {}),
     ...(typeof obj.vip === 'string' && obj.vip ? { vip: obj.vip } : {}),
     ...(typeof obj.share_name === 'string' && obj.share_name ? { share_name: obj.share_name } : {}),
     ...(typeof obj.url === 'string' && obj.url ? { url: obj.url } : {}),
@@ -304,6 +310,8 @@ export const peerSessionService = {
   },
 
   async updateLocalShareConfig(payload: {
+    writable?: boolean
+    allowed_ips?: string[]
     path?: string
     share_name?: string
     enabled?: boolean

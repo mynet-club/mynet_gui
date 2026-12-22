@@ -196,3 +196,12 @@ it('queries available peer shares and reports local share status via cloud API',
     putSpy.mockRestore()
   }
 })
+
+it('preserves the share policy and verified mount directory', () => {
+  const cfg = { path: '/Documents/MyNet/Share', running: false }
+  expect(parseLocalShareConfig(cfg)?.writable).toBe(false)
+  expect(parseLocalShareConfig({ ...cfg, writable: true, allowed_ips: ['10.0.0.2'] }))
+    .toMatchObject({ writable: true, allowed_ips: ['10.0.0.2'] })
+  const mount = { mounted: true, path: '/Documents/MyNet/10.0.0.2' }
+  expect(parseLocalShareMountResult(mount)).toEqual(mount)
+})
