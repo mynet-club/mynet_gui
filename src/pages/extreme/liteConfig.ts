@@ -76,3 +76,7 @@ export function validateAcceleration(exit: ExtremeDevice | undefined, draft: Dra
   if (!draft.packIds.length && !draft.customDomainsText.split(/[\s,;]+/).some(Boolean))
     throw new Error('请至少选择一个要加速的服务')
 }
+
+export function machineBound(item: Record<string, unknown>) {
+  return 'machine_id' in item ? Boolean(String(item.machine_id ?? '').trim()) : item.machine_bound === true
+}

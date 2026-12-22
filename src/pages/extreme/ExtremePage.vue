@@ -1,9 +1,9 @@
 <template>
-  <div class="ex-v2">
+  <div class="ex-v2" style="visibility: var(--ex-visibility, hidden)">
     <div v-if="!daemonUnavailable && needsOnboarding && !previewOnly" class="ex-stage">
       <LocalOnboardingPage embedded @completed="onOnboardingCompleted" @close="previewOnly = true" />
     </div>
-    <div v-else class="ex-shell">
+    <div v-else class="ex-shell" :aria-busy="initializing">
       <!-- ==================== 左栏：我的配置 ==================== -->
       <aside class="ex-sidebar ex-glass" aria-label="我的配置">
         <div class="ex-side-head">
@@ -17,19 +17,22 @@
         </div>
 
         <div class="ex-side-section">
-          <span class="ex-side-section-title">我的配置 · {{ myConfigs.length }}</span>
+          <span class="ex-side-section-title">我的配置<template v-if="!initializing"> · {{ myConfigs.length }}</template></span>
           <button
             type="button"
             class="ex-btn ghost icon ex-sm"
             title="添加配置"
             aria-label="添加配置"
-            :disabled="previewOnly" @click="openAddConfigModal"
+            :disabled="initializing || previewOnly" @click="openAddConfigModal"
           >
             <ExtremeIcon name="plus" :size="17" :stroke-width="2.2" />
           </button>
         </div>
 
-        <nav class="ex-side-list">
+        <div v-if="initializing" class="ex-side-list" aria-hidden="true">
+          <div class="ex-placeholder" />
+        </div>
+        <nav v-else class="ex-side-list">
           <button
             v-for="cfg in myConfigs"
             :key="cfg.id"
@@ -60,7 +63,7 @@
           </div>
         </nav>
 
-        <div class="ex-side-foot">
+        <div v-if="!initializing" class="ex-side-foot">
           <button
             type="button"
             class="ex-account-btn"
@@ -85,7 +88,8 @@
       <!-- ==================== 中栏：主详情区 ==================== -->
       <main ref="mainScrollEl" class="ex-main">
         <!-- 手机 / 窄屏吸顶栏 -->
-        <div class="ex-m-nav">
+        <div v-if="initializing" class="ex-m-nav"><span class="ex-brand-name">MyNet</span></div>
+        <div v-else class="ex-m-nav">
           <button
             type="button"
             class="ex-m-switch"
@@ -120,7 +124,12 @@
           </button>
         </div>
 
-        <div class="ex-main-inner">
+        <div v-if="initializing" class="ex-main-inner" role="status" aria-label="正在加载设备">
+          <div class="ex-placeholder ex-placeholder-title" />
+          <div class="ex-placeholder ex-placeholder-card" />
+          <div class="ex-placeholder ex-placeholder-card" />
+        </div>
+        <div v-else class="ex-main-inner">
           <!-- 状态横幅组 -->
           <div
             v-if="daemonUnavailable || cloudAuthMissing || incomingRequests.length > 0 || incomingRemoteActive.length > 0"
@@ -278,8 +287,9 @@
                   <button
                     type="button"
                     class="ex-btn ghost-danger icon"
-                    title="删除配置"
-                    aria-label="删除配置"
+                    v-if="canBind(selectedConfig)"
+                    title="释放配置"
+                    aria-label="释放配置"
                     @click="confirmDeleteConfig(selectedConfig)"
                   >
                     <ExtremeIcon name="trash" :size="17" />
@@ -287,6 +297,7 @@
                   <button
                     type="button"
                     class="ex-btn"
+                    :disabled="!canBind(selectedConfig)"
                     @click="openBindOtherDevice(selectedConfig)"
                   >
                     {{ waitingExit === selectedConfig.id ? '改绑其他设备' : '绑定其他设备' }}
@@ -295,7 +306,7 @@
                   <button v-else
                     type="button"
                     class="ex-btn primary"
-                    :disabled="bindingLocal"
+                    :disabled="bindingLocal || !canBind(selectedConfig)"
                     @click="handleBindToLocal(selectedConfig)"
                   >
                     {{ bindingLocal ? '绑定中…' : '绑定到本机' }}
@@ -379,8 +390,8 @@
             <!-- 无配置空态 -->
             <div v-if="!selectedConfig && !loading" class="ex-card ex-empty">
               <span class="ex-glyph ex-lg k-devices"><ExtremeIcon name="devices" :size="26" /></span>
-              <div class="ex-empty-title">还没有配置</div>
-              <div class="ex-empty-sub">添加第一个配置，把这台设备接入你的私人组网。</div>
+              <div class="ex-empty-title">{{ myConfigs.length ? '请选择配置' : '还没有配置' }}</div>
+              <div class="ex-empty-sub">{{ myConfigs.length ? '从配置列表中选择要查看或绑定的配置。' : '添加第一个配置，把这台设备接入你的私人组网。' }}</div>
               <button type="button" class="ex-btn primary" :disabled="previewOnly" @click="openAddConfigModal">
                 <ExtremeIcon name="plus" :size="16" :stroke-width="2.2" />
                 添加配置
@@ -394,7 +405,7 @@
                 :key="p.id"
                 type="button"
                 class="ex-quick-tile"
-                :disabled="previewOnly" @click="p.onClick()"
+                :disabled="initializing || previewOnly" @click="p.onClick()"
               >
                 <span class="ex-glyph" :class="`k-${p.kind}`">
                   <ExtremeIcon :name="p.kind" :size="18" />
@@ -405,7 +416,7 @@
                     {{ p.sub }}
                   </div>
                 </span>
-                <span v-if="p.badge > 0" class="ex-badge">{{ p.badge }}</span>
+                <span v-if="!initializing && p.badge > 0" class="ex-badge">{{ p.badge }}</span>
               </button>
             </div>
 
@@ -488,22 +499,15 @@
                       :aria-checked="shareConfig.running"
                       aria-label="共享文件夹开关"
                       :disabled="detailsLoading || editingSharePath || savingShareConfig || togglingShare || (!shareConfig.running && !selectedConfig.vip)"
-                      @click="toggleShareServe"
+                      @click="shareConfig.running ? stopSharing() : openSharePicker(true)"
                     />
                   </div>
 
-                  <label class="ex-kv">
-                    <span class="ex-kv-k">授权 IP</span>
-                    <input v-model="shareIPs" class="ex-input ex-mono" placeholder="多个组网 IP 用逗号分隔"
-                      :disabled="shareConfig.running || togglingShare || savingShareConfig" />
-                  </label>
-                  <label class="ex-kv">
-                    <span class="ex-kv-k">写入权限</span>
-                    <span class="ex-kv-v">
-                      <input v-model="shareWritable" type="checkbox" :disabled="shareConfig.running || togglingShare || savingShareConfig" />
-                      {{ shareWritable ? '允许写入和删除' : '允许写入（当前只读）' }}
-                    </span>
-                  </label>
+                  <div class="ex-kv">
+                    <span class="ex-kv-k">授权设备</span>
+                    <span class="ex-kv-v">{{ shareConfig.allowed_ips?.length || 0 }} 台 · {{ shareConfig.writable ? '可读写' : '只读' }}</span>
+                    <button type="button" class="ex-btn tonal ex-sm" :disabled="editingSharePath || togglingShare || detailsLoading" @click="openSharePicker(false)">编辑授权</button>
+                  </div>
                   <div v-if="editingSharePath" class="ex-kv">
                     <span class="ex-kv-k">目录</span>
                     <input
@@ -686,6 +690,12 @@
                   好友
                   <small>{{ displayedFriends.length }}</small>
                 </h2>
+                <div v-if="displayedFriends.length" class="ex-friend-filter" role="group" aria-label="好友设备状态">
+                  <button v-for="opt in friendFilters" :key="opt.id" type="button" :class="opt.id"
+                    :aria-pressed="friendFilter === opt.id" @click="friendFilter = opt.id; friendPageNo = 1">
+                    {{ opt.label }} {{ friendView.counts[opt.id] }}
+                  </button>
+                </div>
                 <button
                   v-if="selectedConfig.isLocal"
                   type="button"
@@ -713,7 +723,8 @@
               </div>
 
               <div v-else class="ex-card ex-rows">
-                <div v-for="fr in displayedFriends" :key="fr.id" class="ex-row-item hoverable">
+                <div v-if="!friendView.total" class="ex-empty inline">暂无{{ friendFilter === 'online' ? '在线' : '离线' }}设备</div>
+                <div v-for="fr in friendView.items" :key="fr.id" class="ex-row-item hoverable">
                   <span class="ex-avatar" :style="avatarStyle(fr.ownerName || fr.name)">
                     {{ avatarInitial(fr.ownerName || fr.name) }}
                   </span>
@@ -734,7 +745,7 @@
                   </div>
                   <div class="ex-row-trail">
                     <button
-                      v-if="fr.shareRunning || fr.routeId"
+                      v-if="fr.shareRunning"
                       type="button"
                       class="ex-btn tonal ex-sm"
                       :disabled="!fr.vip || configStatusKey(fr) !== 'online' || openingSharePeerId === fr.id"
@@ -755,6 +766,12 @@
                       <ExtremeIcon name="unlink" :size="16" />
                     </button>
                   </div>
+                </div>
+                <div v-if="friendView.pages > 1" class="ex-section-foot">
+                  <span>共 {{ friendView.total }} 台</span>
+                  <button type="button" class="ex-btn ghost ex-sm" :disabled="friendView.current <= 1" @click="friendPageNo = friendView.current - 1">上一页</button>
+                  <span class="ex-mono">{{ friendView.current }} / {{ friendView.pages }}</span>
+                  <button type="button" class="ex-btn ghost ex-sm" :disabled="friendView.current >= friendView.pages" @click="friendPageNo = friendView.current + 1">下一页</button>
                 </div>
               </div>
             </section>
@@ -780,7 +797,7 @@
           :key="p.id"
           type="button"
           class="ex-play"
-          :disabled="previewOnly" @click="p.onClick()"
+          :disabled="initializing || previewOnly" @click="p.onClick()"
         >
           <span class="ex-glyph" :class="`k-${p.kind}`">
             <ExtremeIcon :name="p.kind" :size="18" />
@@ -789,7 +806,7 @@
             <div class="ex-play-title">
               {{ p.title }}
 
-              <span v-if="p.badge > 0" class="ex-badge">{{ p.badge }}</span>
+              <span v-if="!initializing && p.badge > 0" class="ex-badge">{{ p.badge }}</span>
             </div>
             <div class="ex-play-sub">{{ p.sub }}</div>
           </span>
@@ -1583,6 +1600,38 @@
       </div>
     </div>
 
+    <div v-if="sharePicker" class="ex-overlay" role="dialog" aria-modal="true" aria-label="共享授权">
+      <div class="ex-scrim" @click="closeSharePicker" />
+      <div class="ex-dialog">
+        <div class="ex-dlg-head">
+          <div class="ex-dlg-head-text">
+            <div class="ex-dlg-title">{{ sharePicker === 'start' ? '开启共享' : '编辑共享授权' }}</div>
+            <div class="ex-dlg-sub">已选 {{ selectedShareIPs.length }} 台 · 仅允许勾选的组网 IP 访问</div>
+          </div>
+          <button type="button" class="ex-btn icon ex-sm" aria-label="关闭" :disabled="togglingShare" @click="closeSharePicker"><ExtremeIcon name="x" :size="16" /></button>
+        </div>
+        <div class="ex-dlg-body">
+          <label class="ex-share-option"><input v-model="shareWritable" type="checkbox" :disabled="togglingShare" />允许写入和删除（默认只读）</label>
+          <div v-if="!pickerGroups.length" class="ex-empty-sub">暂无可授权设备，请先连接其他设备或添加好友。</div>
+          <div v-for="group in pickerGroups" :key="group.key">
+            <div class="ex-share-group">{{ group.owner }} · {{ group.items.length }}</div>
+            <label v-for="device in group.items" :key="device.ip" class="ex-share-option">
+              <input v-model="selectedShareIPs" type="checkbox" :value="device.ip" :disabled="togglingShare" />
+              <span class="ex-sdot" :class="device.online ? 's-online' : 's-offline'" :title="device.online ? '在线' : '离线'" />
+              <span class="ex-row-main">{{ device.name }}</span>
+              <span class="ex-mono">{{ device.ip }}</span>
+            </label>
+          </div>
+        </div>
+        <div class="ex-dlg-foot">
+          <button class="ex-btn ghost" type="button" :disabled="togglingShare" @click="closeSharePicker">取消</button>
+          <button class="ex-btn primary" type="button" :disabled="togglingShare || (sharePicker === 'start' && !selectedShareIPs.length)" @click="applyShareSelection">
+            {{ togglingShare ? '处理中…' : sharePicker === 'start' ? '开启共享' : shareConfig.running && !selectedShareIPs.length ? '保存并停止共享' : '保存' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- ==================== 弹层 10：手机端配置选择器 ==================== -->
     <div v-if="showConfigPicker" class="ex-overlay" role="dialog" aria-modal="true" aria-label="我的配置">
       <div class="ex-scrim" @click="showConfigPicker = false" />
@@ -1727,11 +1776,12 @@ import { useQuasar } from 'quasar'
 import { notifyError } from 'src/composables/useNotify'
 import { accountLabelFor, errorMessage as displayError, feedback } from 'src/utils/feedback'
 import UpdateEntry from '../../components/mynet/UpdateEntry.vue'
-import { availableExits, initialExit, validateAcceleration, accelerationDraft, canBind, createdDevice, isOwned, mergeAcceleration } from './liteConfig'
+import { availableExits, initialExit, validateAcceleration, accelerationDraft, machineBound, canBind, createdDevice, isOwned, mergeAcceleration } from './liteConfig'
 import { bindAndConnect } from '../../services/local/deviceBinding'
 import LocalOnboardingPage from '../local/LocalOnboardingPage.vue'
 import ExtremeIcon, { type ExtremeIconName } from './ExtremeIcon.vue'
 import { isLocalMode } from '../../config/localMode'
+import { shareGroups, friendPage, type FriendFilter } from './shareDevices'
 import { createTunnelControl } from './tunnelControl'
 import { nodeService } from '../../services/node/nodeService'
 import { socialService } from '../../services/social/socialService'
@@ -1772,7 +1822,6 @@ import {
   type ExtremeDevice,
   type TargetPlatformId,
 } from './extremePresets'
-import './extreme.css'
 
 const $q = useQuasar()
 const router = useRouter()
@@ -1791,6 +1840,7 @@ const devices = ref<ExtremeDevice[]>([])
 const deviceStatusMap = ref<Record<string, 'online' | 'waiting' | 'offline'>>({})
 const selectedId = ref('')
 const localNodeId = ref('')
+const localMachineId = ref('')
 const localDriver = ref('')
 const tunnel = createTunnelControl(localGatewayApi, () => localNodeId.value)
 const { phase, button, action, busy, error: tunnelError } = tunnel
@@ -1837,7 +1887,11 @@ const shareConfig = ref<LocalShareConfig>({
 })
 const sharePathInput = ref(DEFAULT_SHARE_PATH)
 const shareWritable = ref(false)
-const shareIPs = ref('')
+const selectedShareIPs = ref<string[]>([])
+const sharePicker = ref<'start' | 'edit' | null>(null)
+const friendFilter = ref<FriendFilter>('all')
+const friendPageNo = ref(1)
+const friendFilters = [{ id: 'all', label: '全部' }, { id: 'online', label: '在线' }, { id: 'offline', label: '离线' }] as const
 const editingSharePath = ref(false)
 const openingShareDir = ref(false)
 const savingShareConfig = ref(false)
@@ -1948,13 +2002,17 @@ const friendConfigs = computed(() => {
 const localDevice = computed(() => myConfigs.value.find((d) => d.isLocal) || null)
 
 const selectedConfig = computed(
-  () => myConfigs.value.find((d) => d.id === selectedId.value) || localDevice.value || myConfigs.value[0] || null,
+  () => myConfigs.value.find((d) => d.id === selectedId.value) || localDevice.value || null,
 )
 
 const displayedFriends = computed(() => {
   if (!selectedConfig.value) return []
   return selectedConfig.value.isLocal ? friendConfigs.value : []
 })
+
+const friendView = computed(() => friendPage(displayedFriends.value, friendFilter.value, friendPageNo.value, d => configStatusKey(d) === 'online'))
+watch(() => friendView.value.pages, pages => { friendPageNo.value = Math.min(friendPageNo.value, pages) })
+const pickerGroups = computed(() => shareGroups([...myConfigs.value, ...friendConfigs.value], localDevice.value?.vip || '', shareConfig.value.allowed_ips || []))
 
 const onboardingResolution = computed(() =>
   resolveOnboardingState({
@@ -1968,6 +2026,7 @@ const onboardingResolution = computed(() =>
     localDeviceOnline: Boolean(localDevice.value?.online),
   }),
 )
+const initializing = computed(() => !hasProbed.value || onboardingResolution.value.needsLogin)
 const daemonUnavailable = computed(() => hasProbed.value && onboardingResolution.value.daemonUnavailable)
 const previewOnly = ref(false)
 const needsOnboarding = computed(
@@ -2242,6 +2301,7 @@ function startCountdown(seconds: number) {
 }
 
 function resolveCloudStatusState(item: Record<string, unknown>): 'online' | 'waiting' | 'offline' {
+  if (typeof item.recently_online === 'boolean' && Number(item.node_status) === 2) return item.recently_online ? 'online' : 'offline'
   const ns = item.node_status ?? item.status
   if (ns === 2 || ns === '2' || ns === 'online' || item.is_online === true || item.online === true) {
     return 'online'
@@ -2313,6 +2373,7 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
   tunnel.sync(nodeStatusRes.status === 'fulfilled' ? nodeStatusRes.value : undefined)
   if (nodeStatusRes.status === 'fulfilled') {
     const ns = nodeStatusRes.value
+    localMachineId.value = ns.machine_id || ''
     const id = String(ns.node_id || localNodeId.value || '')
     if (id) localNodeId.value = id
     localDriver.value = ns.driver === 'wireguard' ? 'WireGuard' : ns.driver ? 'OpenGNB' : ''
@@ -2405,8 +2466,6 @@ async function loadDetails(force: boolean) {
   if (shareRes.status === 'fulfilled' && shareRes.value) {
     shareConfig.value = shareRes.value
     sharePathInput.value = shareRes.value.path || DEFAULT_SHARE_PATH
-    shareWritable.value = shareRes.value.writable === true
-    shareIPs.value = shareRes.value.allowed_ips?.join(', ') ?? ''
   }
 }
 
@@ -2466,6 +2525,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
   if (sharesRes.status === 'fulfilled') {
     availablePeerShares.value = sharesRes.value
     for (const s of sharesRes.value) {
+      if (!s.running) continue
       peerShareById.set(String(s.node_id), s)
     }
   }
@@ -2504,21 +2564,12 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
       const os = formatPlatform(
         String(item.os_type ?? item.os_name ?? item.os ?? item.platform ?? existing?.os ?? ''),
       )
-      const isLocal = existing?.isLocal || (localNodeId.value !== '' && id === localNodeId.value)
+      const cachedLocal = existing?.isLocal || (localNodeId.value !== '' && id === localNodeId.value)
+      const isLocal = cachedLocal && machineBound(item) &&
+        (!localMachineId.value || !('machine_id' in item) || item.machine_id === localMachineId.value)
+      if (cachedLocal && !isLocal) localNodeId.value = ''
       const st = resolveCloudStatusState(item)
       const deviceName = String(item.device_name ?? item.hostname ?? item.machine_name ?? '').trim()
-      const hasBoundEvidence = Boolean(
-        isLocal ||
-          st === 'online' ||
-          os ||
-          deviceName ||
-          item.machine_id ||
-          item.device_id ||
-          item.last_heartbeat ||
-          item.last_heartbeat_at ||
-          item.last_seen ||
-          item.last_seen_at,
-      )
       deviceStatusMap.value[id] = isLocal && existing?.online ? 'online' : st
       const shareInfo = peerShareById.get(id)
       map.set(id, {
@@ -2527,7 +2578,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
         vip: existing?.vip || formatOverlayIp(item.virtual_ip ?? item.node_ip ?? item.vip ?? item.ip),
         os,
         online: isLocal && existing ? existing.online : st === 'online',
-        bound: isLocal || st === 'online' || (typeof item.machine_bound === 'boolean' ? item.machine_bound : hasBoundEvidence),
+        bound: machineBound(item),
         ...(deviceName ? { deviceName } : {}),
         isLocal,
         isFriend: false,
@@ -2593,9 +2644,10 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
         deviceStatusMap.value[id] = online ? 'online' : 'offline'
         map.set(id, {
           ...peer, id, online, isFriend: true, isLocal: false, unverified: false, bound: true,
+          ownerId: String(group.friend_id || node.owner_id || ''),
           ownerName: String(node.friend_alias || group.friend_alias || node.owner_name || group.friend_name || '好友'),
           name: String(node.name || node.node_name || peer?.name || '设备'),
-          vip: peer?.vip || String(node.vpn_ip || ''),
+          vip: formatOverlayIp(node.vpn_ip) || peer?.vip || '',
           os: peer?.os || '',
           isExitCandidate: peer?.isExitCandidate ?? false,
           ...(share?.share_name ? { shareName: share.share_name, shareRunning: true } : {}),
@@ -2618,7 +2670,7 @@ function displayDevices(map: Map<string, ExtremeDevice>) {
   devices.value = list
   const own = list.filter(isOwned)
   if (!selectedId.value || !own.some((d) => d.id === selectedId.value)) {
-    selectedId.value = own.find((d) => d.isLocal)?.id || own[0]?.id || ''
+    selectedId.value = own.find((d) => d.isLocal)?.id || ''
   }
 }
 
@@ -2644,12 +2696,6 @@ async function refreshAll(force = true, cloudChange = false) {
   detailsLoading.value = true
   try {
     if (isLocalMode()) {
-      if (!cloudChange && !force && experienceStore.nodeReady && !experienceStore.nodeStale && experienceStore.experience) {
-        const cached = await loadLocalLayer()
-        if (disposed) return
-        displayDevices(cached)
-        hasProbed.value = true
-      }
       await experienceStore.refreshAll(force)
       if (!force || !experienceStore.nodeReady) await experienceStore.refreshNode(false)
       if (disposed) return
@@ -2664,14 +2710,9 @@ async function refreshAll(force = true, cloudChange = false) {
     const map = await loadLocalLayer()
     if (disposed) return
     refreshingLocal.value = false
-    if (!devices.value.length && map.size) {
-      displayDevices(map)
-      hasProbed.value = true
-    }
-    const details = loadDetails(force)
-    await mergeCloudLayer(map, force)
+    // 本机对端尚未核对归属。首屏保留框架，后续刷新保留上次列表。
+    await Promise.all([loadDetails(force), mergeCloudLayer(map, force)])
     if (!disposed) displayDevices(map)
-    await details
   } finally {
     refreshingLocal.value = false
     detailsLoading.value = false
@@ -2802,7 +2843,7 @@ async function openBindOtherDevice(cfg: ExtremeDevice, forExit = false) {
   await issueClaimTokenFor(cfg.id)
 }
 
-// ======================== 更换设备 / 绑定本机 / 删除配置 ========================
+// ======================== 更换设备 / 绑定本机 / 释放配置 ========================
 function openReplaceDeviceModal(cfg: ExtremeDevice) {
   replaceTargetConfig.value = cfg
 }
@@ -2850,13 +2891,14 @@ async function executeBindLocal(cfg: ExtremeDevice) {
 function confirmDeleteConfig(cfg: ExtremeDevice) {
   if (!canBind(cfg) || isConfigBound(cfg)) return
   dangerDialog.value = {
-    title: `删除配置「${cfg.name}」？`,
-    desc: `组网 IP ${cfg.vip || ''} 将被回收，此操作不可撤销。`,
-    btnText: '删除配置',
+    title: `释放配置「${cfg.name}」？`,
+    desc: `组网 IP ${cfg.vip || ''} 将被回收，其他节点的路由将同步更新。此操作不可撤销。`,
+    btnText: '释放配置',
     run: async () => {
-      await nodeService.deleteNode(cfg.id)
+      const result = await nodeService.deleteNode(cfg.id)
+      if (!result.success) throw new Error(result.message || '释放配置失败')
       experienceStore.invalidateSettings(liteKey('nodes'))
-      notify(`已删除配置「${cfg.name}」`, 'positive')
+      notify(`已释放配置「${cfg.name}」`, 'positive')
       if (selectedId.value === cfg.id) selectedId.value = ''
       await refreshCloudChanges('nodes', 'routes', 'shares')
     },
@@ -3127,32 +3169,72 @@ async function saveShareConfig() {
   }
 }
 
-async function toggleShareServe() {
-  const op = shareConfig.value.running ? 'stop' : 'start'
+function openSharePicker(start: boolean) {
+  selectedShareIPs.value = [...(shareConfig.value.allowed_ips || [])]
+  shareWritable.value = shareConfig.value.writable === true
+  sharePicker.value = start ? 'start' : 'edit'
+}
+
+function closeSharePicker() {
+  if (!togglingShare.value) sharePicker.value = null
+}
+
+function acceptShareState(cfg: LocalShareConfig) {
+  experienceStore.invalidateSettings(liteKey('share'))
+  shareConfig.value = cfg
+}
+
+async function stopSharing() {
+  if (togglingShare.value) return
   togglingShare.value = true
   try {
-    if (op === 'start') {
-      const ips = [...new Set(shareIPs.value.split(/[,，\s]+/).filter(Boolean))]
-      if (!ips.length) return notify('请填写允许访问的组网 IP', 'negative')
-      const saved = await peerSessionService.updateLocalShareConfig({ writable: shareWritable.value, allowed_ips: ips })
-      if (saved.writable !== shareWritable.value || saved.allowed_ips?.join() !== ips.join()) {
-        return notify('本机服务未确认共享权限，请升级后重试', 'negative')
-      }
-      shareConfig.value = saved
-    }
-    const res = await peerSessionService.toggleLocalShareServe(
-      op,
-      op === 'start' ? localDevice.value?.vip : undefined,
-    )
-    experienceStore.invalidateSettings(liteKey('share'))
-    shareConfig.value = res
-    syncLocalShareStatusToCloud(res).catch(() => undefined)
-    notify(op === 'start' ? '已开启共享文件夹' : '已停止共享文件夹', 'positive')
+    acceptShareState(await peerSessionService.toggleLocalShareServe('stop'))
+    await syncLocalShareStatusToCloud(shareConfig.value)
+    notify('已停止共享文件夹', 'positive')
   } catch (err) {
-    const errInfo = parseShareErrorPayload(err)
-    notify(errInfo.message || displayError(err, feedback('share')), 'negative')
+    notify(parseShareErrorPayload(err).message || displayError(err, feedback('share')), 'negative')
   } finally {
     togglingShare.value = false
+  }
+}
+
+async function applyShareSelection() {
+  if (!sharePicker.value || togglingShare.value) return
+  const ips = [...new Set(selectedShareIPs.value)]
+  if (sharePicker.value === 'start' && !ips.length) return
+  const start = ips.length > 0 && (sharePicker.value === 'start' || shareConfig.value.running)
+  const vip = localDevice.value?.vip
+  if (start && !vip) return notify('请先连接本机组网', 'negative')
+  const allowed = new Set(pickerGroups.value.flatMap(g => g.items.map(d => d.ip)))
+  if (ips.some(ip => !allowed.has(ip))) return notify('设备地址已变化，请重新选择', 'negative')
+  togglingShare.value = true
+  try {
+    if (shareConfig.value.running) {
+      acceptShareState(await peerSessionService.toggleLocalShareServe('stop'))
+      if (shareConfig.value.running) throw new Error('未能停止旧共享')
+    }
+    const friends = pickerGroups.value.some(g => g.key.startsWith('friend:') && g.items.some(d => ips.includes(d.ip)))
+    const saved = await peerSessionService.updateLocalShareConfig({
+      writable: shareWritable.value, allowed_ips: ips, allow_friends: friends,
+    })
+    acceptShareState(saved)
+    if (saved.writable !== shareWritable.value || (saved.allowed_ips || []).join() !== ips.join()) {
+      throw new Error('本机服务未确认共享权限，请升级后重试')
+    }
+    if (start) {
+      acceptShareState(await peerSessionService.toggleLocalShareServe('start', vip))
+      if (!shareConfig.value.running) throw new Error(shareConfig.value.guidance || '未能开启共享')
+    }
+    sharePicker.value = null
+    notify(start ? '已应用共享授权' : '授权已保存，共享已关闭', 'positive')
+  } catch (err) {
+    const info = parseShareErrorPayload(err)
+    if (info.config) acceptShareState(info.config)
+    if (start && !shareConfig.value.running) sharePicker.value = 'start'
+    notify(info.message || displayError(err, feedback('share')), 'negative')
+  } finally {
+    togglingShare.value = false
+    syncLocalShareStatusToCloud(shareConfig.value).catch(() => undefined)
   }
 }
 
@@ -3486,6 +3568,7 @@ async function probeMcp() {
 // ======================== 键盘 ESC 关闭弹层 ========================
 function onKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
+  if (sharePicker.value) { closeSharePicker(); return }
   if (showAccountMenu.value) { showAccountMenu.value = false; return }
   if (dangerDialog.value && !dangerBusy.value) { dangerDialog.value = null; return }
   if (switchLocalTarget.value && !bindingLocal.value) { switchLocalTarget.value = null; return }
