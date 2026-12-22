@@ -4,6 +4,7 @@
    ===================================================================== */
 
 .ex-v2 {
+  --ex-visibility: visible;
   --accent: #0a66ff;
   --accent-strong: #0052d9;
   --accent-tint: rgba(10, 102, 255, 0.10);
@@ -492,6 +493,14 @@ body.body--dark .ex-v2 .ex-seg button.on,
 }
 
 /* =========================== 主界面 Shell =========================== */
+.ex-v2 .ex-placeholder {
+  height: 56px;
+  border-radius: var(--r-md);
+  background: var(--fill);
+}
+.ex-v2 .ex-placeholder-title { width: 38%; height: 32px; }
+.ex-v2 .ex-placeholder-card { height: 128px; border-radius: var(--r-lg); }
+
 .ex-v2 .ex-shell {
   height: 100%;
   display: grid;

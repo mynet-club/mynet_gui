@@ -1,9 +1,9 @@
 <template>
-  <div class="ex-v2">
+  <div class="ex-v2" style="visibility: var(--ex-visibility, hidden)">
     <div v-if="!daemonUnavailable && needsOnboarding && !previewOnly" class="ex-stage">
       <LocalOnboardingPage embedded @completed="onOnboardingCompleted" @close="previewOnly = true" />
     </div>
-    <div v-else class="ex-shell">
+    <div v-else class="ex-shell" :aria-busy="initializing">
       <!-- ==================== 左栏：我的配置 ==================== -->
       <aside class="ex-sidebar ex-glass" aria-label="我的配置">
         <div class="ex-side-head">
@@ -17,19 +17,22 @@
         </div>
 
         <div class="ex-side-section">
-          <span class="ex-side-section-title">我的配置 · {{ myConfigs.length }}</span>
+          <span class="ex-side-section-title">我的配置<template v-if="!initializing"> · {{ myConfigs.length }}</template></span>
           <button
             type="button"
             class="ex-btn ghost icon ex-sm"
             title="添加配置"
             aria-label="添加配置"
-            :disabled="previewOnly" @click="openAddConfigModal"
+            :disabled="initializing || previewOnly" @click="openAddConfigModal"
           >
             <ExtremeIcon name="plus" :size="17" :stroke-width="2.2" />
           </button>
         </div>
 
-        <nav class="ex-side-list">
+        <div v-if="initializing" class="ex-side-list" aria-hidden="true">
+          <div class="ex-placeholder" />
+        </div>
+        <nav v-else class="ex-side-list">
           <button
             v-for="cfg in myConfigs"
             :key="cfg.id"
@@ -60,7 +63,7 @@
           </div>
         </nav>
 
-        <div class="ex-side-foot">
+        <div v-if="!initializing" class="ex-side-foot">
           <button
             type="button"
             class="ex-account-btn"
@@ -85,7 +88,8 @@
       <!-- ==================== 中栏：主详情区 ==================== -->
       <main ref="mainScrollEl" class="ex-main">
         <!-- 手机 / 窄屏吸顶栏 -->
-        <div class="ex-m-nav">
+        <div v-if="initializing" class="ex-m-nav"><span class="ex-brand-name">MyNet</span></div>
+        <div v-else class="ex-m-nav">
           <button
             type="button"
             class="ex-m-switch"
@@ -120,7 +124,12 @@
           </button>
         </div>
 
-        <div class="ex-main-inner">
+        <div v-if="initializing" class="ex-main-inner" role="status" aria-label="正在加载设备">
+          <div class="ex-placeholder ex-placeholder-title" />
+          <div class="ex-placeholder ex-placeholder-card" />
+          <div class="ex-placeholder ex-placeholder-card" />
+        </div>
+        <div v-else class="ex-main-inner">
           <!-- 状态横幅组 -->
           <div
             v-if="daemonUnavailable || cloudAuthMissing || incomingRequests.length > 0 || incomingRemoteActive.length > 0"
@@ -396,7 +405,7 @@
                 :key="p.id"
                 type="button"
                 class="ex-quick-tile"
-                :disabled="previewOnly" @click="p.onClick()"
+                :disabled="initializing || previewOnly" @click="p.onClick()"
               >
                 <span class="ex-glyph" :class="`k-${p.kind}`">
                   <ExtremeIcon :name="p.kind" :size="18" />
@@ -407,7 +416,7 @@
                     {{ p.sub }}
                   </div>
                 </span>
-                <span v-if="p.badge > 0" class="ex-badge">{{ p.badge }}</span>
+                <span v-if="!initializing && p.badge > 0" class="ex-badge">{{ p.badge }}</span>
               </button>
             </div>
 
@@ -788,7 +797,7 @@
           :key="p.id"
           type="button"
           class="ex-play"
-          :disabled="previewOnly" @click="p.onClick()"
+          :disabled="initializing || previewOnly" @click="p.onClick()"
         >
           <span class="ex-glyph" :class="`k-${p.kind}`">
             <ExtremeIcon :name="p.kind" :size="18" />
@@ -797,7 +806,7 @@
             <div class="ex-play-title">
               {{ p.title }}
 
-              <span v-if="p.badge > 0" class="ex-badge">{{ p.badge }}</span>
+              <span v-if="!initializing && p.badge > 0" class="ex-badge">{{ p.badge }}</span>
             </div>
             <div class="ex-play-sub">{{ p.sub }}</div>
           </span>
@@ -1813,7 +1822,6 @@ import {
   type ExtremeDevice,
   type TargetPlatformId,
 } from './extremePresets'
-import './extreme.css'
 
 const $q = useQuasar()
 const router = useRouter()
@@ -2018,6 +2026,7 @@ const onboardingResolution = computed(() =>
     localDeviceOnline: Boolean(localDevice.value?.online),
   }),
 )
+const initializing = computed(() => !hasProbed.value || onboardingResolution.value.needsLogin)
 const daemonUnavailable = computed(() => hasProbed.value && onboardingResolution.value.daemonUnavailable)
 const previewOnly = ref(false)
 const needsOnboarding = computed(
@@ -2687,12 +2696,6 @@ async function refreshAll(force = true, cloudChange = false) {
   detailsLoading.value = true
   try {
     if (isLocalMode()) {
-      if (!cloudChange && !force && experienceStore.nodeReady && !experienceStore.nodeStale && experienceStore.experience) {
-        const cached = await loadLocalLayer()
-        if (disposed) return
-        displayDevices(cached)
-        hasProbed.value = true
-      }
       await experienceStore.refreshAll(force)
       if (!force || !experienceStore.nodeReady) await experienceStore.refreshNode(false)
       if (disposed) return
@@ -2707,14 +2710,9 @@ async function refreshAll(force = true, cloudChange = false) {
     const map = await loadLocalLayer()
     if (disposed) return
     refreshingLocal.value = false
-    if (!devices.value.length && map.size) {
-      displayDevices(map)
-      hasProbed.value = true
-    }
-    const details = loadDetails(force)
-    await mergeCloudLayer(map, force)
+    // 本机对端尚未核对归属。首屏保留框架，后续刷新保留上次列表。
+    await Promise.all([loadDetails(force), mergeCloudLayer(map, force)])
     if (!disposed) displayDevices(map)
-    await details
   } finally {
     refreshingLocal.value = false
     detailsLoading.value = false
