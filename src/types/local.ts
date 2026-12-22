@@ -242,11 +242,44 @@ export interface ProxyDomainRulesView {
   direct?: string[]
   custom_domains?: string[]
   custom_direct?: string[]
+  proxy_ips?: string[]
+  custom_ips?: string[]
+  custom_direct_ips?: string[]
   upstream_proxied?: string
   upstream_clean?: string[]
   platform_dns?: string
   tunnel_server?: string
   exit_dns?: string
+}
+
+export type GatewayDNSMode = 'passthrough' | 'takeover'
+export type GatewayDNSUpstreamMode = 'smart' | 'all'
+
+export interface GatewayDNSConfigView {
+  mode: GatewayDNSMode
+  listen_addr?: string
+  upstream_mode?: GatewayDNSUpstreamMode
+  direct_upstreams?: string[]
+  clean_upstreams?: string[]
+  unified_upstreams?: string[]
+}
+
+export interface GatewayDNSChainView {
+  mode?: string
+  takeover?: boolean
+  ingress?: string
+  mynet_addr?: string
+  upstream_mode?: string
+  direct_upstreams?: string[]
+  clean_upstreams?: string[]
+  unified_upstreams?: string[]
+  observed_upstreams?: string[]
+  summary?: string
+}
+
+export interface GatewayDNSStatusResponse {
+  config?: GatewayDNSConfigView
+  chain?: GatewayDNSChainView
 }
 
 export interface ProxyPolicyView {

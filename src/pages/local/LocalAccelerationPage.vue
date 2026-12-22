@@ -189,7 +189,7 @@
             </span>
           </div>
           <div class="row-sub">
-            加速 {{ draft.custom_domains.length }} 条 · 直连 {{ localDirectCount }} 条 · 拦截 {{ localBlockedCount }} 条（优先级：拦截 &gt; 直连 &gt; 加速）
+            加速 {{ localAccelCount }} 条 · 直连 {{ localDirectCount }} 条 · 拦截 {{ localBlockedCount }} 条（优先级：拦截 &gt; 直连 &gt; 加速）
           </div>
           <template #action>
             <button
@@ -328,7 +328,7 @@
                 :class="{ 'is-active': domainTab === 'accel' }"
                 @click="domainTab = 'accel'"
               >
-                加速名单（{{ draft.custom_domains.length }}）
+                加速名单（{{ localAccelCount }}）
               </button>
               <button
                 type="button"
@@ -429,7 +429,7 @@
           <!-- 加速名单（专家模式） -->
           <div v-else-if="domainTab === 'accel'" class="domains-grid">
             <div class="domains-col">
-              <div class="domains-col__label">本机自定义加速（每行一个域名）</div>
+              <div class="domains-col__label">本机自定义加速（每行一个域名或 IPv4/CIDR）</div>
               <q-input
                 v-model="customDomainsText"
                 type="textarea"
@@ -465,7 +465,7 @@
           <!-- 直连名单 -->
           <div v-else-if="domainTab === 'direct'" class="domains-grid">
             <div class="domains-col">
-              <div class="domains-col__label">本机强制直连（优先级高于加速）</div>
+              <div class="domains-col__label">本机强制直连（每行一个域名或 IPv4/CIDR，优先级高于加速）</div>
               <q-input
                 v-model="customDirectText"
                 type="textarea"
@@ -579,6 +579,7 @@ import {
   type AiDomainPreset,
   type AiPresetCategoryId
 } from '../../utils/aiDomainPresets'
+import { mergeDomainsAndIps, splitDomainsAndIps } from '../../utils/ruleEntries'
 import { useExperienceStore } from '../../stores/experience'
 import { localApi, localGatewayApi } from '../../services/local/localApi'
 import type { AccelerationConfig } from '../../types/local'
@@ -635,6 +636,8 @@ const draft = ref(emptyDraft())
 
 const customDomainsText = ref('')
 const customDirectText = ref('')
+const customIps = ref<string[]>([])
+const customDirectIps = ref<string[]>([])
 const customDnsText = ref('')
 const dnsDraftText = ref('')
 const dnsUpstreams = ref<string[]>([])
@@ -654,10 +657,11 @@ function parseIps(raw: string): string[] {
   return raw.split(/[\n,\s]+/).map((s) => s.trim()).filter(Boolean)
 }
 
+const localAccelCount = computed(() => parseLines(customDomainsText.value).length)
 const localDirectCount = computed(() => parseLines(customDirectText.value).length)
 const localBlockedCount = computed(() => parseLines(blockedText.value).length)
 const localDomainTotal = computed(() =>
-  draft.value.custom_domains.length + localDirectCount.value + localBlockedCount.value
+  localAccelCount.value + localDirectCount.value + localBlockedCount.value
 )
 
 const dnsRows = computed(() => {
@@ -758,7 +762,7 @@ const cloudDirectBox = computed(() => {
   return cloudDirect.value.filter((d) => d.toLowerCase().includes(q)).join('\n')
 })
 
-const customDirectList = computed(() => parseLines(customDirectText.value))
+const customDirectList = computed(() => splitDomainsAndIps(parseLines(customDirectText.value)).domains)
 
 const presetEnabledMap = computed<Record<string, boolean>>(() => {
   const map: Record<string, boolean> = {}
@@ -796,15 +800,17 @@ const filteredPresets = computed(() => {
 })
 
 function onTogglePreset(preset: AiDomainPreset, enable: boolean) {
+  const accelSplit = splitDomainsAndIps(parseLines(customDomainsText.value))
+  const directSplit = splitDomainsAndIps(parseLines(customDirectText.value))
   const next = togglePresetDomains(
     preset,
     enable,
     cloudDomains.value,
-    parseLines(customDomainsText.value),
-    parseLines(customDirectText.value)
+    accelSplit.domains,
+    directSplit.domains
   )
-  customDomainsText.value = next.customAccel.join('\n')
-  customDirectText.value = next.customDirect.join('\n')
+  customDomainsText.value = mergeDomainsAndIps(next.customAccel, accelSplit.ips).join('\n')
+  customDirectText.value = mergeDomainsAndIps(next.customDirect, directSplit.ips).join('\n')
 }
 
 watch(domainExpertMode, (enabled) => {
@@ -815,7 +821,9 @@ watch(domainExpertMode, (enabled) => {
 })
 
 watch(customDomainsText, (text) => {
-  draft.value.custom_domains = parseLines(text)
+  const { domains, ips } = splitDomainsAndIps(parseLines(text))
+  draft.value.custom_domains = domains
+  customIps.value = ips
 })
 
 function notify(message: string, type: 'positive' | 'warning' | 'negative' = 'positive') {
@@ -845,7 +853,7 @@ function resetDraftFromStore() {
   if (!exitMulti.value.length && draft.value.exit_peer) {
     exitMulti.value = [draft.value.exit_peer]
   }
-  customDomainsText.value = draft.value.custom_domains.join('\n')
+  customDomainsText.value = mergeDomainsAndIps(draft.value.custom_domains, customIps.value).join('\n')
   customDnsText.value = (draft.value.custom_dns || []).join('\n')
 }
 
@@ -856,13 +864,19 @@ async function loadPluginProxyData() {
       local?: {
         policy?: {
           exits?: { node_id?: string; enabled?: boolean; order?: number }[]
-          domain_rules?: { custom_direct?: string[] }
+          domain_rules?: {
+            custom_direct?: string[]
+            custom_ips?: string[]
+            custom_direct_ips?: string[]
+          }
         }
       }
       plugin_exits?: { node_id?: string; enabled?: boolean; order?: number }[]
     }
-    const list = d.local?.policy?.domain_rules?.custom_direct || []
-    customDirectText.value = list.join('\n')
+    const dr = d.local?.policy?.domain_rules
+    customIps.value = dr?.custom_ips || []
+    customDirectIps.value = dr?.custom_direct_ips || []
+    customDirectText.value = mergeDomainsAndIps(dr?.custom_direct || [], customDirectIps.value).join('\n')
     const source = (d.local?.policy?.exits?.length && d.local.policy.exits)
       || (d.effective?.policy?.exits?.length && d.effective.policy.exits)
       || d.plugin_exits
@@ -880,14 +894,25 @@ async function loadPluginProxyData() {
   }
 }
 
-async function savePluginProxyPatch(opts: { customDirect?: string[]; exits?: string[] }) {
+async function savePluginProxyPatch(opts: {
+  customDirect?: string[]
+  customIps?: string[]
+  customDirectIps?: string[]
+  exits?: string[]
+}) {
   const d = await localGatewayApi.getPluginProxy() as {
     local?: { policy?: Record<string, unknown> }
   }
   const policy = { ...(d.local?.policy || {}) }
-  if (opts.customDirect !== undefined) {
+  if (
+    opts.customDirect !== undefined ||
+    opts.customIps !== undefined ||
+    opts.customDirectIps !== undefined
+  ) {
     const dr = { ...((policy.domain_rules as Record<string, unknown>) || {}) }
-    dr.custom_direct = opts.customDirect
+    if (opts.customDirect !== undefined) dr.custom_direct = opts.customDirect
+    if (opts.customIps !== undefined) dr.custom_ips = opts.customIps
+    if (opts.customDirectIps !== undefined) dr.custom_direct_ips = opts.customDirectIps
     policy.domain_rules = dr
   }
   if (opts.exits !== undefined) {
@@ -1055,9 +1080,17 @@ async function onSaveDomainsModal() {
   errorMsg.value = ''
   try {
     if (domainTab.value === 'presets') {
-      draft.value.custom_domains = parseLines(customDomainsText.value)
+      const accelSplit = splitDomainsAndIps(parseLines(customDomainsText.value))
+      const directSplit = splitDomainsAndIps(parseLines(customDirectText.value))
+      draft.value.custom_domains = accelSplit.domains
+      customIps.value = accelSplit.ips
+      customDirectIps.value = directSplit.ips
+      await savePluginProxyPatch({
+        customIps: accelSplit.ips,
+        customDirect: directSplit.domains,
+        customDirectIps: directSplit.ips
+      })
       await store.applyAcceleration(draft.value)
-      await savePluginProxyPatch({ customDirect: parseLines(customDirectText.value) })
       notify('AI 与开发加速设置已保存生效')
     } else if (domainTab.value === 'block') {
       await localApi.putBlocked(parseLines(blockedText.value), blockEnabled.value)
@@ -1065,10 +1098,21 @@ async function onSaveDomainsModal() {
       await loadAdblock()
       notify('拦截名单已保存生效')
     } else if (domainTab.value === 'direct') {
-      await savePluginProxyPatch({ customDirect: parseLines(customDirectText.value) })
+      const directSplit = splitDomainsAndIps(parseLines(customDirectText.value))
+      customDirectIps.value = directSplit.ips
+      await savePluginProxyPatch({
+        customDirect: directSplit.domains,
+        customDirectIps: directSplit.ips
+      })
+      if (draft.value.enabled) {
+        await store.applyAcceleration(draft.value)
+      }
       notify('直连名单已保存生效')
     } else {
-      draft.value.custom_domains = parseLines(customDomainsText.value)
+      const accelSplit = splitDomainsAndIps(parseLines(customDomainsText.value))
+      draft.value.custom_domains = accelSplit.domains
+      customIps.value = accelSplit.ips
+      await savePluginProxyPatch({ customIps: accelSplit.ips })
       await store.applyAcceleration(draft.value)
       notify('加速名单已保存生效')
     }

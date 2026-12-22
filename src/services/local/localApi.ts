@@ -16,6 +16,8 @@ import type {
   LocalUtcStatus,
   LocalUtcEnrollInstallPayload,
   LocalUtcSyncPayload,
+  GatewayDNSConfigView,
+  GatewayDNSStatusResponse,
   SourceACL,
   PluginProxyStatus
 } from '../../types/local'
@@ -413,6 +415,10 @@ export const localGatewayApi = {
     request<{ applied: boolean }>('post', '/plugin/proxy/sources', acl, 60000),
   postPluginProxy: (policy: unknown) =>
     request<unknown>('post', '/plugin/proxy', { policy }),
+  getProxyGatewayDns: () =>
+    request<GatewayDNSStatusResponse>('get', '/plugin/proxy/gateway-dns'),
+  postProxyGatewayDns: (config: GatewayDNSConfigView) =>
+    request<GatewayDNSStatusResponse>('post', '/plugin/proxy/gateway-dns', config),
   runCommand: (argv: string[], timeout = 30000) =>
     request<{ stdout?: string; stderr?: string }>('post', '/command', { argv }, timeout)
 }
