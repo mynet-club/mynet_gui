@@ -413,6 +413,10 @@ export function matchesUpgradeRequest(tx: LocalUpgradeTransaction, req: LocalUpg
 }
 
 export interface LocalUpgradeTransaction {
+  downloaded_bytes?: number
+  total_bytes?: number
+  speed_bps?: number
+  package?: string
   idempotency_key?: string
   plan_id?: string
   transaction_id?: string
@@ -607,7 +611,14 @@ export function localUpgradeMessage(plan: LocalUpgradePlan): string {
 }
 
 export function localTransactionMessage(transaction: LocalUpgradeTransaction): string {
+  if (transaction.phase === 'DOWNLOADING') {
+    const { downloaded_bytes: done = 0, total_bytes: total = 0, speed_bps: rate = 0 } = transaction
+    const percent = total ? Math.min(100, Math.floor(done * 100 / total)) : 0
+    return `正在下载 ${transaction.package || ''} · ${percent}% · ${formatUpgradeSpace(done)} / ${formatUpgradeSpace(total)} · ${formatUpgradeSpace(rate)}/s`
+  }
   const phases: Record<string, string> = {
+    PREPARING: '正在复核更新计划',
+    VERIFYING: '正在验证组件签名',
     QUEUED: '更新已排队',
     PREPARED: '正在准备更新',
     STAGING: '正在验签并暂存组件',

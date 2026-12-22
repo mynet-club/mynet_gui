@@ -45,6 +45,19 @@
               </div>
             </AppSettingRow>
 
+            <AppSettingRow
+              v-if="!ipPoolId && !ipGroupSequenceNumber && form.vpn_type !== 'openvpn'"
+              label="运行设备系统"
+              :hint="deviceHint"
+            >
+              <q-select
+                :model-value="selectedOS"
+                :options="deviceOptions"
+                dense outlined emit-value map-options :disable="isCreating"
+                @update:model-value="deviceOS = $event"
+              />
+            </AppSettingRow>
+
             <AppSettingRow :label="$t('workflow.expertMode')" hint="可选填写设备备注或指定 IP 池">
               <q-toggle v-model="expertMode" dense class="ui-accent-toggle" :disable="isCreating" />
             </AppSettingRow>
@@ -138,6 +151,9 @@ import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, onBeforeRouteLeave } from 'vue-router'
 import type { QForm } from 'quasar'
+import { isLocalMode } from '../../config/localMode'
+import { localApi } from '../../services/local/localApi'
+import { recognizedOS } from '../../services/node/nodeDefaults'
 import { nodeService } from '../../services/node/nodeService'
 import type { VpnType } from '../../types/node'
 import AppPageHeader from '../../components/ui/AppPageHeader.vue'
@@ -166,6 +182,22 @@ const vpnOptions = computed(() => [
 ])
 
 const isLocalPanel = window.parent !== window && window.location.pathname.startsWith('/gui/')
+const deviceOptions = [
+  { label: '其他或未知', value: '' },
+  ...['Linux', 'OpenWrt', 'iOS', 'Android'].map(label => ({ label, value: label.toLowerCase() }))
+]
+const deviceOS = ref<string | null>(null)
+const detectedOS = ref('')
+if (isLocalPanel || isLocalMode()) {
+  localApi.getCapabilities().then(({ platform }) => {
+    detectedOS.value = recognizedOS(platform)
+  }).catch(() => { /* 无法判断设备系统时保留边缘类型 */ })
+}
+const selectedOS = computed(() => deviceOS.value ?? detectedOS.value)
+const deviceHint = computed(() => {
+  if (['ios', 'android'].includes(selectedOS.value)) return '边缘设备，移动端 MTU 1324'
+  return selectedOS.value ? '网关设备，启用 MASQ 地址转换，MTU 1400' : '边缘设备，MTU 1400'
+})
 const connectLocally = () => {
   if (!createdDevice.value) return
   window.parent.postMessage({ type: 'mynet:connect-device', nodeId: String(createdDevice.value.id) }, window.location.origin)
@@ -192,7 +224,7 @@ const onSubmit = async () => {
       const node = response.data
       createdDevice.value = { id: node.node_id || node.id, name: node.node_name, ip: node.node_ip ?? null, vpnType: form.value.vpn_type.toUpperCase(), poolCreated: false }
     } else {
-      const response = await nodeService.quickCreateNode(form.value.node_name.trim(), form.value.vpn_type, form.value.description)
+      const response = await nodeService.quickCreateNode(form.value.node_name.trim(), form.value.vpn_type, form.value.description, selectedOS.value)
       if (!response.success || !response.data?.node?.node_id) throw new Error(response.message || t('nodes.operations.createFailed'))
       const node = response.data.node
       createdDevice.value = { id: node.node_id, name: node.node_name, ip: node.node_ip ?? null, vpnType: form.value.vpn_type.toUpperCase(), poolCreated: response.data.ip_pool_created ?? false }
@@ -206,6 +238,7 @@ const onSubmit = async () => {
 
 const createAnother = () => {
   form.value = { node_name: '', description: '', vpn_type: 'gnb' }
+  deviceOS.value = null
   createdDevice.value = null
   createError.value = ''
 }

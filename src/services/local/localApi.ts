@@ -16,6 +16,9 @@ import type {
   LocalUtcStatus,
   LocalUtcEnrollInstallPayload,
   LocalUtcSyncPayload,
+  GatewayDNSConfigView,
+  GatewayDNSStatusResponse,
+  SourceACL,
   PluginProxyStatus
 } from '../../types/local'
 
@@ -206,6 +209,7 @@ export const localApi = {
       request<{
         config?: {
           enabled?: boolean
+          global_mode?: boolean
           dns_enabled?: boolean
           dns_sources?: string[]
           custom_dns?: string[]
@@ -247,10 +251,10 @@ export const localApi = {
     const rt = d.runtime || {}
     const state = rt.state || ''
     let lifecycle: AccelerationStatus['lifecycle'] = 'disabled'
-    if (state === 'dns_overridden') lifecycle = 'degraded'
+    if (state === 'dns_overridden' || state === 'global_error') lifecycle = 'degraded'
+    else if (state === 'applying') lifecycle = 'applying'
     else if (rt.active) lifecycle = 'active'
     else if (rt.wanted || c.enabled) lifecycle = 'waiting_tunnel'
-    else if (state === 'applying') lifecycle = 'applying'
     // 出口与加速页同源：config 没有则读并行返回的插件壳 Effective/Local exits
     let exitPeer = c.exit_peer || ''
     if (!exitPeer && proxyRes.status === 'fulfilled') {
@@ -286,6 +290,7 @@ export const localApi = {
     const dnsSources = c.dns_sources || []
     return {
       enabled: !!c.enabled,
+      global_mode: !!c.global_mode,
       dns_enabled: !!c.dns_enabled,
       lifecycle,
       exit_peer: exitPeer || undefined,
@@ -406,8 +411,14 @@ export const localGatewayApi = {
       files?: { name: string; text: string }[]
     }>('get', `/logs?lines=${lines}`),
   getPluginProxy: () => request<PluginProxyStatus>('get', '/plugin/proxy'),
+  saveProxySources: (acl: SourceACL) =>
+    request<{ applied: boolean }>('post', '/plugin/proxy/sources', acl, 60000),
   postPluginProxy: (policy: unknown) =>
     request<unknown>('post', '/plugin/proxy', { policy }),
+  getProxyGatewayDns: () =>
+    request<GatewayDNSStatusResponse>('get', '/plugin/proxy/gateway-dns'),
+  postProxyGatewayDns: (config: GatewayDNSConfigView) =>
+    request<GatewayDNSStatusResponse>('post', '/plugin/proxy/gateway-dns', config),
   runCommand: (argv: string[], timeout = 30000) =>
     request<{ stdout?: string; stderr?: string }>('post', '/command', { argv }, timeout)
 }

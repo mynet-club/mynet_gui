@@ -67,7 +67,7 @@
           v-if="showStart"
           type="button"
           class="ui-btn ui-btn--primary"
-          :disabled="cmd.busy.value"
+          :disabled="cmd.busy.value || !store.nodeReady || store.nodeStale"
           @click="onStart"
         >
           <q-spinner v-if="cmd.busy.value" size="14px" color="white" />
@@ -78,7 +78,7 @@
           v-if="showStop"
           type="button"
           class="ui-btn ui-btn--danger-ghost"
-          :disabled="cmd.busy.value"
+          :disabled="cmd.busy.value || !store.nodeReady || store.nodeStale"
           @click="showStopConfirm = true"
         >
           <q-icon name="stop" size="16px" />
@@ -88,7 +88,7 @@
           v-if="showStop"
           type="button"
           class="ui-btn ui-btn--outline"
-          :disabled="cmd.busy.value"
+          :disabled="cmd.busy.value || !store.nodeReady || store.nodeStale"
           @click="showRestartConfirm = true"
         >
           <q-icon name="refresh" size="16px" />
@@ -98,7 +98,7 @@
           v-if="showFix"
           type="button"
           class="ui-btn ui-btn--outline"
-          :disabled="cmd.busy.value"
+          :disabled="cmd.busy.value || !store.nodeReady || store.nodeStale"
           @click="onFixRoutes"
         >
           <q-icon name="build" size="15px" />
@@ -256,7 +256,6 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import { formatExitNodeDetail, formatExitNodeLine } from '../../utils/exitProbe'
 import { useExperienceStore } from '../../stores/experience'
-import { localGatewayApi, LocalApiError } from '../../services/local/localApi'
 import { useLocalCommand } from '../../composables/useLocalCommand'
 import { tokenManager } from '../../utils/tokenManager'
 import {
@@ -264,7 +263,7 @@ import {
   type PersonalRelayItem,
   type PersonalRelayVisibility,
 } from '../../services/utc/personalRelayService'
-import type { LocalNodeStatus, LocalPeer } from '../../types/local'
+import type { LocalPeer } from '../../types/local'
 import AppPageHeader from '../../components/ui/AppPageHeader.vue'
 import AppNoticeBanner from '../../components/ui/AppNoticeBanner.vue'
 import AppConfirmDialog from '../../components/ui/AppConfirmDialog.vue'
@@ -282,8 +281,7 @@ const store = useExperienceStore()
 const $q = useQuasar()
 const cmd = useLocalCommand()
 
-const status = ref<LocalNodeStatus>({})
-const identityName = ref('')
+const status = computed(() => store.nodeStatus)
 const personalRelays = ref<PersonalRelayItem[]>([])
 const relayLoaded = ref(false)
 const ipCopied = ref(false)
@@ -476,7 +474,7 @@ const relayCard = computed(() => {
 
 const displayName = computed(() => {
   const w = store.experience?.wizard as { node_name?: string } | undefined
-  return w?.node_name || identityName.value || '未命名节点'
+  return w?.node_name || store.identityName || '未命名节点'
 })
 
 const driverLabel = computed(() => {
@@ -520,7 +518,7 @@ async function copyOverlayIp() {
 async function loadPersonalRelays() {
   if (!tokenManager.getAccessToken()) return
   try {
-    const res = await personalRelayService.list()
+    const res = await store.readSetting('personalRelays', () => personalRelayService.list())
     personalRelays.value = res.items || []
     relayLoaded.value = true
   } catch {
@@ -528,24 +526,8 @@ async function loadPersonalRelays() {
   }
 }
 
-async function load() {
-  try {
-    const { localHttp } = await import('../../services/local/localApi')
-    const idn = await localHttp.get('/config/identity')
-    identityName.value = String((idn.data as { data?: { node_name?: string } })?.data?.node_name || '')
-  } catch { /* optional */ }
-  try {
-    status.value = await localGatewayApi.getNodeStatus()
-  } catch (e) {
-    if (e instanceof LocalApiError) store.error = e
-  }
-  store.refreshAcceleration().catch(() => undefined)
-  loadPersonalRelays().catch(() => undefined)
-}
-
 async function afterAction() {
-  await load()
-  store.refreshExperience().catch(() => undefined)
+  await store.refreshExperience()
 }
 
 function onStart() {
@@ -569,8 +551,7 @@ function onFixRoutes() {
 }
 
 onMounted(() => {
-  store.refreshAll().catch(() => undefined)
-  load()
+  void loadPersonalRelays()
   refreshByokState()
   window.addEventListener(BYOK_UPDATED_EVENT, refreshByokState)
 })

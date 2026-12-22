@@ -108,6 +108,7 @@ export interface ExitProbeStatus {
 }
 
 export interface AccelerationStatus {
+  global_mode?: boolean
   enabled: boolean
   dns_enabled?: boolean
   lifecycle: AccelerationLifecycle
@@ -136,6 +137,7 @@ export interface AccelerationStatus {
 }
 
 export interface AccelerationConfig {
+  global_mode?: boolean
   enabled: boolean
   dns_enabled?: boolean
   dns_sources: string[]
@@ -196,6 +198,7 @@ export interface LocalIndexNode {
 }
 
 export interface LocalNodeStatus {
+  machine_id?: string
   state?: string
   one_line?: string
   detail?: string
@@ -240,11 +243,44 @@ export interface ProxyDomainRulesView {
   direct?: string[]
   custom_domains?: string[]
   custom_direct?: string[]
+  proxy_ips?: string[]
+  custom_ips?: string[]
+  custom_direct_ips?: string[]
   upstream_proxied?: string
   upstream_clean?: string[]
   platform_dns?: string
   tunnel_server?: string
   exit_dns?: string
+}
+
+export type GatewayDNSMode = 'passthrough' | 'takeover'
+export type GatewayDNSUpstreamMode = 'smart' | 'all'
+
+export interface GatewayDNSConfigView {
+  mode: GatewayDNSMode
+  listen_addr?: string
+  upstream_mode?: GatewayDNSUpstreamMode
+  direct_upstreams?: string[]
+  clean_upstreams?: string[]
+  unified_upstreams?: string[]
+}
+
+export interface GatewayDNSChainView {
+  mode?: string
+  takeover?: boolean
+  ingress?: string
+  mynet_addr?: string
+  upstream_mode?: string
+  direct_upstreams?: string[]
+  clean_upstreams?: string[]
+  unified_upstreams?: string[]
+  observed_upstreams?: string[]
+  summary?: string
+}
+
+export interface GatewayDNSStatusResponse {
+  config?: GatewayDNSConfigView
+  chain?: GatewayDNSChainView
 }
 
 export interface ProxyPolicyView {
@@ -268,7 +304,20 @@ export interface ProxyIntentView {
   policy?: ProxyPolicyView
 }
 
+export type SourceAction = 'direct' | 'proxy' | 'whitelist' | 'blacklist' | 'deny'
+export interface SourceRule {
+  action: SourceAction
+  all?: boolean
+  groups?: { addresses?: string[]; macs?: string[]; nodes?: string[] }[]
+}
+export interface SourceACL {
+  enabled: boolean
+  lan: string[]
+  rules: SourceRule[]
+}
+
 export interface PluginProxyStatus {
+  source_acl?: SourceACL
   effective?: ProxyIntentView | null
   local?: ProxyIntentView | null
   cloud?: ProxyIntentView | null

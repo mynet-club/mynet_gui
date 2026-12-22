@@ -266,7 +266,8 @@
 <script setup lang="ts">
 import GatewayProxyGuide from 'src/components/mynet/GatewayProxyGuide.vue'
 import { errorMessage } from '../../utils/feedback'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useExperienceStore } from '../../stores/experience'
 import { useQuasar } from 'quasar'
 import { localApi, localGatewayApi } from '../../services/local/localApi'
 import { useLocalCommand } from '../../composables/useLocalCommand'
@@ -280,7 +281,8 @@ import AppConfirmDialog from '../../components/ui/AppConfirmDialog.vue'
 const $q = useQuasar()
 const cmd = useLocalCommand()
 const runtime = ref<Record<string, string | number>>({})
-const identity = ref<Record<string, string>>({})
+const store = useExperienceStore()
+const identity = computed(() => store.identityInfo)
 const form = ref('pc')
 const currentForm = ref('pc')
 const tab = ref<'node' | 'form' | 'driver'>('node')
@@ -356,7 +358,7 @@ async function loadGatewayZoneContext() {
 
 async function loadGatewayConfig() {
   try {
-    const data = await localApi.getGatewayConfig()
+    const data = await store.readSetting('gateway', () => localApi.getGatewayConfig())
     gwConfig.value = data
     gatewayInput.value = data.host || data.default_host || 'gw.mynet.club'
   } catch {
@@ -373,6 +375,7 @@ async function onSaveGateway() {
   gwJustSaved.value = false
   try {
     const data = await localApi.putGatewayConfig(val)
+    store.invalidateSettings()
     gwConfig.value = data
     gatewayInput.value = data.host || val
     gwOk.value = true
@@ -399,29 +402,23 @@ async function onResetDefaultGateway() {
 async function loadRuntime() {
   try {
     const { localHttp } = await import('../../services/local/localApi')
-    const res = await localHttp.get('/config/runtime')
-    const d = (res.data as { data?: Record<string, string | number> })?.data
+    const d = await store.readSetting('runtimeConfig', async () => {
+      const res = await localHttp.get('/config/runtime')
+      return (res.data as { data?: Record<string, string | number> })?.data
+    })
     if (d) runtime.value = d
   } catch {
     runtime.value = {}
   }
 }
 
-async function loadIdentity() {
-  try {
-    const { localHttp } = await import('../../services/local/localApi')
-    const res = await localHttp.get('/config/identity')
-    const d = (res.data as { data?: Record<string, string> })?.data
-    if (d) {
-      identity.value = d
-      drvTab.value = d.driver === 'wireguard' ? 'wireguard' : 'gnb'
-    }
-  } catch { /* optional */ }
-}
+watch(() => identity.value.driver, driver => {
+  drvTab.value = driver === 'wireguard' ? 'wireguard' : 'gnb'
+}, { immediate: true })
 
 async function loadForm() {
   try {
-    const r = await localGatewayApi.runCommand(['config', 'form', '--json'], 10000)
+    const r = await store.readSetting('form', () => localGatewayApi.runCommand(['config', 'form', '--json'], 10000))
     const data = JSON.parse(r.stdout || '{}') as { mode?: string }
     currentForm.value = data.mode || 'pc'
     form.value = currentForm.value
@@ -431,14 +428,13 @@ async function loadForm() {
 async function confirmFormSwitch() {
   showFormConfirm.value = false
   await cmd.run(['config', 'form', form.value], '切换形态', 60000)
-  await loadForm()
+  await Promise.all([store.refreshAll(), loadForm()])
 }
 
 onMounted(() => {
   loadGatewayConfig()
   loadForm()
   loadRuntime()
-  loadIdentity()
 })
 
 onUnmounted(() => {

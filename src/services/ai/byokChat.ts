@@ -315,9 +315,9 @@ export function clearByokApiKey(): void {
   saveByokConfig({ ...current, apiKey: '' }, { resetUsage: true })
 }
 
-export function loadByokHistory(): ByokHistoryItem[] {
+export function loadByokHistory(scope = ''): ByokHistoryItem[] {
   try {
-    const raw = localStorage.getItem(BYOK_HISTORY_STORAGE_KEY)
+    const raw = localStorage.getItem(BYOK_HISTORY_STORAGE_KEY + scope)
     if (!raw) return []
     const parsed = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
@@ -334,20 +334,20 @@ export function loadByokHistory(): ByokHistoryItem[] {
   }
 }
 
-export function saveByokHistory(items: ByokHistoryItem[]): void {
+export function saveByokHistory(items: ByokHistoryItem[], scope = ''): void {
   try {
     const trimmed = items
       .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim() !== '')
       .slice(-MAX_HISTORY_MESSAGES)
-    localStorage.setItem(BYOK_HISTORY_STORAGE_KEY, JSON.stringify(trimmed))
+    localStorage.setItem(BYOK_HISTORY_STORAGE_KEY + scope, JSON.stringify(trimmed))
   } catch {
     /* localStorage 配额满时静默忽略 */
   }
 }
 
-export function clearByokHistory(): void {
+export function clearByokHistory(scope = ''): void {
   try {
-    localStorage.removeItem(BYOK_HISTORY_STORAGE_KEY)
+    localStorage.removeItem(BYOK_HISTORY_STORAGE_KEY + scope)
   } catch {
     /* ignore */
   }

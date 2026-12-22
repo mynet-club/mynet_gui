@@ -1,840 +1,1585 @@
 <template>
-  <div class="ex-page">
-    <!-- 左侧栏：添加设备 + 本机配对码 + 设备分组 + 底部 MCP/配额入口 -->
-    <aside class="ex-sidebar">
-      <div class="ex-sidebar-head">
-        <span class="ex-sidebar-title">设备</span>
-        <button type="button" class="ex-add-btn" @click="showPairModal = true">
-          <span>+ 添加设备</span>
-          <span v-if="incomingRequests.length > 0" class="ex-badge-count">
-            {{ incomingRequests.length }}
+  <div class="ex-v2" style="visibility: var(--ex-visibility, hidden)">
+    <div v-if="!daemonUnavailable && needsOnboarding && !previewOnly" class="ex-stage">
+      <LocalOnboardingPage embedded @completed="onOnboardingCompleted" @close="previewOnly = true" />
+    </div>
+    <div v-else class="ex-shell" :aria-busy="initializing">
+      <!-- ==================== 左栏：我的配置 ==================== -->
+      <aside class="ex-sidebar ex-glass" aria-label="我的配置">
+        <div class="ex-side-head">
+          <span class="ex-brand-mark">
+            <ExtremeIcon name="logo" :size="17" :stroke-width="2.1" />
           </span>
-        </button>
-      </div>
-
-      <!-- 本机 5 分钟一次性配对码卡片 -->
-      <div class="ex-code-card">
-        <div class="ex-code-card-head">
-          <span>本机配对码</span>
-          <span v-if="codeCountdown > 0" class="ex-pill accent">
-            {{ formatCountdown(codeCountdown) }}
+          <span class="ex-brand-name">
+            MyNet
+            <span class="ex-tag accent" style="height: 18px; font-size: 10.5px">极致</span>
           </span>
-          <span v-else class="ex-hint">5 分钟有效</span>
         </div>
-        <div class="ex-code-value">
-          {{ pairingCode ? formatPairingCode(pairingCode) : '--- ---' }}
-        </div>
-        <div class="ex-code-actions">
+
+        <div class="ex-side-section">
+          <span class="ex-side-section-title">我的配置<template v-if="!initializing"> · {{ myConfigs.length }}</template></span>
           <button
             type="button"
-            class="ex-btn primary"
-            :disabled="generatingCode || !localDevice"
-            @click="generateCode(!!pairingCode)"
+            class="ex-btn ghost icon ex-sm"
+            title="添加配置"
+            aria-label="添加配置"
+            :disabled="initializing || previewOnly" @click="openAddConfigModal"
           >
-            {{ generatingCode ? '生成中...' : pairingCode ? '换码' : '生成配对码' }}
-          </button>
-          <button
-            v-if="pairingCode"
-            type="button"
-            class="ex-btn"
-            @click="copyText(pairingCode, '已复制配对码')"
-          >
-            复制
+            <ExtremeIcon name="plus" :size="17" :stroke-width="2.2" />
           </button>
         </div>
-      </div>
 
-      <!-- 设备列表（扁平单列表，对齐原型，不区分我的/朋友） -->
-      <div class="ex-sidebar-scroll">
-        <div class="ex-dev-list">
-          <button
-            v-for="dev in sortedDevices"
-            :key="dev.id"
-            type="button"
-            class="ex-dev-item"
-            :class="{ active: selectedDevice?.id === dev.id }"
-            @click="selectDevice(dev.id)"
-          >
-            <span class="ex-dev-emoji">{{ deviceEmoji(dev) }}</span>
-            <div class="ex-dev-meta">
-              <div class="ex-dev-name">
-                <span class="ex-dev-name-text">{{ dev.name }}</span>
-                <span v-if="dev.isLocal" class="ex-pill accent">本机</span>
-              </div>
-              <div class="ex-dev-sub">
-                {{ deviceStatusText(dev) }}{{ dev.vip ? ` · ${dev.vip}` : '' }}
-              </div>
-            </div>
-            <span class="ex-dot" :class="deviceDotClass(dev)" />
-          </button>
-          <div v-if="!loading && sortedDevices.length === 0" class="ex-hint" style="padding: 6px 4px">
-            未检测到节点，请先在右侧完成节点初始化或点击“+ 添加设备”
-          </div>
+        <div v-if="initializing" class="ex-side-list" aria-hidden="true">
+          <div class="ex-placeholder" />
         </div>
-      </div>
-
-      <!-- 底部工具入口 -->
-      <div class="ex-sidebar-foot">
-          <UpdateEntry v-if="isLocalMode()" />
-        <button type="button" class="ex-foot-btn" @click="openMcpModal">
-          <span>🤖 Agent 接入（MCP / CLI）</span>
-          <span class="ex-hint">{{ mcpToolsCount !== null ? `${mcpToolsCount} 工具` : '配置' }}</span>
-        </button>
-        <button type="button" class="ex-foot-btn" @click="showSettingsModal = true">
-          <span>⚙️ 主动关联设置</span>
-          <span class="ex-hint">{{ pairingSettings.outbound_used }} / {{ pairingSettings.outbound_limit }}</span>
-        </button>
-      </div>
-    </aside>
-
-    <!-- 右侧主详情区（无顶部 Tab，随左侧选中设备切换本机 / 对端视图） -->
-    <main class="ex-main">
-      <!-- 本机服务不可用时的明确可恢复提示 -->
-      <div v-if="daemonUnavailable" class="ex-banner-warn" style="margin: 12px 0">
-        <span>本机 MyNet 服务暂未就绪或不可访问，请确认后台服务已启动后重试。</span>
-        <button type="button" class="ex-btn primary" :disabled="loading" @click="refreshAll">
-          {{ loading ? '检测中...' : '重新检测' }}
-        </button>
-      </div>
-
-      <!-- 未初始化本机节点时，直接在 Lite / 极致版内嵌初始化向导，完成后自动刷新并留在极致版 -->
-      <div v-else-if="needsOnboarding" style="padding: 8px 0">
-        <LocalOnboardingPage embedded @completed="onOnboardingCompleted" />
-      </div>
-
-      <!-- 未登录云端时的温和提示（不阻塞已初始化本机节点与本机分流操作） -->
-      <div v-else-if="cloudAuthMissing" class="ex-banner-warn">
-        <span>当前仅展示本机节点与已组网对端；登录云端账号后可同步全部自有设备并使用好友配对码。</span>
-        <button type="button" class="ex-btn" @click="goCloudLogin">去登录</button>
-      </div>
-
-      <!-- 待确认配对请求横幅 -->
-      <div v-if="incomingRequests.length > 0" class="ex-banner-warn">
-        <span>收到 {{ incomingRequests.length }} 条新的好友设备配对请求，等待你的确认。</span>
-        <button type="button" class="ex-btn primary" @click="showPairModal = true">去处理</button>
-      </div>
-
-      <!-- 正在进行的入站远程桌面会话横幅（可随时强制断开） -->
-      <div v-for="act in incomingRemoteActive" :key="act.session_id" class="ex-banner-warn">
-        <span>
-          🖥️ {{ act.source_user_name || '对方' }}（{{ act.source_node_name }}）正在远程访问你的设备
-          {{ act.target_node_name }}
-        </span>
-        <button
-          type="button"
-          class="ex-btn danger"
-          :disabled="endingRemoteId === act.session_id"
-          @click="forceStopIncomingRemote(act)"
-        >
-          {{ endingRemoteId === act.session_id ? '断开中...' : '强制结束远程桌面' }}
-        </button>
-      </div>
-
-      <!-- 1. 顶部设备概览卡（初始化向导进行中不展示远端设备卡片干扰主流程） -->
-      <section v-if="!needsOnboarding && !daemonUnavailable && selectedDevice" class="ex-card ex-header-card">
-        <div class="ex-header-left">
-          <div class="ex-header-icon">{{ deviceEmoji(selectedDevice) }}</div>
-          <div>
-            <div class="ex-header-title">
-              <span>{{ selectedDevice.name }}</span>
-              <span class="ex-pill" :class="deviceDotClass(selectedDevice) === 'waiting' ? 'warn' : deviceDotClass(selectedDevice)">
-                <span class="ex-dot" :class="{ online: deviceDotClass(selectedDevice) === 'online' }" />
-                {{ deviceStatusText(selectedDevice) }}
+        <nav v-else class="ex-side-list">
+          <button
+            v-for="cfg in myConfigs"
+            :key="cfg.id"
+            type="button"
+            class="ex-nav-item"
+            :class="{ on: selectedConfig?.id === cfg.id }"
+            :aria-current="selectedConfig?.id === cfg.id ? 'true' : 'false'"
+            @click="selectConfig(cfg.id)"
+          >
+            <span class="ex-glyph" :class="`k-${configGlyphKind(cfg)}`">
+              <ExtremeIcon :name="configGlyphKind(cfg)" :size="18" />
+            </span>
+            <span class="ex-nav-text">
+              <span class="ex-nav-title">
+                <span>{{ cfg.name }}</span>
+                <span v-if="cfg.isLocal" class="ex-tag accent">本机</span>
               </span>
-              <span v-if="selectedDevice.isLocal" class="ex-pill accent">本机</span>
-              <span v-else-if="selectedDevice.isFriend" class="ex-pill accent">朋友的设备</span>
-            </div>
-            <div class="ex-header-sub">
+              <span class="ex-nav-sub">
+                <span class="ex-mono">{{ cfg.vip || '等待分配 IP' }}</span>
+                <template v-if="!isConfigBound(cfg)"> · {{ waitingExit === cfg.id ? '等待安装' : '未绑定设备' }}</template>
+              </span>
+            </span>
+            <span class="ex-sdot" :class="`s-${configStatusKey(cfg)}`" :title="configStatusLabel(cfg)" />
+          </button>
+
+          <div v-if="!loading && myConfigs.length === 0" class="ex-hint" style="padding: 12px 10px">
+            还没有配置，点击上方「+」创建第一个配置。
+          </div>
+        </nav>
+
+        <div v-if="!initializing" class="ex-side-foot">
+          <button
+            type="button"
+            class="ex-account-btn"
+            :class="{ on: showAccountMenu }"
+            aria-haspopup="menu"
+            @click="showAccountMenu = !showAccountMenu"
+          >
+            <span class="ex-avatar" :style="avatarStyle(accountDisplayName, 32)">
+              {{ avatarInitial(accountDisplayName) }}
+            </span>
+            <span class="ex-account-meta">
+              <div class="ex-account-name">{{ accountDisplayName }}</div>
+              <div class="ex-account-mail">{{ accountSubtext }}</div>
+            </span>
+            <span style="color: var(--label-3)">
+              <ExtremeIcon name="chevUD" :size="15" />
+            </span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- ==================== 中栏：主详情区 ==================== -->
+      <main ref="mainScrollEl" class="ex-main">
+        <!-- 手机 / 窄屏吸顶栏 -->
+        <div v-if="initializing" class="ex-m-nav"><span class="ex-brand-name">MyNet</span></div>
+        <div v-else class="ex-m-nav">
+          <button
+            type="button"
+            class="ex-m-switch"
+            aria-label="切换配置"
+            @click="showConfigPicker = true"
+          >
+            <span
+              class="ex-glyph ex-sm"
+              :class="`k-${selectedConfig ? configGlyphKind(selectedConfig) : 'unknown'}`"
+            >
+              <ExtremeIcon :name="selectedConfig ? configGlyphKind(selectedConfig) : 'unknown'" :size="15" />
+            </span>
+            <span class="ex-nav-text">
+              <span class="ex-nav-title">
+                <span>{{ selectedConfig ? selectedConfig.name : 'MyNet' }}</span>
+                <span style="color: var(--label-3)">
+                  <ExtremeIcon name="chevD" :size="15" :stroke-width="2.2" />
+                </span>
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            class="ex-btn ghost icon"
+            aria-label="账户"
+            style="padding: 0"
+            @click="showAccountMenu = true"
+          >
+            <span class="ex-avatar" :style="avatarStyle(accountDisplayName, 30)">
+              {{ avatarInitial(accountDisplayName) }}
+            </span>
+          </button>
+        </div>
+
+        <div v-if="initializing" class="ex-main-inner" role="status" aria-label="正在加载设备">
+          <div class="ex-placeholder ex-placeholder-title" />
+          <div class="ex-placeholder ex-placeholder-card" />
+          <div class="ex-placeholder ex-placeholder-card" />
+        </div>
+        <div v-else class="ex-main-inner">
+          <!-- 状态横幅组 -->
+          <div
+            v-if="daemonUnavailable || cloudAuthMissing || incomingRequests.length > 0 || incomingRemoteActive.length > 0"
+            class="ex-stack-sm"
+          >
+            <div v-if="daemonUnavailable" class="ex-callout warn">
+              <span class="callout-ico"><ExtremeIcon name="alert" :size="20" /></span>
+              <div class="callout-text">
+                本机 MyNet 服务暂未就绪
+                <small>请确认后台服务已启动后重新检测。</small>
+              </div>
               <button
-                v-if="selectedDevice.vip"
                 type="button"
-                class="ex-ip-chip"
-                title="点击复制虚拟 IP"
-                @click="copyText(selectedDevice.vip, '已复制 Overlay IP')"
+                class="ex-btn primary ex-sm"
+                :disabled="loading"
+                @click="refreshAll()"
               >
-                {{ selectedDevice.vip }}
+                {{ loading ? '检测中…' : '重新检测' }}
               </button>
-              <span v-else>等待分配 Overlay IP</span>
-              <span v-if="selectedDevice.os">· {{ selectedDevice.os }}</span>
-              <span v-if="selectedDevice.isLocal && localDriver">· {{ localDriver }}</span>
-              <span v-if="selectedDevice.ownerName">· 来自 {{ selectedDevice.ownerName }}</span>
-              <span v-if="selectedDevice.isExitCandidate">· 可用作出口</span>
+            </div>
+
+            <div v-else-if="cloudAuthMissing && !needsOnboarding" class="ex-callout info">
+              <span class="callout-ico"><ExtremeIcon name="info" :size="20" /></span>
+              <div class="callout-text">
+                未登录云端账号
+                <small>当前仅展示本机配置；登录后可同步全部配置并使用好友组网。</small>
+              </div>
+              <button type="button" class="ex-btn primary ex-sm" @click="goCloudLogin">去登录</button>
+            </div>
+
+            <div v-if="!previewOnly && incomingRequests.length > 0" class="ex-callout warn">
+              <span class="callout-ico"><ExtremeIcon name="bell" :size="20" /></span>
+              <div class="callout-text">
+                <b>{{ incomingRequests[0]?.source_user_name || '好友' }}</b>
+                <template v-if="incomingRequests.length > 1"> 等 {{ incomingRequests.length }} 人</template>
+                想和你组网
+                <small>请求连接到「{{ incomingRequests[0]?.target_node_name || '你的配置' }}」</small>
+              </div>
+              <button
+                type="button"
+                class="ex-btn ex-sm"
+                style="background: var(--surface)"
+                @click="openFriendPairModal('requests')"
+              >
+                查看
+              </button>
+            </div>
+
+            <div v-for="act in incomingRemoteActive" :key="act.session_id" class="ex-callout danger">
+              <span class="callout-ico"><ExtremeIcon name="screen" :size="20" /></span>
+              <div class="callout-text">
+                <b>{{ act.source_user_name || '对方' }}</b>（{{ act.source_node_name }}）正在远程访问你的设备
+                <small>目标配置：{{ act.target_node_name }}</small>
+              </div>
+              <button
+                type="button"
+                class="ex-btn danger-solid ex-sm"
+                :disabled="endingRemoteId === act.session_id"
+                @click="forceStopIncomingRemote(act)"
+              >
+                {{ endingRemoteId === act.session_id ? '断开中…' : '强制断开' }}
+              </button>
             </div>
           </div>
-        </div>
 
-        <div class="ex-row">
-          <button
-            v-if="selectedDevice.isLocal && isLocalMode()"
-            type="button"
-            class="ex-btn"
-            :class="action === 'stop' || phase === 'stopping' ? 'danger' : 'primary'"
-            :disabled="busy || loading || !action"
-            :aria-busy="busy"
-            aria-live="polite"
-            @click="tunnel.toggle"
-          >
-            {{ button }}
-          </button>
-          <button type="button" class="ex-btn" :disabled="loading || busy" @click="refreshAll">
-            {{ loading ? '刷新中...' : '刷新' }}
-          </button>
-          <span v-if="selectedDevice.isLocal && tunnelError" class="text-negative" role="alert">
-            {{ tunnelError }}
-          </span>
-        </div>
-      </section>
+          <div v-if="previewOnly" class="ex-callout info">
+            <div class="callout-text">这台设备还没有绑定配置<small>当前为只读浏览，绑定后即可组网、共享和加速。</small></div>
+            <button class="ex-btn primary ex-sm" @click="previewOnly = false">去绑定</button>
+          </div>
+          <template v-if="!daemonUnavailable">
+            <!-- Hero 配置概览卡 -->
+            <section v-if="selectedConfig" class="ex-hero ex-card" aria-label="配置概览">
+              <span class="ex-glyph ex-lg" :class="`k-${configGlyphKind(selectedConfig)}`">
+                <ExtremeIcon :name="configGlyphKind(selectedConfig)" :size="26" />
+              </span>
+              <div class="ex-hero-id">
+                <div class="ex-hero-eyebrow">
+                  <span>{{ heroEyebrow(selectedConfig) }}</span>
+                  <span v-if="selectedConfig.isLocal && localDriver">· {{ localDriver }}</span>
+                </div>
+                <h1 class="ex-hero-title">{{ selectedConfig.name }}</h1>
+                <div class="ex-hero-meta">
+                  <button
+                    v-if="selectedConfig.vip"
+                    type="button"
+                    class="ex-ip-chip ex-mono"
+                    title="复制组网 IP"
+                    @click="copyText(selectedConfig.vip, '已复制组网 IP')"
+                  >
+                    {{ selectedConfig.vip }}
+                    <ExtremeIcon name="copy" :size="13" />
+                  </button>
+                  <span v-else class="ex-hint">等待分配组网 IP</span>
 
-      <!-- ================= 视图 A：选中本机设备 ================= -->
-      <template v-if="!needsOnboarding && !daemonUnavailable && selectedDevice?.isLocal">
-        <!-- 卡片 2：本机共享文件夹（M3） -->
-        <section class="ex-card">
-          <div class="ex-card-head">
-            <div>
-              <div class="ex-card-title-row">
-                <div class="ex-card-title">共享文件夹</div>
-                <div class="ex-card-tabs" role="tablist">
+                  <span class="ex-status" :class="`s-${configStatusKey(selectedConfig)}`">
+                    <i />
+                    {{ configStatusLabel(selectedConfig) }}
+                  </span>
+
+                  <span v-if="isConfigBound(selectedConfig)" class="ex-hero-device">
+                    <b>{{ selectedConfig.deviceName || selectedConfig.name }}</b>
+                    <span v-if="selectedConfig.os">· {{ selectedConfig.os }}</span>
+                  </span>
+                </div>
+              </div>
+
+              <div v-if="!previewOnly" class="ex-hero-actions">
+                <!-- 本机配置操作 -->
+                <template v-if="selectedConfig.isLocal && isLocalMode()">
+                  <button
+                    v-if="configStatusKey(selectedConfig) !== 'online'"
+                    type="button"
+                    class="ex-btn tonal"
+                    @click="openAssistant()"
+                  >
+                    <ExtremeIcon name="activity" :size="16" />
+                    网络诊断
+                  </button>
                   <button
                     type="button"
-                    class="ex-card-tab"
-                    :class="{ active: shareTab === 'mine' }"
+                    class="ex-btn"
+                    :class="action === 'stop' || phase === 'stopping' ? '' : 'primary'"
+                    :disabled="busy || refreshingLocal || !action"
+                    @click="tunnel.toggle"
+                  >
+                    <ExtremeIcon name="power" :size="16" />
+                    {{ localTunnelButtonText }}
+                  </button>
+                </template>
+
+                <!-- 非本机已绑定配置操作 -->
+                <template v-else-if="isConfigBound(selectedConfig)">
+                  <button
+                    type="button"
+                    class="ex-btn"
+                    @click="openReplaceDeviceModal(selectedConfig)"
+                  >
+                    <ExtremeIcon name="replace" :size="16" />
+                    更换设备
+                  </button>
+                  <button
+                    v-if="configStatusKey(selectedConfig) === 'online' && !activeOutgoingForSelected"
+                    type="button"
+                    class="ex-btn tonal"
+                    :disabled="!selectedConfig.vip || requestingRemote"
+                    @click="openPeerDesktop(selectedConfig)"
+                  >
+                    <ExtremeIcon name="screen" :size="16" />
+                    {{ requestingRemote ? '发起中…' : '远程桌面' }}
+                  </button>
+                </template>
+
+                <!-- 未绑定配置操作 -->
+                <template v-else>
+                  <button
+                    type="button"
+                    class="ex-btn ghost-danger icon"
+                    v-if="canBind(selectedConfig)"
+                    title="释放配置"
+                    aria-label="释放配置"
+                    @click="confirmDeleteConfig(selectedConfig)"
+                  >
+                    <ExtremeIcon name="trash" :size="17" />
+                  </button>
+                  <button
+                    type="button"
+                    class="ex-btn"
+                    :disabled="!canBind(selectedConfig)"
+                    @click="openBindOtherDevice(selectedConfig)"
+                  >
+                    {{ waitingExit === selectedConfig.id ? '改绑其他设备' : '绑定其他设备' }}
+                  </button>
+                  <button v-if="waitingExit === selectedConfig.id" class="ex-btn primary" @click="installExit(selectedConfig)">继续安装</button>
+                  <button v-else
+                    type="button"
+                    class="ex-btn primary"
+                    :disabled="bindingLocal || !canBind(selectedConfig)"
+                    @click="handleBindToLocal(selectedConfig)"
+                  >
+                    {{ bindingLocal ? '绑定中…' : '绑定到本机' }}
+                  </button>
+                </template>
+
+                <button
+                  type="button"
+                  class="ex-btn ghost icon"
+                  title="刷新状态"
+                  aria-label="刷新状态"
+                  :disabled="loading || busy"
+                  @click="refreshAll(true)"
+                >
+                  <ExtremeIcon name="refresh" :size="16" />
+                </button>
+              </div>
+            </section>
+
+            <!-- 本机隧道错误提示 -->
+            <div v-if="selectedConfig?.isLocal && tunnelError" class="ex-callout danger" role="alert">
+              <span class="callout-ico"><ExtremeIcon name="alert" :size="18" /></span>
+              <div class="callout-text">{{ tunnelError }}</div>
+            </div>
+
+            <!-- 远程桌面出站会话状态条（仅在选中对应配置且正在连接/已授权时显示） -->
+            <div v-if="activeOutgoingForSelected" class="ex-card ex-rows">
+              <div class="ex-row-item">
+                <span class="ex-glyph k-desktop">
+                  <ExtremeIcon name="screen" :size="18" />
+                </span>
+                <div class="ex-row-main">
+                  <div class="ex-row-title">
+                    <span>远程桌面</span>
+                    <span
+                      class="ex-tag"
+                      :class="activeOutgoingForSelected.status === 'approved' ? 'green' : 'orange'"
+                    >
+                      {{
+                        activeOutgoingForSelected.status === 'approved'
+                          ? '已授权'
+                          : `等待确认 (${outgoingRemoteCountdown}s)`
+                      }}
+                    </span>
+                  </div>
+                  <div class="ex-row-sub">
+                    <template v-if="activeOutgoingForSelected.status === 'approved' && activeOutgoingForSelected.one_time_password">
+                      一次性口令：<span class="ex-mono" style="font-weight: 700; color: var(--label)">{{ activeOutgoingForSelected.one_time_password }}</span>
+                    </template>
+                    <template v-else>
+                      <span class="ex-mono">{{ desktopAddress }}</span>
+                    </template>
+                  </div>
+                </div>
+                <div class="ex-row-trail">
+                  <template v-if="activeOutgoingForSelected.status === 'pending'">
+                    <button type="button" class="ex-btn danger ex-sm" @click="endOutgoingRemote">取消申请</button>
+                  </template>
+                  <template v-else>
+                    <button
+                      v-if="activeOutgoingForSelected.one_time_password"
+                      type="button"
+                      class="ex-btn ex-sm"
+                      @click="copyText(activeOutgoingForSelected.one_time_password || '', '已复制一次性口令')"
+                    >
+                      复制口令
+                    </button>
+                    <button
+                      type="button"
+                      class="ex-btn primary ex-sm"
+                      @click="launchNativeRemote(activeOutgoingForSelected)"
+                    >
+                      打开客户端
+                    </button>
+                    <button type="button" class="ex-btn danger ex-sm" @click="endOutgoingRemote">结束</button>
+                  </template>
+                </div>
+              </div>
+            </div>
+
+            <!-- 无配置空态 -->
+            <div v-if="!selectedConfig && !loading" class="ex-card ex-empty">
+              <span class="ex-glyph ex-lg k-devices"><ExtremeIcon name="devices" :size="26" /></span>
+              <div class="ex-empty-title">{{ myConfigs.length ? '请选择配置' : '还没有配置' }}</div>
+              <div class="ex-empty-sub">{{ myConfigs.length ? '从配置列表中选择要查看或绑定的配置。' : '添加第一个配置，把这台设备接入你的私人组网。' }}</div>
+              <button type="button" class="ex-btn primary" :disabled="previewOnly" @click="openAddConfigModal">
+                <ExtremeIcon name="plus" :size="16" :stroke-width="2.2" />
+                添加配置
+              </button>
+            </div>
+
+            <!-- 中等/窄屏快捷玩法条 -->
+            <div class="ex-quick" aria-label="玩法">
+              <button
+                v-for="p in playItems"
+                :key="p.id"
+                type="button"
+                class="ex-quick-tile"
+                :disabled="initializing || previewOnly" @click="p.onClick()"
+              >
+                <span class="ex-glyph" :class="`k-${p.kind}`">
+                  <ExtremeIcon :name="p.kind" :size="18" />
+                </span>
+                <span style="min-width: 0; max-width: 100%">
+                  <div class="q-title">{{ p.short }}</div>
+                  <div class="q-sub">
+                    {{ p.sub }}
+                  </div>
+                </span>
+                <span v-if="!initializing && p.badge > 0" class="ex-badge">{{ p.badge }}</span>
+              </button>
+            </div>
+
+            <section v-if="unverifiedPeers.length" class="ex-card">
+              <b>其他设备（仅查看）</b>
+              <div v-for="peer in unverifiedPeers" :key="peer.id" class="ex-hint">
+                {{ peer.name }} · {{ peer.vip || '未分配 IP' }} · 仅查看
+              </div>
+            </section>
+
+            <section v-if="selectedConfig && isConfigBound(selectedConfig)" class="ex-card ex-rows" aria-label="AI 模型加速">
+              <div class="ex-share-head">
+                <span class="ex-glyph k-bolt"><ExtremeIcon name="bolt" :size="18" /></span>
+                <div class="ex-row-main">
+                  <h2 class="ex-row-title">AI 模型加速</h2>
+                  <div class="ex-row-sub" :title="accelSummary">{{ accelSummary }}</div>
+                </div>
+                <button type="button" class="ex-switch" :class="{ on: accelOn }" role="switch"
+                  :aria-checked="accelOn" :aria-label="selectedConfig.name + ' 的 AI 模型加速'"
+                  :disabled="!canEditAccel || applyingExit || detailsLoading" @click="toggleAcceleration" />
+              </div>
+              <button v-if="accelOn || (canEditAccel && waitingExit)" type="button" class="ex-exit"
+                :disabled="applyingExit || detailsLoading" @click="openAccelModal">
+                <ExtremeIcon :name="cardExit ? configGlyphKind(cardExit) : 'server'" :size="20" />
+                <span class="ex-row-main">
+                  <span class="ex-row-title"><span>{{ cardExit?.name || selectedExitLabel || '更改出口' }}</span></span>
+                  <span class="ex-row-sub">{{ cardExit ? exitDescription(cardExit) : '出口不可用' }}</span>
+                </span>
+                <ExtremeIcon name="chevR" :size="16" />
+              </button>
+            </section>
+            <section v-if="selectedConfig && isConfigBound(selectedConfig)" class="ex-section" :inert="previewOnly">
+              <div class="ex-section-head">
+                <h2 class="ex-section-title">共享文件夹</h2>
+                <div v-if="selectedConfig.isLocal" class="ex-seg" role="tablist">
+                  <button
+                    type="button"
+                    :class="{ on: shareTab === 'mine' }"
                     role="tab"
                     :aria-selected="shareTab === 'mine'"
                     @click="shareTab = 'mine'"
                   >
-                    <span class="ex-dot" :class="shareConfig.running ? 'online' : 'offline'" />
                     我共享的
                   </button>
                   <button
                     type="button"
-                    class="ex-card-tab"
-                    :class="{ active: shareTab === 'sharedWithMe' }"
+                    :class="{ on: shareTab === 'sharedWithMe' }"
                     role="tab"
                     :aria-selected="shareTab === 'sharedWithMe'"
                     @click="switchShareTab('sharedWithMe')"
                   >
                     共享给我的
-                    <span v-if="sharedWithMePeers.length > 0" class="ex-tab-badge">
-                      {{ sharedWithMePeers.length }}
-                    </span>
+                    <span style="color: var(--label-3)">{{ sharedWithMePeers.length }}</span>
                   </button>
                 </div>
               </div>
-              <div class="ex-hint">
-                {{ shareTab === 'mine' ? '仅通过组网虚拟 IP 提供共享访问，同时开放给本地 MCP 文件工具' : '通过加密内网一键挂载自有设备或已授权好友的共享目录' }}
-              </div>
-            </div>
-            <div v-if="shareTab === 'mine'" class="ex-row">
-              <span class="ex-pill" :class="shareConfig.running ? 'online' : shareConfig.enabled ? 'warn' : 'offline'">
-                {{ shareConfig.running ? '共享运行中' : shareConfig.enabled ? '已配置' : '未开启' }}
-              </span>
-              <button
-                type="button"
-                class="ex-btn"
-                :class="shareConfig.running ? 'danger' : 'primary'"
-                :disabled="togglingShare || (!shareConfig.running && !selectedDevice.vip)"
-                @click="toggleShareServe"
-              >
-                {{ togglingShare ? '处理中...' : shareConfig.running ? '停止共享' : '开启共享' }}
-              </button>
-            </div>
-          </div>
 
-          <div v-if="shareTab === 'mine' && shareConfig.guidance" class="ex-banner-warn">
-            <span>{{ shareConfig.guidance }}</span>
-          </div>
-
-          <!-- Tab 1：我共享的（单一紧凑区块） -->
-          <div v-if="shareTab === 'mine'" class="ex-share-panel">
-            <div v-if="!editingSharePath" class="ex-share-row">
-              <div class="ex-share-row-left">
-                <span class="ex-share-label">共享目录</span>
-                <span
-                  class="ex-share-path"
-                  :title="shareConfig.path || sharePathInput || DEFAULT_SHARE_PATH"
-                >
-                  {{ shareConfig.path || sharePathInput || DEFAULT_SHARE_PATH }}
-                </span>
-              </div>
-              <div class="ex-share-actions">
-                <button
-                  type="button"
-                  class="ex-ghost-btn"
-                  :disabled="openingShareDir"
-                  @click="openLocalShareDir"
-                >
-                  {{ openingShareDir ? '打开中...' : '打开' }}
-                </button>
-                <span class="ex-share-sep" />
-                <button
-                  type="button"
-                  class="ex-ghost-btn"
-                  @click="startEditSharePath"
-                >
-                  更换
-                </button>
-              </div>
-            </div>
-
-            <div v-else class="ex-share-row" style="gap: 8px">
-              <span class="ex-share-label">共享目录</span>
-              <input
-                v-model="sharePathInput"
-                class="ex-input"
-                style="flex: 1; padding: 6px 10px"
-                :placeholder="DEFAULT_SHARE_PATH"
-                @keyup.enter="saveShareConfig"
-              />
-              <button
-                type="button"
-                class="ex-btn primary"
-                style="padding: 5px 12px; font-size: 12.5px"
-                :disabled="savingShareConfig"
-                @click="saveShareConfig"
-              >
-                {{ savingShareConfig ? '保存中...' : '确定' }}
-              </button>
-              <button
-                type="button"
-                class="ex-btn"
-                style="padding: 5px 10px; font-size: 12.5px"
-                :disabled="savingShareConfig"
-                @click="cancelEditSharePath"
-              >
-                取消
-              </button>
-            </div>
-
-            <div class="ex-share-row">
-              <div class="ex-share-row-left">
-                <span class="ex-share-label">分享链接</span>
-                <span class="ex-share-url" :class="{ inactive: !shareConfig.running }">
-                  {{ shareConfig.running ? shareAddress : '开启共享后生成分享链接' }}
-                </span>
-              </div>
-              <div class="ex-share-right">
-                <label class="ex-share-friend-toggle">
-                  <input
-                    v-model="shareAllowFriends"
-                    type="checkbox"
-                    @change="saveShareConfig"
-                  />
-                  允许已配对好友访问
-                </label>
-                <button
-                  type="button"
-                  class="ex-btn"
-                  style="padding: 5px 11px; font-size: 12.5px"
-                  :disabled="!shareConfig.running || !selectedDevice.vip"
-                  @click="copyText(shareAddress, '已复制分享链接')"
-                >
-                  复制链接
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <!-- Tab 2：共享给我的（每页最多 3 个 + 分页，无滚动条） -->
-          <div v-else class="ex-share-panel">
-            <div v-if="sharedWithMePeers.length === 0" class="ex-share-empty">
-              暂无其他已关联设备的共享目录
-            </div>
-            <template v-else>
-              <div
-                v-for="peer in pagedSharedWithMePeers"
-                :key="peer.id"
-                class="ex-share-peer-item"
-                :class="{ offline: deviceDotClass(peer) !== 'online' }"
-              >
-                <div class="ex-share-peer-meta">
-                  <div class="ex-share-peer-icon">{{ deviceEmoji(peer) }}</div>
-                  <div class="ex-share-peer-info">
-                    <div class="ex-share-peer-name-row">
-                      <span class="ex-share-peer-name">{{ peer.name }}</span>
-                      <span class="ex-exit-tag" :class="peer.isFriend ? 'friend' : 'own'">
-                        {{ peer.isFriend ? (peer.ownerName ? `来自 ${peer.ownerName}` : '好友设备') : '自有设备' }}
-                      </span>
-                      <span class="ex-pill" :class="deviceDotClass(peer) === 'online' ? 'online' : 'offline'">
-                        {{ deviceStatusText(peer) }}
-                      </span>
+              <!-- 本机：我共享的 -->
+              <template v-if="selectedConfig.isLocal && shareTab === 'mine'">
+                <div v-if="shareConfig.guidance" class="ex-callout warn">
+                  <span class="callout-ico"><ExtremeIcon name="info" :size="18" /></span>
+                  <div class="callout-text">{{ shareConfig.guidance }}</div>
+                </div>
+                <div class="ex-card ex-rows">
+                  <div class="ex-share-head">
+                    <span class="ex-glyph k-folder"><ExtremeIcon name="folder" :size="18" /></span>
+                    <div class="ex-row-main">
+                      <div class="ex-row-title">
+                        <span>{{ shareConfig.share_name || 'MyNetShare' }}</span>
+                      </div>
+                      <div class="ex-row-sub">
+                        {{ shareConfig.running ? '正在共享' : '已停止共享' }}
+                      </div>
                     </div>
-                    <div class="ex-share-peer-sub">{{ buildShareAddress(peer.vip, peer.shareName) }}</div>
+                    <button
+                      type="button"
+                      class="ex-switch"
+                      :class="{ on: shareConfig.running }"
+                      role="switch"
+                      :aria-checked="shareConfig.running"
+                      aria-label="共享文件夹开关"
+                      :disabled="detailsLoading || editingSharePath || savingShareConfig || togglingShare || (!shareConfig.running && !selectedConfig.vip)"
+                      @click="shareConfig.running ? stopSharing() : openSharePicker(true)"
+                    />
+                  </div>
+
+                  <div class="ex-kv">
+                    <span class="ex-kv-k">授权设备</span>
+                    <span class="ex-kv-v">{{ shareConfig.allowed_ips?.length || 0 }} 台 · {{ shareConfig.writable ? '可读写' : '只读' }}</span>
+                    <button type="button" class="ex-btn tonal ex-sm" :disabled="editingSharePath || togglingShare || detailsLoading" @click="openSharePicker(false)">编辑授权</button>
+                  </div>
+                  <div v-if="editingSharePath" class="ex-kv">
+                    <span class="ex-kv-k">目录</span>
+                    <input
+                      v-model="sharePathInput"
+                      class="ex-input ex-mono"
+                      style="height: 36px; font-size: 13px"
+                      :placeholder="DEFAULT_SHARE_PATH"
+                      @keyup.enter="saveShareConfig"
+                    />
+                    <span class="ex-kv-act">
+                      <button
+                        type="button"
+                        class="ex-btn ex-sm"
+                        :disabled="savingShareConfig"
+                        @click="cancelEditSharePath"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        class="ex-btn primary ex-sm"
+                        :disabled="savingShareConfig"
+                        @click="saveShareConfig"
+                      >
+                        {{ savingShareConfig ? '保存中…' : '保存' }}
+                      </button>
+                    </span>
+                  </div>
+                  <div v-else class="ex-kv">
+                    <span class="ex-kv-k">目录</span>
+                    <span class="ex-kv-v ex-mono" :title="shareConfig.path || DEFAULT_SHARE_PATH">
+                      {{ shareConfig.path || sharePathInput || DEFAULT_SHARE_PATH }}
+                    </span>
+                    <span class="ex-kv-act">
+                      <button
+                        type="button"
+                        class="ex-btn ghost ex-sm"
+                        :disabled="openingShareDir"
+                        @click="openLocalShareDir"
+                      >
+                        {{ openingShareDir ? '打开中…' : '打开' }}
+                      </button>
+                      <button type="button" class="ex-btn ghost ex-sm" :disabled="shareConfig.running || togglingShare" @click="startEditSharePath">更改</button>
+                    </span>
+                  </div>
+
+                  <div class="ex-kv">
+                    <span class="ex-kv-k">访问地址</span>
+                    <span class="ex-kv-v ex-mono" :class="{ muted: !shareConfig.running }">
+                      {{ shareConfig.running ? shareAddress : '开启共享后生成' }}
+                    </span>
+                    <span class="ex-kv-act">
+                      <button
+                        type="button"
+                        class="ex-btn ghost icon ex-sm"
+                        title="复制地址"
+                        aria-label="复制地址"
+                        :disabled="!shareConfig.running || !selectedConfig.vip"
+                        @click="copyText(shareAddress, '已复制访问地址')"
+                      >
+                        <ExtremeIcon name="copy" :size="16" />
+                      </button>
+                    </span>
+                  </div>
+
+                </div>
+              </template>
+
+              <!-- 本机：共享给我 -->
+              <template v-else-if="selectedConfig.isLocal">
+                <div v-if="sharedWithMePeers.length === 0" class="ex-card ex-empty">
+                  <span class="ex-glyph ex-lg k-folder"><ExtremeIcon name="folder" :size="26" /></span>
+                  <div class="ex-empty-title">暂时没有可打开的共享</div>
+                  <div class="ex-empty-sub">你的其他设备或已连接好友开启共享后，会出现在这里。</div>
+                </div>
+                <div v-else class="ex-card">
+                  <div class="ex-rows">
+                    <div v-for="peer in pagedSharedWithMePeers" :key="peer.id" class="ex-row-item hoverable">
+                      <span class="ex-glyph k-folder"><ExtremeIcon name="folder" :size="18" /></span>
+                      <div class="ex-row-main">
+                        <div class="ex-row-title">
+                          <span>{{ peer.shareName || 'MyNetShare' }}</span>
+                          <span class="ex-tag" :class="{ accent: peer.isFriend }">
+                            {{ peer.isFriend ? (peer.ownerName || '好友') : `我的 · ${peer.name}` }}
+                          </span>
+                        </div>
+                        <div class="ex-row-sub">
+                          <span
+                            class="ex-sdot"
+                            :class="`s-${configStatusKey(peer)}`"
+                            style="width: 6px; height: 6px; margin-right: 6px; vertical-align: middle; box-shadow: none"
+                          />
+                          <template v-if="peer.isFriend">{{ peer.name }} · </template>
+                          <span class="ex-mono">{{ buildShareAddress(peer.vip, peer.shareName) }}</span>
+                        </div>
+                      </div>
+                      <div class="ex-row-trail">
+                        <button
+                          type="button"
+                          class="ex-btn ghost icon ex-sm only-wide"
+                          title="复制地址"
+                          aria-label="复制地址"
+                          :disabled="!peer.vip"
+                          @click="copyText(buildShareAddress(peer.vip, peer.shareName), '已复制访问地址')"
+                        >
+                          <ExtremeIcon name="copy" :size="16" />
+                        </button>
+                        <button
+                          type="button"
+                          class="ex-btn tonal ex-sm"
+                          :disabled="!peer.vip || configStatusKey(peer) !== 'online' || openingSharePeerId === peer.id"
+                          @click="openPeerShareForDevice(peer)"
+                        >
+                          {{ openingSharePeerId === peer.id ? '挂载中…' : '挂载并打开' }}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <div v-if="sharedWithMeTotalPages > 1" class="ex-section-foot">
+                    <span>共 {{ sharedWithMePeers.length }} 个</span>
+                    <span style="display: flex; align-items: center; gap: 4px">
+                      <button
+                        type="button"
+                        class="ex-btn ghost icon ex-sm"
+                        aria-label="上一页"
+                        :disabled="sharedWithMePage <= 1"
+                        @click="sharedWithMePage -= 1"
+                      >
+                        <span style="transform: rotate(180deg); display: grid">
+                          <ExtremeIcon name="chevR" :size="16" />
+                        </span>
+                      </button>
+                      <span class="ex-mono">{{ sharedWithMePage }}/{{ sharedWithMeTotalPages }}</span>
+                      <button
+                        type="button"
+                        class="ex-btn ghost icon ex-sm"
+                        aria-label="下一页"
+                        :disabled="sharedWithMePage >= sharedWithMeTotalPages"
+                        @click="sharedWithMePage += 1"
+                      >
+                        <ExtremeIcon name="chevR" :size="16" />
+                      </button>
+                    </span>
                   </div>
                 </div>
-                <div class="ex-share-peer-actions">
-                  <button
-                    type="button"
-                    class="ex-ghost-btn"
-                    :disabled="!peer.vip"
-                    @click="copyText(buildShareAddress(peer.vip, peer.shareName), '已复制分享链接')"
-                  >
-                    复制链接
-                  </button>
-                  <button
-                    type="button"
-                    class="ex-btn primary"
-                    style="padding: 5px 11px; font-size: 12.5px"
-                    :disabled="!peer.vip || deviceDotClass(peer) !== 'online' || openingSharePeerId === peer.id"
-                    @click="openPeerShareForDevice(peer)"
-                  >
-                    {{ openingSharePeerId === peer.id ? '挂载中...' : '打开文件夹' }}
+              </template>
+
+              <!-- 远端自有配置：展示该配置的共享入口 -->
+              <template v-else>
+                <div class="ex-card ex-rows">
+                  <div class="ex-row-item">
+                    <span class="ex-glyph k-folder"><ExtremeIcon name="folder" :size="18" /></span>
+                    <div class="ex-row-main">
+                      <div class="ex-row-title">
+                        <span>{{ selectedConfig.shareName || `${selectedConfig.name} 的共享目录` }}</span>
+                      </div>
+                      <div class="ex-row-sub">
+                        <span class="ex-mono">{{ shareAddress }}</span>
+                      </div>
+                    </div>
+                    <div class="ex-row-trail">
+                      <button
+                        type="button"
+                        class="ex-btn tonal ex-sm"
+                        :disabled="!selectedConfig.vip || configStatusKey(selectedConfig) !== 'online' || openingShare"
+                        @click="openPeerShareForDevice(selectedConfig)"
+                      >
+                        {{ openingShare ? '挂载中…' : '挂载并打开' }}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </template>
+            </section>
+
+            <!-- ================= 好友分区 ================= -->
+            <section v-if="selectedConfig && isConfigBound(selectedConfig)" class="ex-section" :inert="previewOnly">
+              <div class="ex-section-head">
+                <h2 class="ex-section-title">
+                  好友
+                  <small>{{ displayedFriends.length }}</small>
+                </h2>
+                <div v-if="displayedFriends.length" class="ex-friend-filter" role="group" aria-label="好友设备状态">
+                  <button v-for="opt in friendFilters" :key="opt.id" type="button" :class="opt.id"
+                    :aria-pressed="friendFilter === opt.id" @click="friendFilter = opt.id; friendPageNo = 1">
+                    {{ opt.label }} {{ friendView.counts[opt.id] }}
                   </button>
                 </div>
+                <button
+                  v-if="selectedConfig.isLocal"
+                  type="button"
+                  class="ex-btn tonal ex-sm"
+                  @click="openFriendPairModal('join')"
+                >
+                  <ExtremeIcon name="userPlus" :size="15" />
+                  添加好友
+                </button>
               </div>
 
-              <div v-if="sharedWithMePeers.length > SHARED_WITH_ME_PAGE_SIZE" class="ex-share-pager">
-                <span>共 {{ sharedWithMePeers.length }} 台设备 · 每页 {{ SHARED_WITH_ME_PAGE_SIZE }} 个</span>
-                <div class="ex-share-pager-controls">
-                  <button
-                    type="button"
-                    class="ex-pager-btn"
-                    :disabled="sharedWithMePage <= 1"
-                    @click="sharedWithMePage -= 1"
-                  >
-                    ‹ 上一页
-                  </button>
-                  <span class="ex-pager-num">{{ sharedWithMePage }} / {{ sharedWithMeTotalPages }}</span>
-                  <button
-                    type="button"
-                    class="ex-pager-btn"
-                    :disabled="sharedWithMePage >= sharedWithMeTotalPages"
-                    @click="sharedWithMePage += 1"
-                  >
-                    下一页 ›
-                  </button>
+              <div v-if="displayedFriends.length === 0 && !selectedConfig.isLocal" class="ex-card ex-empty inline">
+                <span class="ex-glyph k-users"><ExtremeIcon name="users" :size="18" /></span>
+                <div class="ex-empty-sub">好友组网关系以本机配置为主。切换到本机配置可查看或添加好友。</div>
+              </div>
+
+              <div v-else-if="displayedFriends.length === 0" class="ex-card ex-empty">
+                <span class="ex-glyph ex-lg k-users"><ExtremeIcon name="users" :size="26" /></span>
+                <div class="ex-empty-title">还没有连接好友</div>
+                <div class="ex-empty-sub">和好友交换配对码，就能互访设备、共享文件，或借用对方的出口。</div>
+                <button type="button" class="ex-btn tonal" @click="openFriendPairModal('join')">
+                  <ExtremeIcon name="userPlus" :size="16" />
+                  和好友组网
+                </button>
+              </div>
+
+              <div v-else class="ex-card ex-rows">
+                <div v-if="!friendView.total" class="ex-empty inline">暂无{{ friendFilter === 'online' ? '在线' : '离线' }}设备</div>
+                <div v-for="fr in friendView.items" :key="fr.id" class="ex-row-item hoverable">
+                  <span class="ex-avatar" :style="avatarStyle(fr.ownerName || fr.name)">
+                    {{ avatarInitial(fr.ownerName || fr.name) }}
+                  </span>
+                  <div class="ex-row-main">
+                    <div class="ex-row-title">
+                      <span>{{ fr.ownerName ? `${fr.ownerName} · ${fr.name}` : fr.name }}</span>
+                      <span v-if="fr.isExitCandidate" class="ex-tag purple">可作出口</span>
+                    </div>
+                    <div class="ex-row-sub">
+                      <span
+                        class="ex-sdot"
+                        :class="`s-${configStatusKey(fr)}`"
+                        style="width: 6px; height: 6px; margin-right: 6px; vertical-align: middle; box-shadow: none"
+                      />
+                      <span class="ex-mono">{{ fr.vip || '等待分配 IP' }}</span>
+                      <template v-if="fr.os"> · {{ fr.os }}</template>
+                    </div>
+                  </div>
+                  <div class="ex-row-trail">
+                    <button
+                      v-if="fr.shareRunning"
+                      type="button"
+                      class="ex-btn tonal ex-sm"
+                      :disabled="!fr.vip || configStatusKey(fr) !== 'online' || openingSharePeerId === fr.id"
+                      @click="openPeerShareForDevice(fr)"
+                    >
+                      <ExtremeIcon name="folder" :size="15" />
+                      <span class="only-wide">{{ openingSharePeerId === fr.id ? '挂载中…' : '打开共享' }}</span>
+                    </button>
+                    <button
+                      v-if="fr.routeId"
+                      type="button"
+                      class="ex-btn ghost-danger icon ex-sm"
+                      title="解除组网"
+                      aria-label="解除组网"
+                      :disabled="unlinking"
+                      @click="confirmUnlinkFriend(fr)"
+                    >
+                      <ExtremeIcon name="unlink" :size="16" />
+                    </button>
+                  </div>
                 </div>
+                <div v-if="friendView.pages > 1" class="ex-section-foot">
+                  <span>共 {{ friendView.total }} 台</span>
+                  <button type="button" class="ex-btn ghost ex-sm" :disabled="friendView.current <= 1" @click="friendPageNo = friendView.current - 1">上一页</button>
+                  <span class="ex-mono">{{ friendView.current }} / {{ friendView.pages }}</span>
+                  <button type="button" class="ex-btn ghost ex-sm" :disabled="friendView.current >= friendView.pages" @click="friendPageNo = friendView.current + 1">下一页</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- 未绑定配置的说明卡 -->
+            <div v-else-if="selectedConfig && !isConfigBound(selectedConfig)" class="ex-card ex-empty inline">
+              <div v-if="waitingExit === selectedConfig.id" class="ex-empty-sub">装好上线后，就可以选它来做 AI 模型加速。</div>
+              <div v-else class="ex-empty-sub">
+                <b style="color: var(--label)">绑定设备后可用</b><br />
+                共享文件夹、好友组网和远程访问，都需要这个配置先运行在一台设备上。
+              </div>
+            </div>
+          </template>
+        </div>
+      </main>
+
+      <!-- ==================== 右栏：玩法 ==================== -->
+      <aside class="ex-inspector" aria-label="玩法">
+        <div class="ex-insp-title">玩法</div>
+
+        <button
+          v-for="p in playItems"
+          :key="p.id"
+          type="button"
+          class="ex-play"
+          :disabled="initializing || previewOnly" @click="p.onClick()"
+        >
+          <span class="ex-glyph" :class="`k-${p.kind}`">
+            <ExtremeIcon :name="p.kind" :size="18" />
+          </span>
+          <span style="flex: 1; min-width: 0">
+            <div class="ex-play-title">
+              {{ p.title }}
+
+              <span v-if="!initializing && p.badge > 0" class="ex-badge">{{ p.badge }}</span>
+            </div>
+            <div class="ex-play-sub">{{ p.sub }}</div>
+          </span>
+          <span class="chev"><ExtremeIcon name="chevR" :size="16" /></span>
+        </button>
+
+        <div class="ex-insp-spacer" />
+
+      </aside>
+    </div>
+
+    <button type="button" class="ex-assistant-fab" aria-label="MyNet 助手" title="MyNet 助手" @click="openAssistant()">
+      <ExtremeIcon name="sparkle" :size="24" />
+    </button>
+
+    <!-- ==================== 弹层 1：添加配置（2 步） ==================== -->
+    <div v-if="showAddConfigModal" class="ex-overlay" role="dialog" aria-modal="true" aria-label="添加配置">
+      <div class="ex-scrim" @click="closeAddConfigModal" />
+      <div class="ex-dialog">
+        <div class="ex-grabber" />
+
+        <!-- 第 1 步：命名 -->
+        <template v-if="!addCreatedConfig">
+          <div class="ex-dlg-head">
+            <div class="ex-dlg-head-text">
+              <div class="ex-dlg-title">{{ addingExit ? (exitCandidates.length ? '添加加速出口' : '先准备一个加速出口') : '添加配置' }}</div>
+              <div class="ex-dlg-sub">{{ addingExit ? '用于「' + localDevice?.name + '」的 AI 模型加速' : '一个配置对应一台设备，之后可随时更换设备' }}</div>
+              <div v-if="!addingExit" class="ex-steps-pill">
+                <i class="on" /><i />第 1 步，共 2 步
+              </div>
+            </div>
+            <button type="button" class="ex-btn icon ex-sm ex-dlg-close" aria-label="关闭" @click="closeAddConfigModal">
+              <ExtremeIcon name="x" :size="15" :stroke-width="2.4" />
+            </button>
+          </div>
+          <div class="ex-dlg-body">
+            <template v-if="addingExit">
+              <p>只有 Linux 和 OpenWrt 两种设备支持。选一台能长期联网、并且能直接访问 claude.ai 等服务的设备。</p>
+              <div class="ex-exit-types" role="radiogroup" aria-label="设备类型">
+                <button v-for="p in bindingPlatforms" :key="p.id" type="button" role="radio"
+                  class="ex-exit" :class="{ on: addTargetPlatform === p.id }"
+                  :aria-checked="addTargetPlatform === p.id" @click="addTargetPlatform = p.id">
+                  <ExtremeIcon :name="p.kind" :size="20" />{{ p.label }}
+                </button>
               </div>
             </template>
-          </div>
-        </section>
-
-        <!-- 卡片 3：网络出口与域名分流 -->
-        <section class="ex-card">
-          <div class="ex-card-head">
-            <div>
-              <div class="ex-card-title">网络出口</div>
-              <div class="ex-hint">
-                单出口 + 服务包/自定义域名分流（仅展示已授权的 Linux / OpenWrt 出口节点）
+            <div class="ex-field">
+              <label for="exAddConfigName">配置名称</label>
+              <input
+                id="exAddConfigName"
+                v-model="addConfigName"
+                class="ex-input"
+                maxlength="64"
+                placeholder="例如：办公室 Mac、家里 NAS"
+                @keyup.enter="submitCreateConfig"
+              />
+              <span class="ex-hint">建议用设备的用途或位置命名，方便以后识别。</span>
+            </div>
+            <button v-if="addingExit" type="button" class="ex-btn ghost ex-sm" :disabled="creatingConfig"
+              @click="closeAddConfigModal(); openFriendPairModal('join')">好友有这样的设备？和好友组网 ›</button>
+            <div v-else class="ex-box" style="gap: 8px">
+              <div class="ex-box-title" style="font-weight: 600; color: var(--label-2); font-size: 12.5px">
+                创建后会自动
+              </div>
+              <div style="display: flex; gap: 10px; align-items: center; font-size: 13px">
+                <ExtremeIcon name="globe" :size="16" />分配一个固定的组网 IP
+              </div>
+              <div style="display: flex; gap: 10px; align-items: center; font-size: 13px">
+                <ExtremeIcon name="shield" :size="16" />签发 10 分钟内有效的一次性认领令牌
               </div>
             </div>
-            <span class="ex-pill" :class="accelRuntimeActive ? 'online' : 'offline'">
-              {{ accelStatusText }}
-            </span>
           </div>
-
-          <div>
-            <div class="ex-field-label">当前出口节点</div>
-            <div class="ex-exit-bar">
-              <button
-                type="button"
-                class="ex-exit-trigger"
-                aria-haspopup="dialog"
-                :aria-expanded="showExitModal"
-                @click="openExitModal"
-              >
-                <div class="ex-exit-trigger-main">
-                  <div class="ex-exit-trigger-head">
-                    <span
-                      class="ex-exit-dot"
-                      :class="
-                        !selectedExitNode
-                          ? 'direct'
-                          : selectedExitNode.online
-                            ? 'online'
-                            : 'offline'
-                      "
-                    />
-                    <span class="ex-exit-name">
-                      {{ selectedExitNode ? selectedExitNode.name : '本机直连' }}
-                    </span>
-                    <span
-                      v-if="selectedExitNode"
-                      class="ex-exit-tag"
-                      :class="selectedExitNode.isFriend ? 'friend' : 'own'"
-                    >
-                      {{ selectedExitNode.isFriend ? '好友' : '自有' }}
-                    </span>
-                  </div>
-                  <div class="ex-exit-trigger-sub">
-                    <template v-if="selectedExitNode">
-                      <span class="ex-mono">{{ selectedExitNode.vip || '未分配 VIP' }}</span>
-                      <span v-if="!selectedExitNode.online"> · 离线</span>
-                    </template>
-                    <template v-else>不走出口节点</template>
-                  </div>
-                </div>
-                <span class="ex-exit-trigger-btn">切换 ▾</span>
-              </button>
-              <span v-if="exitCandidates.length > 0" class="ex-hint">
-                共 {{ exitCandidates.length }} 个可选出口
-              </span>
-            </div>
-          </div>
-
-          <div>
-            <div class="ex-field-label">应用 / 服务预设域名包（点击多选）</div>
-            <div class="ex-pack-grid">
-              <button
-                v-for="pack in SERVICE_PACKS"
-                :key="pack.id"
-                type="button"
-                class="ex-pack-chip"
-                :class="{ selected: selectedPackIds.includes(pack.id) }"
-                @click="togglePack(pack.id)"
-              >
-                {{ pack.label }} ({{ pack.domains.length }})
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <div class="ex-field-label">自定义分流域名（逗号或换行分隔）</div>
-            <textarea
-              v-model="customDomainsText"
-              rows="3"
-              class="ex-textarea"
-              placeholder="例如：example.com, internal.corp"
-            />
-          </div>
-
-          <div class="ex-row-between">
-            <div class="ex-hint">
-              共 {{ mergedDomains.length }} 条分流域名 · 引擎：本机 DNS Hook
-            </div>
+          <div class="ex-dlg-foot">
+            <button v-if="addingExit && exitCandidates.length" type="button" class="ex-btn" :disabled="creatingConfig"
+              @click="closeAddConfigModal(); showAccelModal = true">返回</button>
+            <button v-else type="button" class="ex-btn" @click="closeAddConfigModal">取消</button>
             <button
               type="button"
               class="ex-btn primary"
-              :disabled="applyingExit"
-              @click="applyExitConfig"
+              :disabled="creatingConfig || !addConfigName.trim()"
+              @click="submitCreateConfig"
             >
-              {{ applyingExit ? '应用中...' : '应用出口与分流' }}
+              {{ creatingConfig ? '创建中…' : '创建并继续' }}
             </button>
           </div>
-        </section>
+        </template>
 
-        <!-- 卡片 4：网络加速（UTC 一键开关） -->
-        <section class="ex-card">
-          <div class="ex-card-head">
-            <div>
-              <div class="ex-card-title">网络加速（UTC）</div>
-              <div class="ex-hint">
-                UDP 受限或跨运营商丢包时，自动切换至加密 TCP 加速通道
+        <!-- 第 2 步：绑定设备（支持 6 平台 + 二维码 + Agent 指令 + 手动步骤） -->
+        <template v-else>
+          <div class="ex-dlg-head">
+            <div class="ex-dlg-head-text">
+              <div class="ex-dlg-title">
+                {{ addingExit ? '安装加速出口' : addIsFresh ? '添加配置' : `绑定设备 · ${addCreatedConfig.name}` }}
+              </div>
+              <div class="ex-dlg-sub">
+                {{ addIsFresh ? '在要接入的设备上完成认领' : '保留组网 IP 与好友关系，换到新设备上运行' }}
+              </div>
+              <div v-if="addIsFresh" class="ex-steps-pill">
+                <i class="on" /><i class="on" />第 2 步，共 2 步
               </div>
             </div>
-            <div class="ex-row">
-              <span class="ex-pill" :class="utcRunning ? 'online' : utcEnabled ? 'warn' : 'offline'">
-                {{ utcRunning ? '加速运行中' : utcEnabled ? '已开启待建链' : '未开启' }}
+            <button type="button" class="ex-btn icon ex-sm ex-dlg-close" aria-label="关闭" @click="closeAddConfigModal">
+              <ExtremeIcon name="x" :size="15" :stroke-width="2.4" />
+            </button>
+          </div>
+
+          <div class="ex-dlg-body">
+            <div class="ex-made">
+              <span class="ex-made-ico"><ExtremeIcon name="check" :size="16" :stroke-width="2.6" /></span>
+              <div style="flex: 1; min-width: 0">
+                <div style="font-weight: 650">{{ addCreatedConfig.name }}</div>
+                <div class="ex-mono" style="font-size: 12.5px; color: var(--label-2)">
+                  {{ addCreatedConfig.vip || '已分配组网身份' }}
+                </div>
+              </div>
+              <span style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--label-2); font-weight: 550">
+                <span class="ex-pulse" />
+                {{ issuingClaimToken ? '生成令牌中…' : addClaimToken ? '等待设备认领' : '令牌不可用' }}
               </span>
+            </div>
+
+            <button v-if="!issuingClaimToken && !addClaimToken" type="button" class="ex-btn tonal"
+              @click="issueClaimTokenFor(addCreatedConfig.id)">重新签发认领令牌</button>
+            <div v-if="!addIsFresh" class="ex-hint">请先停用旧设备。若提示重建密钥，请确认后再继续，旧设备将失去连接。</div>
+            <div class="ex-field">
+              <span class="ex-label">要绑定的设备</span>
+              <div class="ex-plat" role="tablist">
+                <button
+                  v-for="p in bindingPlatforms"
+                  :key="p.id"
+                  type="button"
+                  :class="{ on: addTargetPlatform === p.id }"
+                  @click="addTargetPlatform = p.id"
+                >
+                  {{ p.label }}
+                </button>
+              </div>
+            </div>
+
+            <div v-if="(addTargetPlatform === 'iphone' || addTargetPlatform === 'android') && claimQrDataUri" class="ex-qr">
+              <span class="ex-qr-img">
+                <img :src="claimQrDataUri" width="112" height="112" alt="设备认领二维码" />
+              </span>
+              <div>
+                <div style="font-weight: 650">用手机扫码认领</div>
+                <div class="ex-hint" style="margin-top: 4px">
+                  打开 MyNet {{ addTargetPlatform === 'iphone' ? 'iPhone' : '安卓' }} 客户端扫一扫，自动完成绑定并上线。
+                </div>
+              </div>
+            </div>
+
+            <div class="ex-box">
+              <div class="ex-box-head">
+                <span class="ex-box-title">
+                  <ExtremeIcon name="sparkle" :size="16" />
+                  {{ addTargetPlatform === 'iphone' || addTargetPlatform === 'android' ? '或让 Agent 代劳' : '推荐：交给 AI Agent 完成' }}
+                </span>
+                <button
+                  type="button"
+                  class="ex-btn tonal ex-sm"
+                  :disabled="!addClaimToken"
+                  @click="copyText(currentAgentPrompt, '已复制 Agent 指令')"
+                >
+                  <ExtremeIcon name="copy" :size="14" />
+                  复制指令
+                </button>
+              </div>
+              <details class="ex-more">
+                <summary>查看指令</summary>
+                <pre class="ex-code">{{ currentAgentPrompt }}</pre>
+              </details>
+            </div>
+
+            <details open class="ex-more">
+              <summary>
+                <ExtremeIcon name="chevR" :size="16" :stroke-width="2.2" />
+                手动配置步骤
+              </summary>
+              <ol class="ex-ol">
+                <li v-for="(step, idx) in currentManualSteps" :key="idx">
+                  <span>{{ step }}<strong v-if="idx === 0 && desktopInstalled" class="ex-tag accent">本机已完成</strong></span>
+                </li>
+              </ol>
+            </details>
+          </div>
+
+          <div class="ex-dlg-foot">
+            <button type="button" class="ex-btn" @click="closeAddConfigModal">稍后绑定</button>
+          </div>
+        </template>
+      </div>
+    </div>
+
+    <!-- ==================== 弹层 2：和好友组网（3 Tab） ==================== -->
+    <div v-if="showFriendPairModal" class="ex-overlay" role="dialog" aria-modal="true" aria-label="和好友组网">
+      <div class="ex-scrim" @click="showFriendPairModal = false" />
+      <div class="ex-dialog">
+        <div class="ex-grabber" />
+        <div class="ex-dlg-head">
+          <div class="ex-dlg-head-text">
+            <div class="ex-dlg-title">和好友组网</div>
+            <div class="ex-dlg-sub">
+              {{ localDevice ? `通过本机配置「${localDevice.name}」与好友直连` : '需要先把本机绑定到一个配置' }}
+            </div>
+          </div>
+          <button type="button" class="ex-btn icon ex-sm ex-dlg-close" aria-label="关闭" @click="showFriendPairModal = false">
+            <ExtremeIcon name="x" :size="15" :stroke-width="2.4" />
+          </button>
+        </div>
+
+        <div style="padding: 6px 24px 0" class="ex-pair-tabs">
+          <div class="ex-seg block" role="tablist">
+            <button type="button" :class="{ on: pairTab === 'join' }" @click="pairTab = 'join'">输入配对码</button>
+            <button type="button" :class="{ on: pairTab === 'invite' }" @click="pairTab = 'invite'">邀请好友</button>
+            <button type="button" :class="{ on: pairTab === 'requests' }" @click="pairTab = 'requests'">
+              待确认
+              <span v-if="incomingRequests.length > 0" class="ex-badge">{{ incomingRequests.length }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="ex-dlg-body">
+          <!-- Tab 1: 输入配对码 -->
+          <template v-if="pairTab === 'join'">
+            <div class="ex-field">
+              <label for="exPairCodeInput">好友的配对码</label>
+              <input
+                id="exPairCodeInput"
+                v-model="inputCode"
+                class="ex-input ex-pair-input"
+                maxlength="12"
+                placeholder="XXX-XXX"
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </div>
+            <div class="ex-field">
+              <label for="exPairMsgInput">附言（可选）</label>
+              <input
+                id="exPairMsgInput"
+                v-model="inputMessage"
+                class="ex-input"
+                maxlength="80"
+                placeholder="让对方知道你是谁，例如：我是 Arthur"
+              />
+            </div>
+            <div class="ex-box" style="gap: 8px">
+              <div class="ex-box-head">
+                <span style="font-size: 12.5px; color: var(--label-2); font-weight: 600">主动组网额度</span>
+                <span class="ex-mono" style="font-size: 12.5px; font-weight: 650">
+                  {{ pairingSettings.outbound_used }} / {{ pairingSettings.outbound_limit }}
+                </span>
+              </div>
+              <div class="ex-meter">
+                <i :style="{ width: `${quotaUsagePercent}%` }" />
+              </div>
+              <div class="ex-hint">接受别人的邀请不占用额度</div>
+            </div>
+          </template>
+
+          <!-- Tab 2: 邀请好友（配对码 + 同步二维码 + 倒计时） -->
+          <template v-else-if="pairTab === 'invite'">
+            <div style="display: flex; flex-direction: column; gap: 12px; align-items: stretch">
+              <div class="ex-code-display" :class="{ 'empty-code': !pairingCode }">
+                {{ pairingCode ? formatPairingCode(pairingCode) : '— — —' }}
+              </div>
+              <div style="text-align: center; font-size: 13px; color: var(--label-2)">
+                <template v-if="pairingCode">
+                  有效期剩余
+                  <b class="ex-mono" style="color: var(--label)">{{ formatCountdown(codeCountdown) }}</b>
+                  · 好友输入或扫码即可发起请求
+                </template>
+                <template v-else>
+                  生成后 5 分钟内有效，好友可以输入配对码或扫码
+                </template>
+              </div>
+              <div v-if="pairingCode && pairingQrDataUri" style="display: flex; justify-content: center">
+                <span class="ex-qr-img" style="padding: 12px">
+                  <img :src="pairingQrDataUri" width="148" height="148" alt="好友配对二维码" />
+                </span>
+              </div>
+            </div>
+          </template>
+
+          <!-- Tab 3: 待确认 -->
+          <template v-else>
+            <div v-if="incomingRequests.length === 0" class="ex-empty">
+              <span class="ex-glyph ex-lg k-users"><ExtremeIcon name="users" :size="26" /></span>
+              <div class="ex-empty-title">没有待处理的请求</div>
+              <div class="ex-empty-sub">好友用你的配对码发起请求后，会出现在这里。</div>
+            </div>
+            <div v-for="req in incomingRequests" :key="String(req.id)" class="ex-req">
+              <div style="display: flex; align-items: center; gap: 12px">
+                <span class="ex-avatar" :style="avatarStyle(req.source_user_name || '友', 38)">
+                  {{ avatarInitial(req.source_user_name || '友') }}
+                </span>
+                <div style="flex: 1; min-width: 0">
+                  <div style="font-weight: 650">
+                    {{ req.source_user_name || `用户 #${req.source_user_id}` }} ·
+                    {{ req.source_node_name || `配置 #${req.source_node_id}` }}
+                  </div>
+                  <div class="ex-hint">
+                    想连接你的「{{ req.target_node_name || `配置 #${req.target_node_id}` }}」
+                  </div>
+                </div>
+              </div>
+              <div v-if="req.request_message" class="ex-req-msg">{{ req.request_message }}</div>
+              <div class="ex-req-acts">
+                <button
+                  type="button"
+                  class="ex-btn ex-sm"
+                  :disabled="respondingId === String(req.id)"
+                  @click="respondPairing(req.id, 'reject')"
+                >
+                  拒绝
+                </button>
+                <button
+                  type="button"
+                  class="ex-btn primary ex-sm"
+                  :disabled="respondingId === String(req.id)"
+                  @click="respondPairing(req.id, 'accept')"
+                >
+                  同意
+                </button>
+              </div>
+            </div>
+          </template>
+        </div>
+
+        <div class="ex-dlg-foot">
+          <template v-if="pairTab === 'join'">
+            <button type="button" class="ex-btn" @click="showFriendPairModal = false">取消</button>
+            <button
+              type="button"
+              class="ex-btn primary"
+              :disabled="submittingPair || !inputCode.trim() || !localDevice"
+              @click="submitPairingRequest"
+            >
+              {{ submittingPair ? '发送中…' : '发送组网请求' }}
+            </button>
+          </template>
+          <template v-else-if="pairTab === 'invite'">
+            <template v-if="pairingCode">
+              <button
+                type="button"
+                class="ex-btn"
+                :disabled="generatingCode || !localDevice"
+                @click="generateCode(true)"
+              >
+                <ExtremeIcon name="replace" :size="15" />
+                {{ generatingCode ? '生成中…' : '换一个' }}
+              </button>
+              <button
+                type="button"
+                class="ex-btn primary"
+                @click="copyText(formatPairingCode(pairingCode), '已复制配对码')"
+              >
+                <ExtremeIcon name="copy" :size="15" />
+                复制配对码
+              </button>
+            </template>
+            <template v-else>
+              <button type="button" class="ex-btn" @click="showFriendPairModal = false">取消</button>
+              <button
+                type="button"
+                class="ex-btn primary"
+                :disabled="generatingCode || !localDevice"
+                @click="generateCode(false)"
+              >
+                {{ generatingCode ? '生成中…' : '生成配对码' }}
+              </button>
+            </template>
+          </template>
+          <template v-else>
+            <button type="button" class="ex-btn" @click="showFriendPairModal = false">完成</button>
+          </template>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 弹层 3：AI 模型加速（草稿态） ==================== -->
+    <div v-if="showAccelModal" class="ex-overlay" role="dialog" aria-modal="true" aria-label="AI 模型加速">
+      <div class="ex-scrim" @click="!applyingExit && (showAccelModal = false)" />
+      <div class="ex-dialog">
+        <div class="ex-grabber" />
+        <div class="ex-dlg-head">
+          <div class="ex-dlg-head-text">
+            <div class="ex-dlg-title">AI 模型加速</div>
+            <div class="ex-dlg-sub">用于「{{ localDevice?.name }}」</div>
+          </div>
+          <button type="button" class="ex-btn icon ex-sm ex-dlg-close" aria-label="关闭" @click="!applyingExit && (showAccelModal = false)">
+            <ExtremeIcon name="x" :size="15" :stroke-width="2.4" />
+          </button>
+        </div>
+
+        <div class="ex-dlg-body">
+          <div class="ex-field">
+            <div class="ex-box-head">
+              <span class="ex-label">加速出口</span>
+              <button type="button" class="ex-btn ghost ex-sm" :disabled="applyingExit" @click="addExit">
+                <ExtremeIcon name="plus" :size="14" />添加
+              </button>
+            </div>
+            <div class="ex-exits" role="radiogroup" aria-label="加速出口">
+              <button v-for="ex in exitCandidates" :key="ex.id" type="button" role="radio"
+                class="ex-exit" :class="{ on: pick?.id === ex.id }" :disabled="applyingExit"
+                :aria-checked="pick?.id === ex.id" @click="accelDraft.exitPeer = ex.id">
+                <ExtremeIcon :name="configGlyphKind(ex)" :size="22" />
+                <span class="ex-row-main">
+                  <span class="ex-row-title"><span>{{ ex.ownerName ? ex.ownerName + ' · ' : '' }}{{ ex.name }}</span></span>
+                  <span class="ex-row-sub">{{ exitDescription(ex) }}</span>
+                </span>
+                <span class="ex-pack-check"><ExtremeIcon v-if="pick?.id === ex.id" name="check" :size="12" /></span>
+              </button>
+            </div>
+          </div>
+          <div v-if="!pick" class="ex-box">还没有可以直接用的加速出口。选一个未绑定设备的配置去安装，或者点「添加」新建一个。</div>
+          <div v-else-if="!isConfigBound(pick)" class="ex-box">
+            {{ waitingExit === pick.id ? '这个出口还没装好，装好上线后会提醒你。' : '这个配置还没有绑定设备。把它绑定到一台 Linux 或 OpenWrt 设备，上线后就能用来加速。' }}
+          </div>
+          <div v-else-if="!pick.online" class="ex-box">
+            这个出口现在离线。{{ pick.isFriend ? '请好友检查设备是否开机、联网。' : '请检查那台设备是否开机、联网，也可以换一台设备。' }}
+            <button v-if="!pick.isFriend" type="button" class="ex-btn ex-sm" @click="installExit(pick)">换设备</button>
+          </div>
+          <template v-else>
+            <div class="ex-field">
+              <span class="ex-label">加速的服务</span>
+              <div class="ex-packs">
+                <button
+                  v-for="pack in SERVICE_PACKS"
+                  :key="pack.id"
+                  type="button"
+                  class="ex-pack"
+                  :class="{ on: accelDraft.packIds.includes(pack.id) }"
+                  :aria-pressed="accelDraft.packIds.includes(pack.id)"
+                  @click="toggleDraftPack(pack.id)"
+                >
+                  <span class="ex-pack-check">
+                    <ExtremeIcon v-if="accelDraft.packIds.includes(pack.id)" name="check" :size="12" :stroke-width="3" />
+                  </span>
+                  <span>
+                    <div class="ex-pack-title">{{ pack.label }}</div>
+                    <div class="ex-pack-sub">{{ pack.sub }}</div>
+                  </span>
+                </button>
+              </div>
+            </div>
+            <button type="button" class="ex-btn ghost ex-more" :aria-expanded="accelMore" @click="accelMore = !accelMore">
+              <ExtremeIcon name="chevR" :size="16" />更多选项
+            </button>
+            <template v-if="accelMore">
+            <div class="ex-field">
+              <label for="exAccelDomainsInput">自定义域名</label>
+              <textarea
+                id="exAccelDomainsInput"
+                v-model="accelDraft.customDomainsText"
+                class="ex-textarea ex-mono"
+                rows="3"
+                placeholder="每行一个，例如 api.example.com"
+              />
+            </div>
+
+            <div class="ex-toggle-row">
+              <div class="grow">
+                <div class="ex-toggle-title">UTC 加密通道</div>
+                <div class="ex-toggle-sub">UDP 受限或跨运营商丢包时，自动切换到加密 TCP 通道</div>
+              </div>
               <button
                 type="button"
                 class="ex-switch"
-                :class="{ on: utcEnabled }"
-                :disabled="togglingUtc"
-                aria-label="切换本机 UTC 网络加速"
-                @click="toggleUtc"
-              >
-                <span class="ex-switch-thumb" />
-              </button>
+                :class="{ on: accelDraft.utcEnabled }"
+                role="switch"
+                :aria-checked="accelDraft.utcEnabled"
+                :disabled="!utcAvailable || detailsLoading"
+                aria-label="UTC 加密通道"
+                @click="accelDraft.utcEnabled = !accelDraft.utcEnabled"
+              />
             </div>
-          </div>
-        </section>
-      </template>
+            </template>
+          </template>
+        </div>
 
-      <!-- ================= 视图 B：选中对端设备（自有 / 朋友） ================= -->
-      <template v-else-if="!needsOnboarding && !daemonUnavailable && selectedDevice">
-        <!-- 卡片 2：共享文件夹（M3） -->
-        <section class="ex-card">
-          <div class="ex-card-head">
-            <div>
-              <div class="ex-card-title">共享文件夹</div>
-              <div class="ex-hint">通过加密内网一键挂载对方共享目录（Finder / 资源管理器）</div>
+        <div class="ex-dlg-foot">
+          <button type="button" class="ex-btn" :disabled="applyingExit" @click="showAccelModal = false">取消</button>
+          <button v-if="pick && !isConfigBound(pick)" type="button" class="ex-btn primary" @click="installExit(pick)">
+            {{ waitingExit === pick.id ? '继续安装' : '去绑定设备' }}
+          </button>
+          <button v-else-if="pick && !pick.online" type="button" class="ex-btn primary" @click="remindExit(pick)">
+            {{ accelOn && selectedExitPeer === pick.id ? '知道了' : '上线后提醒我' }}
+          </button>
+          <button v-else type="button" class="ex-btn primary" :disabled="!pick || applyingExit || togglingUtc" @click="applyAccelDraft">
+            {{ applyingExit ? '应用中…' : accelOn ? '保存' : '开启加速' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 弹层 4：更换设备 ==================== -->
+    <div v-if="replaceTargetConfig" class="ex-overlay" role="dialog" aria-modal="true" aria-label="更换设备">
+      <div class="ex-scrim" @click="replaceTargetConfig = null" />
+      <div class="ex-dialog ex-sm">
+        <div class="ex-grabber" />
+        <template v-if="configStatusKey(replaceTargetConfig) === 'online'">
+          <div class="ex-dlg-head">
+            <div class="ex-dlg-head-text">
+              <div class="ex-dlg-title">更换设备</div>
+              <div class="ex-dlg-sub">{{ replaceTargetConfig.name }}</div>
             </div>
-          </div>
-          <div class="ex-action-row">
-            <div>
-              <div style="font-weight: 600; font-size: 13px">{{ selectedDevice.name }} 的共享目录</div>
-              <div class="ex-mono">{{ shareAddress }}</div>
-            </div>
-            <button
-              type="button"
-              class="ex-btn primary"
-              :disabled="!selectedDevice.vip || openingShare"
-              @click="openPeerShare"
-            >
-              {{ openingShare ? '挂载中...' : '打开文件夹' }}
+            <button type="button" class="ex-btn icon ex-sm ex-dlg-close" aria-label="关闭" @click="replaceTargetConfig = null">
+              <ExtremeIcon name="x" :size="15" :stroke-width="2.4" />
             </button>
           </div>
-        </section>
-
-        <!-- 卡片 3：远程桌面（M4） -->
-        <section class="ex-card">
-          <div class="ex-card-head">
-            <div>
-              <div class="ex-card-title">远程桌面</div>
-              <div class="ex-hint">经由加密组网连接对方桌面，每次连接均需对方 60 秒内确认</div>
-            </div>
-            <span
-              v-if="activeOutgoingForSelected"
-              class="ex-pill"
-              :class="activeOutgoingForSelected.status === 'approved' ? 'online' : 'warn'"
-            >
-              {{ activeOutgoingForSelected.status === 'approved' ? '已授权' : `等待确认 (${outgoingRemoteCountdown}s)` }}
-            </span>
-          </div>
-          <div class="ex-action-row">
-            <div>
-              <div style="font-weight: 600; font-size: 13px">原生屏幕共享 / RDP</div>
-              <div class="ex-mono">{{ desktopAddress }}</div>
-            </div>
-            <div class="ex-row">
-              <button
-                v-if="!activeOutgoingForSelected"
-                type="button"
-                class="ex-btn primary"
-                :disabled="!selectedDevice.vip || requestingRemote"
-                @click="openPeerDesktop"
-              >
-                {{ requestingRemote ? '发起中...' : '打开电脑' }}
-              </button>
-              <template v-else-if="activeOutgoingForSelected.status === 'pending'">
-                <button
-                  type="button"
-                  class="ex-btn danger"
-                  @click="endOutgoingRemote"
-                >
-                  取消申请
-                </button>
-              </template>
-              <template v-else-if="activeOutgoingForSelected.status === 'approved'">
-                <button
-                  type="button"
-                  class="ex-btn primary"
-                  @click="launchNativeRemote(activeOutgoingForSelected)"
-                >
-                  打开客户端
-                </button>
-                <button
-                  type="button"
-                  class="ex-btn danger"
-                  @click="endOutgoingRemote"
-                >
-                  结束会话
-                </button>
-              </template>
-            </div>
-          </div>
-
-          <!-- 获批后展示一次性口令 -->
-          <div
-            v-if="activeOutgoingForSelected?.status === 'approved' && activeOutgoingForSelected.one_time_password"
-            class="ex-action-row"
-          >
-            <div>
-              <div style="font-weight: 600; font-size: 12px; color: #157a42">本次会话一次性口令（结束会话立即作废）</div>
-              <div class="ex-mono" style="font-size: 14px; font-weight: 700; letter-spacing: 1px">
-                {{ activeOutgoingForSelected.one_time_password }}
+          <div class="ex-dlg-body">
+            <div class="ex-callout warn" style="align-items: flex-start">
+              <span class="callout-ico"><ExtremeIcon name="alert" :size="20" /></span>
+              <div class="callout-text">
+                该配置正在 <b>{{ replaceTargetConfig.deviceName || replaceTargetConfig.name }}</b> 上运行
+                <small>
+                  为避免两台设备抢同一个 IP 导致断网，最近 3 分钟在线的配置不能直接更换。请先在原设备上断开连接。
+                </small>
               </div>
             </div>
-            <button
-              type="button"
-              class="ex-btn"
-              @click="copyText(activeOutgoingForSelected.one_time_password || '', '已复制一次性口令')"
-            >
-              复制口令
-            </button>
           </div>
-        </section>
+          <div class="ex-dlg-foot">
+            <button type="button" class="ex-btn primary" @click="replaceTargetConfig = null">知道了</button>
+          </div>
+        </template>
 
-        <!-- 朋友设备底部操作：解除配对 -->
-        <section v-if="selectedDevice.isFriend && selectedDevice.routeId" class="ex-card">
-          <div class="ex-row-between">
-            <div>
-              <div class="ex-card-title">解除配对</div>
-              <div class="ex-hint">
-                解除后立即断开双向组网；若当前出口指向该设备，将自动回退为本机直连
+        <template v-else>
+          <div class="ex-dlg-head">
+            <div class="ex-dlg-head-text">
+              <div class="ex-dlg-title">更换设备</div>
+              <div class="ex-dlg-sub">
+                组网 IP <span class="ex-mono">{{ replaceTargetConfig.vip || '已保留' }}</span> 与好友关系会完整保留
               </div>
             </div>
-            <button
-              type="button"
-              class="ex-btn danger"
-              :disabled="unlinking"
-              @click="unlinkFriend(selectedDevice)"
-            >
-              {{ unlinking ? '解除中...' : '解除配对' }}
+            <button type="button" class="ex-btn icon ex-sm ex-dlg-close" aria-label="关闭" @click="replaceTargetConfig = null">
+              <ExtremeIcon name="x" :size="15" :stroke-width="2.4" />
             </button>
           </div>
-        </section>
-      </template>
-    </main>
+          <div class="ex-dlg-body" style="gap: 8px">
+            <button
+              type="button"
+              class="ex-option"
+              @click="handleReplaceToLocal(replaceTargetConfig)"
+            >
+              <span class="ex-glyph k-laptop"><ExtremeIcon name="laptop" :size="18" /></span>
+              <span style="flex: 1">
+                <div style="font-weight: 650">换到这台电脑</div>
+                <div class="ex-hint">如果本机已在使用其他配置，会先提示你切换</div>
+              </span>
+              <span class="chev"><ExtremeIcon name="chevR" :size="16" /></span>
+            </button>
+            <button
+              type="button"
+              class="ex-option"
+              @click="handleReplaceToOther(replaceTargetConfig)"
+            >
+              <span class="ex-glyph k-devices"><ExtremeIcon name="devices" :size="18" /></span>
+              <span style="flex: 1">
+                <div style="font-weight: 650">换到另一台设备</div>
+                <div class="ex-hint">生成新的认领令牌和 Agent 指令</div>
+              </span>
+              <span class="chev"><ExtremeIcon name="chevR" :size="16" /></span>
+            </button>
+          </div>
+          <div class="ex-dlg-foot">
+            <button type="button" class="ex-btn" @click="replaceTargetConfig = null">取消</button>
+          </div>
+        </template>
+      </div>
+    </div>
 
-    <!-- 弹窗 1：添加设备 / 好友配对 -->
-    <div v-if="showPairModal" class="ex-modal-mask" @click.self="showPairModal = false">
-      <div class="ex-modal">
-        <div class="ex-modal-head">
-          <span class="ex-modal-title">添加朋友的设备</span>
-          <button type="button" class="ex-modal-close" @click="showPairModal = false">×</button>
+    <!-- ==================== 弹层 5：确认切换本机配置 ==================== -->
+    <div v-if="switchLocalTarget" class="ex-overlay" role="dialog" aria-modal="true" aria-label="切换本机配置">
+      <div class="ex-scrim" @click="!bindingLocal && (switchLocalTarget = null)" />
+      <div class="ex-dialog ex-sm">
+        <div class="ex-grabber" />
+        <div class="ex-dlg-body" style="padding-top: 24px; gap: 10px">
+          <span class="ex-alert-ico accent"><ExtremeIcon name="swap" :size="24" /></span>
+          <div class="ex-dlg-title">把本机切换到「{{ switchLocalTarget.name }}」？</div>
+          <p style="color: var(--label-2); font-size: 13.5px; line-height: 1.6; margin: 0">
+            本机当前使用「{{ localDevice?.name || '' }}」<template v-if="localDevice?.vip">（<span class="ex-mono">{{ localDevice.vip }}</span>）</template>。切换后它会断开并显示离线，但组网 IP 和好友关系都会保留。
+          </p>
         </div>
-
-        <div class="ex-hint">
-          输入对方左侧展示的 6 位配对码；对方同意后自动完成好友关系与双向组网（默认不开放公网出口）。
-        </div>
-
-        <div>
-          <div class="ex-field-label">6 位配对码</div>
-          <input
-            v-model="inputCode"
-            class="ex-input"
-            maxlength="12"
-            placeholder="例如：MTB 7K4"
-          />
-        </div>
-        <div>
-          <div class="ex-field-label">附言（可选）</div>
-          <input
-            v-model="inputMessage"
-            class="ex-input"
-            maxlength="80"
-            placeholder="例如：我是 Arthur 的 MacBook"
-          />
-        </div>
-        <div class="ex-row-between">
-          <span class="ex-hint">
-            主动关联额度：{{ pairingSettings.outbound_used }} / {{ pairingSettings.outbound_limit }}
-          </span>
+        <div class="ex-dlg-foot">
+          <button type="button" class="ex-btn" :disabled="bindingLocal" @click="!bindingLocal && (switchLocalTarget = null)">取消</button>
           <button
             type="button"
             class="ex-btn primary"
-            :disabled="submittingPair || !inputCode.trim() || !localDevice"
-            @click="submitPairingRequest"
+            :disabled="bindingLocal"
+            @click="executeBindLocal(switchLocalTarget)"
           >
-            {{ submittingPair ? '发送中...' : '发起配对请求' }}
+            {{ bindingLocal ? '切换中…' : '切换' }}
           </button>
         </div>
+      </div>
+    </div>
 
-        <div style="border-top: 1px solid #e9edf4; padding-top: 12px; display: grid; gap: 8px">
-          <div class="ex-row-between">
-            <span style="font-weight: 700; font-size: 13px">待我确认的配对请求</span>
-            <span class="ex-hint">接受被动连接不消耗主动额度</span>
+    <!-- ==================== 弹层 6：危险操作二次确认 ==================== -->
+    <div v-if="dangerDialog" class="ex-overlay" role="dialog" aria-modal="true" aria-label="确认操作">
+      <div class="ex-scrim" @click="dangerDialog = null" />
+      <div class="ex-dialog ex-sm">
+        <div class="ex-grabber" />
+        <div class="ex-dlg-body" style="padding-top: 24px; gap: 10px">
+          <span class="ex-alert-ico red"><ExtremeIcon name="alert" :size="24" /></span>
+          <div class="ex-dlg-title">{{ dangerDialog.title }}</div>
+          <p style="color: var(--label-2); font-size: 13.5px; line-height: 1.6; margin: 0">
+            {{ dangerDialog.desc }}
+          </p>
+        </div>
+        <div class="ex-dlg-foot">
+          <button type="button" class="ex-btn" :disabled="dangerBusy" @click="dangerDialog = null">取消</button>
+          <button
+            type="button"
+            class="ex-btn danger-solid"
+            :disabled="dangerBusy"
+            @click="executeDangerDialog"
+          >
+            {{ dangerBusy ? '处理中…' : dangerDialog.btnText }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 弹层 7：Agent 接入（MCP / CLI） ==================== -->
+    <div v-if="showMcpModal" class="ex-overlay" role="dialog" aria-modal="true" aria-label="Agent 接入">
+      <div class="ex-scrim" @click="showMcpModal = false" />
+      <div class="ex-dialog">
+        <div class="ex-grabber" />
+        <div class="ex-dlg-head">
+          <div class="ex-dlg-head-text">
+            <div class="ex-dlg-title">Agent 接入</div>
+            <div class="ex-dlg-sub">让 Claude Code、Cursor 等 Agent 直接管理本机组网</div>
           </div>
-          <div v-if="incomingRequests.length === 0" class="ex-hint">暂无待处理的入站配对请求</div>
-          <div v-for="req in incomingRequests" :key="String(req.id)" class="ex-req-item">
-            <div>
-              <div style="font-weight: 600; font-size: 13px">
-                {{ req.source_user_name || `用户 #${req.source_user_id}` }} ·
-                {{ req.source_node_name || `节点 #${req.source_node_id}` }}
+          <button type="button" class="ex-btn icon ex-sm ex-dlg-close" aria-label="关闭" @click="showMcpModal = false">
+            <ExtremeIcon name="x" :size="15" :stroke-width="2.4" />
+          </button>
+        </div>
+        <div class="ex-dlg-body">
+          <div class="ex-toggle-row" style="padding: 12px 14px">
+            <span class="ex-sdot" :class="mcpToolsCount !== null ? 's-online' : 's-unbound'" />
+            <div class="grow">
+              <div class="ex-toggle-title" style="font-size: 13.5px">
+                {{ mcpToolsCount !== null ? '本地 MCP Server 运行中' : '等待探测本地 MCP Server' }}
               </div>
-              <div class="ex-hint">
-                请求连接至 {{ req.target_node_name || `节点 #${req.target_node_id}` }}
-                <span v-if="req.request_message"> · “{{ req.request_message }}”</span>
+              <div class="ex-toggle-sub ex-mono">
+                127.0.0.1:8096/mcp
+                <template v-if="mcpToolsCount !== null"> · {{ mcpToolsCount }} 个工具</template>
               </div>
             </div>
-            <div class="ex-row">
+            <button type="button" class="ex-btn ex-sm" :disabled="probingMcp" @click="probeMcp">
+              {{ probingMcp ? '探测中…' : '重新探测' }}
+            </button>
+          </div>
+          <div class="ex-field">
+            <span class="ex-label">MCP 配置（HTTP）</span>
+            <pre class="ex-code">{{ mcpHttpSnippet }}</pre>
+          </div>
+          <div class="ex-field">
+            <span class="ex-label">或使用 CLI 桥接（stdio）</span>
+            <div class="ex-code" style="display: flex; align-items: center; justify-content: space-between; gap: 10px">
+              <span>mynet mcp serve --stdio</span>
               <button
                 type="button"
-                class="ex-btn primary"
-                :disabled="respondingId === String(req.id)"
-                @click="respondPairing(req.id, 'accept')"
+                class="ex-btn ex-sm icon"
+                style="background: rgba(255, 255, 255, 0.12); color: #ffffff"
+                aria-label="复制命令"
+                @click="copyText('mynet mcp serve --stdio', '已复制 CLI 命令')"
               >
-                同意
-              </button>
-              <button
-                type="button"
-                class="ex-btn danger"
-                :disabled="respondingId === String(req.id)"
-                @click="respondPairing(req.id, 'reject')"
-              >
-                拒绝
+                <ExtremeIcon name="copy" :size="14" />
               </button>
             </div>
           </div>
         </div>
-      </div>
-    </div>
-
-    <!-- 弹窗 2：Agent 接入（MCP / CLI） -->
-    <div v-if="showMcpModal" class="ex-modal-mask" @click.self="showMcpModal = false">
-      <div class="ex-modal">
-        <div class="ex-modal-head">
-          <span class="ex-modal-title">Agent 接入（MCP / CLI）</span>
-          <button type="button" class="ex-modal-close" @click="showMcpModal = false">×</button>
-        </div>
-        <div class="ex-row-between">
-          <span class="ex-hint">mynetd 内置本地 MCP Server（127.0.0.1:8096/mcp），零依赖云端登录态</span>
-          <button type="button" class="ex-btn" :disabled="probingMcp" @click="probeMcp">
-            {{ probingMcp ? '探测中...' : mcpToolsCount !== null ? `已就绪 (${mcpToolsCount} 工具)` : '重新探测' }}
-          </button>
-        </div>
-        <div>
-          <div class="ex-row-between" style="margin-bottom: 6px">
-            <span class="ex-field-label" style="margin: 0">方式一：Streamable HTTP（推荐）</span>
-            <button type="button" class="ex-btn" @click="copyText(mcpHttpSnippet, '已复制 HTTP 配置')">
-              复制 JSON
-            </button>
-          </div>
-          <pre class="ex-pre">{{ mcpHttpSnippet }}</pre>
-        </div>
-        <div>
-          <div class="ex-row-between" style="margin-bottom: 6px">
-            <span class="ex-field-label" style="margin: 0">方式二：Stdio 桥接（Claude / Cursor 本地 CLI）</span>
-            <button type="button" class="ex-btn" @click="copyText(mcpStdioSnippet, '已复制 Stdio 配置')">
-              复制 JSON
-            </button>
-          </div>
-          <pre class="ex-pre">{{ mcpStdioSnippet }}</pre>
-        </div>
-      </div>
-    </div>
-
-    <!-- 弹窗 3：主动关联设置 -->
-    <div v-if="showSettingsModal" class="ex-modal-mask" @click.self="showSettingsModal = false">
-      <div class="ex-modal">
-        <div class="ex-modal-head">
-          <span class="ex-modal-title">主动关联设置</span>
-          <button type="button" class="ex-modal-close" @click="showSettingsModal = false">×</button>
-        </div>
-        <div class="ex-hint">
-          限制本账号可主动发起并保持的朋友设备数量；朋友主动连向你时接受不占此额度。
-        </div>
-        <div>
-          <div class="ex-field-label">
-            最多可主动关联朋友设备数（已用 {{ pairingSettings.outbound_used }}，平台上限 {{ pairingSettings.max_outbound_limit }}）
-          </div>
-          <input
-            v-model.number="editOutboundLimit"
-            type="number"
-            min="0"
-            :max="pairingSettings.max_outbound_limit"
-            class="ex-input"
-          />
-        </div>
-        <div class="ex-row-between">
-          <span class="ex-hint">仅影响新增主动配对，不影响已有连接</span>
-          <button type="button" class="ex-btn primary" :disabled="savingSettings" @click="savePairingSettings">
-            {{ savingSettings ? '保存中...' : '保存设置' }}
+        <div class="ex-dlg-foot">
+          <button type="button" class="ex-btn" @click="showMcpModal = false">关闭</button>
+          <button
+            type="button"
+            class="ex-btn primary"
+            @click="copyText(mcpHttpSnippet, '已复制 HTTP 配置')"
+          >
+            <ExtremeIcon name="copy" :size="15" />
+            复制配置
           </button>
         </div>
       </div>
     </div>
 
-    <!-- 弹窗 4：入站远程桌面 60 秒逐次审批（M4） -->
-    <div v-if="currentIncomingRemote" class="ex-modal-mask">
-      <div class="ex-modal">
-        <div class="ex-modal-head">
-          <span class="ex-modal-title">🖥️ 远程桌面访问请求</span>
-          <span class="ex-pill warn">剩余 {{ currentIncomingRemote.expires_in }}s</span>
+    <!-- ==================== 弹层 8：主动组网额度 ==================== -->
+    <div v-if="showSettingsModal" class="ex-overlay" role="dialog" aria-modal="true" aria-label="主动组网额度">
+      <div class="ex-scrim" @click="showSettingsModal = false" />
+      <div class="ex-dialog ex-sm">
+        <div class="ex-grabber" />
+        <div class="ex-dlg-head">
+          <div class="ex-dlg-head-text">
+            <div class="ex-dlg-title">主动组网额度</div>
+            <div class="ex-dlg-sub">限制本账号最多主动连接多少个好友配置</div>
+          </div>
+          <button type="button" class="ex-btn icon ex-sm ex-dlg-close" aria-label="关闭" @click="showSettingsModal = false">
+            <ExtremeIcon name="x" :size="15" :stroke-width="2.4" />
+          </button>
         </div>
-        <div style="font-size: 14px; line-height: 1.6">
-          <strong>{{ currentIncomingRemote.source_user_name || '对方用户' }}</strong>
-          （{{ currentIncomingRemote.source_node_name }}）请求远程访问你的设备
-          <strong>{{ currentIncomingRemote.target_node_name }}</strong>。
+        <div class="ex-dlg-body">
+          <div class="ex-toggle-row" style="justify-content: space-between">
+            <div class="grow">
+              <div class="ex-toggle-title">上限</div>
+              <div class="ex-toggle-sub">
+                已用 {{ pairingSettings.outbound_used }} 个，最多可设 {{ pairingSettings.max_outbound_limit }}
+              </div>
+            </div>
+            <div class="ex-stepper-num">
+              <button
+                type="button"
+                class="ex-btn icon"
+                aria-label="减少"
+                :disabled="editOutboundLimit <= Math.max(0, pairingSettings.outbound_used)"
+                @click="editOutboundLimit = Math.max(pairingSettings.outbound_used, editOutboundLimit - 1)"
+              >
+                <ExtremeIcon name="minus" :size="16" :stroke-width="2.4" />
+              </button>
+              <span class="num ex-mono">{{ editOutboundLimit }}</span>
+              <button
+                type="button"
+                class="ex-btn icon"
+                aria-label="增加"
+                :disabled="editOutboundLimit >= pairingSettings.max_outbound_limit"
+                @click="editOutboundLimit = Math.min(pairingSettings.max_outbound_limit, editOutboundLimit + 1)"
+              >
+                <ExtremeIcon name="plus" :size="16" :stroke-width="2.4" />
+              </button>
+            </div>
+          </div>
+          <div class="ex-hint">接受别人的组网邀请不占用额度。上限不能低于已使用的数量。</div>
         </div>
-        <div v-if="currentIncomingRemote.message" class="ex-hint">
-          附言：“{{ currentIncomingRemote.message }}”
+        <div class="ex-dlg-foot">
+          <button type="button" class="ex-btn" @click="showSettingsModal = false">取消</button>
+          <button
+            type="button"
+            class="ex-btn primary"
+            :disabled="savingSettings"
+            @click="savePairingSettings"
+          >
+            {{ savingSettings ? '保存中…' : '保存' }}
+          </button>
         </div>
-        <div class="ex-hint">
-          仅允许对方通过加密组网（{{ currentIncomingRemote.protocol.toUpperCase() }}:{{ currentIncomingRemote.port }}）建立本次会话，你可随时在顶部横幅一键断开。
+      </div>
+    </div>
+
+    <!-- ==================== 弹层 9：入站远程桌面 60 秒审批 ==================== -->
+    <div v-if="currentIncomingRemote" class="ex-overlay" role="dialog" aria-modal="true" aria-label="远程桌面访问请求">
+      <div class="ex-scrim" />
+      <div class="ex-dialog ex-sm">
+        <div class="ex-grabber" />
+        <div class="ex-dlg-head">
+          <div class="ex-dlg-head-text">
+            <div class="ex-dlg-title">远程桌面访问请求</div>
+            <div class="ex-dlg-sub">剩余 {{ currentIncomingRemote.expires_in }} 秒</div>
+          </div>
         </div>
-        <div class="ex-row-between">
+        <div class="ex-dlg-body">
+          <div style="font-size: 14px; line-height: 1.6">
+            <b>{{ currentIncomingRemote.source_user_name || '对方用户' }}</b>（{{ currentIncomingRemote.source_node_name }}）请求远程访问你的配置
+            <b>{{ currentIncomingRemote.target_node_name }}</b>。
+          </div>
+          <div v-if="currentIncomingRemote.message" class="ex-req-msg">
+            {{ currentIncomingRemote.message }}
+          </div>
+          <div class="ex-hint">
+            仅允许对方通过加密组网（{{ currentIncomingRemote.protocol.toUpperCase() }}:{{ currentIncomingRemote.port }}）建立本次会话，你可随时在顶部横幅一键断开。
+          </div>
+        </div>
+        <div class="ex-dlg-foot">
           <button
             type="button"
             class="ex-btn danger"
@@ -849,85 +1594,175 @@
             :disabled="respondingRemoteId === currentIncomingRemote.session_id"
             @click="respondIncomingRemote(currentIncomingRemote, 'approve')"
           >
-            {{ respondingRemoteId === currentIncomingRemote.session_id ? '处理中...' : '同意本次访问' }}
+            {{ respondingRemoteId === currentIncomingRemote.session_id ? '处理中…' : '同意本次访问' }}
           </button>
         </div>
       </div>
     </div>
 
-    <!-- 弹窗 5：选择网络出口节点 -->
-    <div v-if="showExitModal" class="ex-modal-mask" @click.self="showExitModal = false">
-      <div class="ex-modal ex-exit-modal" role="dialog" aria-modal="true" aria-label="选择出口节点">
-        <div class="ex-modal-head">
-          <span class="ex-modal-title">选择出口节点</span>
-          <button type="button" class="ex-modal-close" @click="showExitModal = false">×</button>
-        </div>
-
-        <div class="ex-hint">
-          仅展示已授权的 Linux / OpenWrt 出口节点；选择后请点击卡片中的「应用出口与分流」生效。
-        </div>
-
-        <input
-          v-if="exitCandidates.length > 5"
-          v-model="exitSearchQuery"
-          type="text"
-          class="ex-input"
-          placeholder="搜索节点名称、VIP 或来源（自有 / 好友）..."
-        />
-
-        <div class="ex-exit-modal-list">
-          <div class="ex-exit-grid" role="radiogroup" aria-label="出口节点列表">
-            <button
-              v-if="!exitSearchQuery.trim()"
-              type="button"
-              class="ex-exit-card"
-              :class="{ selected: !selectedExitPeer }"
-              :aria-checked="!selectedExitPeer"
-              role="radio"
-              @click="selectExitPeer('')"
-            >
-              <div class="ex-exit-card-top">
-                <span class="ex-exit-dot direct" />
-                <span class="ex-exit-name">本机直连</span>
-                <span v-if="!selectedExitPeer" class="ex-exit-check">✓</span>
-              </div>
-              <div class="ex-exit-meta">不走出口节点</div>
-            </button>
-
-            <button
-              v-for="node in filteredExitCandidates"
-              :key="node.id"
-              type="button"
-              class="ex-exit-card"
-              :class="{ selected: selectedExitPeer === node.id, offline: !node.online }"
-              :aria-checked="selectedExitPeer === node.id"
-              role="radio"
-              @click="selectExitPeer(node.id)"
-            >
-              <div class="ex-exit-card-top">
-                <span class="ex-exit-dot" :class="node.online ? 'online' : 'offline'" />
-                <span class="ex-exit-name" :title="node.name">{{ node.name }}</span>
-                <span v-if="selectedExitPeer === node.id" class="ex-exit-check">✓</span>
-              </div>
-              <div class="ex-exit-meta">
-                <span class="ex-mono">{{ node.vip || '未分配 VIP' }}</span>
-                <span class="ex-exit-tag" :class="node.isFriend ? 'friend' : 'own'">
-                  {{ node.isFriend ? '好友' : '自有' }}
-                </span>
-              </div>
-            </button>
+    <div v-if="sharePicker" class="ex-overlay" role="dialog" aria-modal="true" aria-label="共享授权">
+      <div class="ex-scrim" @click="closeSharePicker" />
+      <div class="ex-dialog">
+        <div class="ex-dlg-head">
+          <div class="ex-dlg-head-text">
+            <div class="ex-dlg-title">{{ sharePicker === 'start' ? '开启共享' : '编辑共享授权' }}</div>
+            <div class="ex-dlg-sub">已选 {{ selectedShareIPs.length }} 台 · 仅允许勾选的组网 IP 访问</div>
           </div>
-
-          <div v-if="exitCandidates.length === 0" class="ex-hint" style="margin-top: 8px">
-            暂无其他已授权的 Linux / OpenWrt 出口节点
+          <button type="button" class="ex-btn icon ex-sm" aria-label="关闭" :disabled="togglingShare" @click="closeSharePicker"><ExtremeIcon name="x" :size="16" /></button>
+        </div>
+        <div class="ex-dlg-body">
+          <label class="ex-share-option"><input v-model="shareWritable" type="checkbox" :disabled="togglingShare" />允许写入和删除（默认只读）</label>
+          <div v-if="!pickerGroups.length" class="ex-empty-sub">暂无可授权设备，请先连接其他设备或添加好友。</div>
+          <div v-for="group in pickerGroups" :key="group.key">
+            <div class="ex-share-group">{{ group.owner }} · {{ group.items.length }}</div>
+            <label v-for="device in group.items" :key="device.ip" class="ex-share-option">
+              <input v-model="selectedShareIPs" type="checkbox" :value="device.ip" :disabled="togglingShare" />
+              <span class="ex-sdot" :class="device.online ? 's-online' : 's-offline'" :title="device.online ? '在线' : '离线'" />
+              <span class="ex-row-main">{{ device.name }}</span>
+              <span class="ex-mono">{{ device.ip }}</span>
+            </label>
           </div>
-          <div
-            v-else-if="exitSearchQuery.trim() && filteredExitCandidates.length === 0"
-            class="ex-hint"
-            style="margin-top: 8px"
+        </div>
+        <div class="ex-dlg-foot">
+          <button class="ex-btn ghost" type="button" :disabled="togglingShare" @click="closeSharePicker">取消</button>
+          <button class="ex-btn primary" type="button" :disabled="togglingShare || (sharePicker === 'start' && !selectedShareIPs.length)" @click="applyShareSelection">
+            {{ togglingShare ? '处理中…' : sharePicker === 'start' ? '开启共享' : shareConfig.running && !selectedShareIPs.length ? '保存并停止共享' : '保存' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 弹层 10：手机端配置选择器 ==================== -->
+    <div v-if="showConfigPicker" class="ex-overlay" role="dialog" aria-modal="true" aria-label="我的配置">
+      <div class="ex-scrim" @click="showConfigPicker = false" />
+      <div class="ex-dialog ex-sm">
+        <div class="ex-grabber" />
+        <div class="ex-dlg-head">
+          <div class="ex-dlg-head-text">
+            <div class="ex-dlg-title">我的配置</div>
+            <div class="ex-dlg-sub">{{ myConfigs.length }} 个配置</div>
+          </div>
+          <button type="button" class="ex-btn icon ex-sm ex-dlg-close" aria-label="关闭" @click="showConfigPicker = false">
+            <ExtremeIcon name="x" :size="15" :stroke-width="2.4" />
+          </button>
+        </div>
+        <div class="ex-dlg-body" style="padding-top: 4px; gap: 2px">
+          <button
+            v-for="cfg in myConfigs"
+            :key="cfg.id"
+            type="button"
+            class="ex-nav-item"
+            :class="{ on: selectedConfig?.id === cfg.id }"
+            @click="selectConfigFromPicker(cfg.id)"
           >
-            未找到匹配的出口节点
+            <span class="ex-glyph" :class="`k-${configGlyphKind(cfg)}`">
+              <ExtremeIcon :name="configGlyphKind(cfg)" :size="18" />
+            </span>
+            <span class="ex-nav-text">
+              <span class="ex-nav-title">
+                <span>{{ cfg.name }}</span>
+                <span v-if="cfg.isLocal" class="ex-tag accent">本机</span>
+              </span>
+              <span class="ex-nav-sub">
+                <span class="ex-mono">{{ cfg.vip || '等待分配 IP' }}</span>
+                <template v-if="!isConfigBound(cfg)"> · {{ waitingExit === cfg.id ? '等待安装' : '未绑定设备' }}</template>
+              </span>
+            </span>
+            <span class="ex-sdot" :class="`s-${configStatusKey(cfg)}`" />
+          </button>
+        </div>
+        <div class="ex-dlg-foot">
+          <button
+            type="button"
+            class="ex-btn tonal"
+            :disabled="previewOnly"
+            @click="showConfigPicker = false; openAddConfigModal()"
+          >
+            <ExtremeIcon name="plus" :size="16" :stroke-width="2.2" />
+            添加配置
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 弹层 11：账户菜单 ==================== -->
+    <div v-if="showAccountMenu" class="ex-overlay is-menu" role="menu" aria-label="账户菜单">
+      <div class="ex-scrim" @click="showAccountMenu = false" />
+      <div class="ex-dialog">
+        <div class="ex-grabber" />
+        <div class="ex-menu-user">
+          <span class="ex-avatar" :style="avatarStyle(accountDisplayName, 38)">
+            {{ avatarInitial(accountDisplayName) }}
+          </span>
+          <div style="min-width: 0">
+            <div style="font-weight: 650">{{ accountDisplayName }}</div>
+            <div class="ex-hint" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
+              {{ accountSubtext }}
+            </div>
           </div>
+        </div>
+
+        <div class="ex-menu-list">
+          <button
+            type="button"
+            class="ex-menu-item"
+            role="menuitem"
+            @click="showAccountMenu = false; showSettingsModal = true"
+          >
+            <ExtremeIcon name="sliders" :size="17" />
+            <span>主动组网额度</span>
+            <span class="ex-menu-meta">
+              {{ pairingSettings.outbound_used }}/{{ pairingSettings.outbound_limit }}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            class="ex-menu-item"
+            role="menuitem"
+            @click="showAccountMenu = false; openMcpModal()"
+          >
+            <ExtremeIcon name="terminal" :size="17" />
+            <span>Agent 接入</span>
+            <span class="ex-menu-meta">
+              {{ mcpToolsCount !== null ? `${mcpToolsCount} 工具` : 'MCP / CLI' }}
+            </span>
+          </button>
+
+          <UpdateEntry v-if="isLocalMode()" />
+
+          <button
+            type="button"
+            class="ex-menu-item"
+            role="menuitem"
+            @click="showAccountMenu = false; goConsole()"
+          >
+            <ExtremeIcon name="swap" :size="17" />
+            <span>切换到专家模式</span>
+          </button>
+
+          <div class="ex-menu-gap" />
+
+          <button
+            v-if="isLoggedIn"
+            type="button"
+            class="ex-menu-item danger"
+            role="menuitem"
+            @click="showAccountMenu = false; switchAccount()"
+          >
+            <ExtremeIcon name="logout" :size="17" />
+            <span>退出登录</span>
+          </button>
+          <button
+            v-else
+            type="button"
+            class="ex-menu-item"
+            role="menuitem"
+            @click="showAccountMenu = false; goCloudLogin()"
+          >
+            <ExtremeIcon name="logout" :size="17" />
+            <span>登录云端账号</span>
+          </button>
         </div>
       </div>
     </div>
@@ -935,17 +1770,22 @@
 </template>
 
 <script setup lang="ts">
-import { notifyError } from 'src/composables/useNotify'
-import { errorMessage as displayError, feedback } from 'src/utils/feedback'
-import UpdateEntry from '../../components/mynet/UpdateEntry.vue'
-import { isLocalMode } from '../../config/localMode'
-
-import { createTunnelControl } from './tunnelControl'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import LocalOnboardingPage from '../local/LocalOnboardingPage.vue'
 import { useQuasar } from 'quasar'
+import { notifyError } from 'src/composables/useNotify'
+import { accountLabelFor, errorMessage as displayError, feedback } from 'src/utils/feedback'
+import UpdateEntry from '../../components/mynet/UpdateEntry.vue'
+import { availableExits, initialExit, validateAcceleration, accelerationDraft, machineBound, canBind, createdDevice, isOwned, mergeAcceleration } from './liteConfig'
+import { bindAndConnect } from '../../services/local/deviceBinding'
+import LocalOnboardingPage from '../local/LocalOnboardingPage.vue'
+import ExtremeIcon, { type ExtremeIconName } from './ExtremeIcon.vue'
+import { isLocalMode } from '../../config/localMode'
+import { shareGroups, friendPage, type FriendFilter } from './shareDevices'
+import { createTunnelControl } from './tunnelControl'
 import { nodeService } from '../../services/node/nodeService'
+import { socialService } from '../../services/social/socialService'
+import { isTauriDesktopRuntime } from '../../services/ai/trustedExecution'
 import { routesService } from '../../services/route/routesService'
 import { enrollUtcEndpoint } from '../../utils/utcEnrollment'
 import { utcService } from '../../services/utc/utcService'
@@ -960,49 +1800,80 @@ import {
 import { localApi, localGatewayApi, localHttp } from '../../services/local/localApi'
 import { tokenManager } from '../../utils/tokenManager'
 import { useAuthStore } from '../../stores/auth'
+import { runtimeInterval } from '../../stores/localRead'
 import { useExperienceStore } from '../../stores/experience'
 import { resolveOnboardingState } from '../../utils/onboardingState'
+import { useAssistantDrawer } from '../../services/ai/assistantSessionController'
+import { buildClaimQrPayload, renderQrDataUri } from '../../utils/qrCode'
 import {
   SERVICE_PACKS,
+  TARGET_PLATFORMS,
+  buildAgentPrompt,
   buildDesktopAddress,
   buildMcpHttpSnippet,
-  buildMcpStdioSnippet,
+  buildPairingQrPayload,
   buildShareAddress,
-  deviceEmoji,
   formatCountdown,
   formatPairingCode,
+  hashHue,
   isLinuxOrRouter,
+  manualStepsFor,
+  osKind,
   type ExtremeDevice,
+  type TargetPlatformId,
 } from './extremePresets'
-import './extreme.css'
 
 const $q = useQuasar()
 const router = useRouter()
 const authStore = useAuthStore()
 const experienceStore = useExperienceStore()
+const showLocalAi = useAssistantDrawer('byo')
 
+const mainScrollEl = ref<HTMLElement | null>(null)
 const loading = ref(false)
 const hasProbed = ref(false)
+const detailsLoading = ref(false)
+const refreshingLocal = ref(false)
+let disposed = false
 const cloudAuthMissing = ref(false)
 const devices = ref<ExtremeDevice[]>([])
 const deviceStatusMap = ref<Record<string, 'online' | 'waiting' | 'offline'>>({})
 const selectedId = ref('')
 const localNodeId = ref('')
+const localMachineId = ref('')
 const localDriver = ref('')
 const tunnel = createTunnelControl(localGatewayApi, () => localNodeId.value)
 const { phase, button, action, busy, error: tunnelError } = tunnel
 let tunnelTimer: ReturnType<typeof setInterval> | undefined
 
-// Modals
-const showPairModal = ref(false)
+// 弹层与菜单状态
+const showAddConfigModal = ref(false)
+const showFriendPairModal = ref(false)
+const showAccelModal = ref(false)
 const showMcpModal = ref(false)
 const showSettingsModal = ref(false)
-const showExitModal = ref(false)
-const exitSearchQuery = ref('')
+const showAccountMenu = ref(false)
+const showConfigPicker = ref(false)
 
-// M3 Local & Peer Share state
-const DEFAULT_SHARE_PATH = '~/MyNetShare'
-const SHARED_WITH_ME_PAGE_SIZE = 3
+// 添加配置（2 步）
+const addConfigName = ref('')
+const addCreatedConfig = ref<{ id: string; name: string; vip: string } | null>(null)
+const addClaimToken = ref('')
+const addTargetPlatform = ref<TargetPlatformId>('macos')
+const addIsFresh = ref(true)
+const creatingConfig = ref(false)
+const issuingClaimToken = ref(false)
+
+// 更换设备 & 切换本机配置 & 危险确认
+const replaceTargetConfig = ref<ExtremeDevice | null>(null)
+const switchLocalTarget = ref<ExtremeDevice | null>(null)
+const bindingLocal = ref(false)
+const dangerDialog = ref<{ title: string; desc: string; btnText: string; run: () => Promise<void> } | null>(null)
+const dangerBusy = ref(false)
+
+// 共享文件夹状态
+const DEFAULT_SHARE_PATH = '~/Documents/MyNet/Share'
+const SHARED_WITH_ME_PAGE_SIZE = 4
 const shareTab = ref<'mine' | 'sharedWithMe'>('mine')
 const sharedWithMePage = ref(1)
 const availablePeerShares = ref<AvailablePeerShare[]>([])
@@ -1015,13 +1886,20 @@ const shareConfig = ref<LocalShareConfig>({
   running: false,
 })
 const sharePathInput = ref(DEFAULT_SHARE_PATH)
-const shareAllowFriends = ref(true)
+const shareWritable = ref(false)
+const selectedShareIPs = ref<string[]>([])
+const sharePicker = ref<'start' | 'edit' | null>(null)
+const friendFilter = ref<FriendFilter>('all')
+const friendPageNo = ref(1)
+const friendFilters = [{ id: 'all', label: '全部' }, { id: 'online', label: '在线' }, { id: 'offline', label: '离线' }] as const
+const editingSharePath = ref(false)
+const openingShareDir = ref(false)
 const savingShareConfig = ref(false)
 const togglingShare = ref(false)
 const openingShare = ref(false)
 const openingSharePeerId = ref('')
 
-// M4 Remote Desktop state
+// 远程桌面状态
 const requestingRemote = ref(false)
 const outgoingRemoteSession = ref<RemoteDesktopSession | null>(null)
 const outgoingRemoteCountdown = ref(0)
@@ -1031,26 +1909,38 @@ const incomingRemoteActive = ref<RemoteDesktopSession[]>([])
 const respondingRemoteId = ref('')
 const endingRemoteId = ref('')
 
-// Exit & DNS split routing state
+// AI 模型加速 & 出口分流状态
 const selectedExitPeer = ref('')
-const lastAppliedExitPeer = ref('')
 const selectedExitLabel = ref('')
-const dnsSources = ref<string[]>(['peer', 'clean_public'])
-const selectedPackIds = ref<string[]>([])
-const customDomainsText = ref('')
-const accelRuntimeActive = ref(false)
-const accelStatusText = ref('未开启')
+const addingExit = ref(false)
+const accelMore = ref(false)
+const waitingExit = ref('')
+const waitingPlatform = ref<TargetPlatformId>('linux')
+const bindingPlatforms = computed(() => addingExit.value
+  ? TARGET_PLATFORMS.filter(p => p.id === 'linux' || p.id === 'openwrt')
+  : TARGET_PLATFORMS)
 const applyingExit = ref(false)
 const unlinking = ref(false)
 
-// UTC state
+// UTC 加密通道状态
+const utcAvailable = ref(false)
 const utcEnabled = ref(false)
 const utcConfigured = ref(false)
 const utcRefsReady = ref(false)
 const utcRunning = ref(false)
 const togglingUtc = ref(false)
 
-// Pairing state
+// 加速弹层草稿态
+const accelDraft = ref({
+  enabled: false,
+  exitPeer: '',
+  packIds: ['ai'] as string[],
+  customDomainsText: '',
+  utcEnabled: false,
+})
+
+// 好友配对状态
+const pairTab = ref<'join' | 'invite' | 'requests'>('join')
 const pairingCode = ref('')
 const codeCountdown = ref(0)
 const generatingCode = ref(false)
@@ -1067,65 +1957,63 @@ const pairingSettings = ref<PairingSettings>({
 const editOutboundLimit = ref(5)
 const savingSettings = ref(false)
 
-// MCP probe state
+// MCP 探测状态
 const probingMcp = ref(false)
 const mcpToolsCount = ref<number | null>(null)
 const mcpHttpSnippet = buildMcpHttpSnippet(8096)
-const mcpStdioSnippet = buildMcpStdioSnippet()
 
 let countdownTimer: ReturnType<typeof setInterval> | null = null
 let incomingRemoteTimer: ReturnType<typeof setInterval> | null = null
 let outgoingRemotePollTimer: ReturnType<typeof setInterval> | null = null
 let outgoingRemoteTickTimer: ReturnType<typeof setInterval> | null = null
 
-const currentIncomingRemote = computed(() => incomingRemotePending.value[0] || null)
-const activeOutgoingForSelected = computed(() => {
-  const s = outgoingRemoteSession.value
-  if (!s || !selectedDevice.value) return null
-  if (s.target_node_id !== selectedDevice.value.id) return null
-  if (s.status !== 'pending' && s.status !== 'approved') return null
-  return s
+// 账户展示信息
+const isLoggedIn = computed(() => Boolean(authStore.isAuthenticated && authStore.user))
+const accountDisplayName = computed(() => {
+  if (!isLoggedIn.value) return '本机模式'
+  const u = authStore.user
+  const raw = u?.name || accountLabelFor(u, true)
+  return raw || 'MyNet 用户'
+})
+const accountSubtext = computed(() => {
+  if (!isLoggedIn.value) return '未登录云端账号'
+  return authStore.user?.email || '已登录云端'
 })
 
-const sortedDevices = computed(() => {
+// 自有配置列表（左栏）与好友配置列表（好友分区）
+const myConfigs = computed(() => {
   const rank = (d: ExtremeDevice) => {
     if (d.isLocal) return 0
-    const st = deviceStatusMap.value[d.id]
-    if (st === 'online' || d.online) return 1
+    const st = configStatusKey(d)
+    if (st === 'online') return 1
     if (st === 'waiting') return 2
-    return 3
+    if (st === 'offline') return 3
+    return 4
   }
-  return [...devices.value].sort((a, b) => rank(a) - rank(b))
+  return devices.value.filter(isOwned).sort((a, b) => rank(a) - rank(b))
 })
 
-const sharedWithMePeers = computed<ExtremeDevice[]>(() => {
-  return availablePeerShares.value.map((item) => ({
-    id: item.node_id,
-    name: item.node_name || `节点 ${item.node_id}`,
-    vip: item.vip || '',
-    os: formatPlatform(item.os || ''),
-    online: Boolean(item.online),
-    isLocal: false,
-    isFriend: Boolean(item.is_friend),
-    isExitCandidate: false,
-    ...(item.owner_name ? { ownerName: item.owner_name } : {}),
-    ...(item.share_name ? { shareName: item.share_name } : {}),
-  }))
+const unverifiedPeers = computed(() => devices.value.filter(d => d.unverified))
+const friendConfigs = computed(() => {
+  const rank = (d: ExtremeDevice) => (configStatusKey(d) === 'online' ? 0 : 1)
+  return devices.value.filter((d) => d.isFriend).sort((a, b) => rank(a) - rank(b))
 })
-const sharedWithMeTotalPages = computed(() =>
-  Math.max(1, Math.ceil(sharedWithMePeers.value.length / SHARED_WITH_ME_PAGE_SIZE))
+
+const localDevice = computed(() => myConfigs.value.find((d) => d.isLocal) || null)
+
+const selectedConfig = computed(
+  () => myConfigs.value.find((d) => d.id === selectedId.value) || localDevice.value || null,
 )
-const pagedSharedWithMePeers = computed(() => {
-  const safePage = Math.min(Math.max(1, sharedWithMePage.value), sharedWithMeTotalPages.value)
-  const start = (safePage - 1) * SHARED_WITH_ME_PAGE_SIZE
-  return sharedWithMePeers.value.slice(start, start + SHARED_WITH_ME_PAGE_SIZE)
+
+const displayedFriends = computed(() => {
+  if (!selectedConfig.value) return []
+  return selectedConfig.value.isLocal ? friendConfigs.value : []
 })
-watch(sharedWithMeTotalPages, (total) => {
-  if (sharedWithMePage.value > total) sharedWithMePage.value = total
-})
-const localDevice = computed(
-  () => sortedDevices.value.find((d) => d.isLocal) || null
-)
+
+const friendView = computed(() => friendPage(displayedFriends.value, friendFilter.value, friendPageNo.value, d => configStatusKey(d) === 'online'))
+watch(() => friendView.value.pages, pages => { friendPageNo.value = Math.min(friendPageNo.value, pages) })
+const pickerGroups = computed(() => shareGroups([...myConfigs.value, ...friendConfigs.value], localDevice.value?.vip || '', shareConfig.value.allowed_ips || []))
+
 const onboardingResolution = computed(() =>
   resolveOnboardingState({
     isLocalMode: isLocalMode(),
@@ -1135,90 +2023,214 @@ const onboardingResolution = computed(() =>
     authAuthenticated: authStore.isAuthenticated,
     localNodeId: localNodeId.value,
     hasConfirmedLocalDevice: Boolean(localDevice.value),
-    localDeviceOnline: Boolean(localDevice.value?.online)
-  })
+    localDeviceOnline: Boolean(localDevice.value?.online),
+  }),
 )
+const initializing = computed(() => !hasProbed.value || onboardingResolution.value.needsLogin)
 const daemonUnavailable = computed(() => hasProbed.value && onboardingResolution.value.daemonUnavailable)
+const previewOnly = ref(false)
 const needsOnboarding = computed(
-  () => hasProbed.value && onboardingResolution.value.needsOnboarding && !onboardingResolution.value.needsLogin
-)
-const selectedDevice = computed(
-  () => devices.value.find((d) => d.id === selectedId.value) || localDevice.value
+  () => hasProbed.value && onboardingResolution.value.needsOnboarding && !onboardingResolution.value.needsLogin,
 )
 
-const exitCandidates = computed(() => {
-  const cands = devices.value.filter((d) => !d.isLocal && d.isExitCandidate)
-  // 若本机已配置了一个出口（例如未登录云端时从 localapi 读到），兜底展示在下拉框中，避免显示空白
-  if (selectedExitPeer.value && !cands.some((c) => c.id === selectedExitPeer.value)) {
-    const matched = devices.value.find((d) => d.id === selectedExitPeer.value)
-    if (matched) {
-      return [matched, ...cands]
-    }
-    return [
-      {
-        id: selectedExitPeer.value,
-        name: selectedExitLabel.value || `出口节点 ${selectedExitPeer.value}`,
-        vip: '',
-        os: 'linux',
-        online: true,
-        isLocal: false,
-        isFriend: false,
-        isExitCandidate: true,
-      },
-      ...cands,
-    ]
-  }
-  return cands
+const sharedWithMePeers = computed<ExtremeDevice[]>(() => {
+  return availablePeerShares.value.map((item) => ({
+    id: item.node_id,
+    name: item.node_name || `配置 ${item.node_id}`,
+    vip: item.vip || '',
+    os: formatPlatform(item.os || ''),
+    online: Boolean(item.online),
+    bound: true,
+    isLocal: false,
+    isFriend: Boolean(item.is_friend),
+    isExitCandidate: false,
+    shareRunning: true,
+    ...(item.owner_name ? { ownerName: item.owner_name } : {}),
+    ...(item.share_name ? { shareName: item.share_name } : {}),
+  }))
+})
+const sharedWithMeTotalPages = computed(() =>
+  Math.max(1, Math.ceil(sharedWithMePeers.value.length / SHARED_WITH_ME_PAGE_SIZE)),
+)
+const pagedSharedWithMePeers = computed(() => {
+  const safePage = Math.min(Math.max(1, sharedWithMePage.value), sharedWithMeTotalPages.value)
+  const start = (safePage - 1) * SHARED_WITH_ME_PAGE_SIZE
+  return sharedWithMePeers.value.slice(start, start + SHARED_WITH_ME_PAGE_SIZE)
+})
+watch(sharedWithMeTotalPages, (total) => {
+  if (sharedWithMePage.value > total) sharedWithMePage.value = total
 })
 
-const selectedExitNode = computed(() => {
-  if (!selectedExitPeer.value) return null
-  return exitCandidates.value.find((c) => c.id === selectedExitPeer.value) || null
-})
+const exitCandidates = computed(() => availableExits(devices.value, waitingExit.value))
+const pick = computed(() => exitCandidates.value.find(d => d.id === accelDraft.value.exitPeer))
+const canEditAccel = computed(() => !previewOnly.value && !!selectedConfig.value?.isLocal && !!experienceStore.acceleration)
+const accelOn = computed(() => canEditAccel.value && !!experienceStore.acceleration?.enabled)
+const cardExit = computed(() => exitCandidates.value.find(d =>
+  d.id === (accelOn.value ? selectedExitPeer.value : waitingExit.value)))
 
-const filteredExitCandidates = computed(() => {
-  const q = exitSearchQuery.value.trim().toLowerCase()
-  if (!q) return exitCandidates.value
-  return exitCandidates.value.filter(
-    (node) =>
-      node.name.toLowerCase().includes(q) ||
-      (node.vip && node.vip.toLowerCase().includes(q)) ||
-      (node.isFriend ? '好友' : '自有').includes(q)
-  )
-})
-
-function openExitModal() {
-  exitSearchQuery.value = ''
-  showExitModal.value = true
+function exitDescription(d: ExtremeDevice) {
+  const state = !isConfigBound(d) && waitingExit.value === d.id ? '待安装' : configStatusLabel(d)
+  return [d.isFriend ? '好友' : '自有', d.os, state].filter(Boolean).join(' · ')
 }
 
-function selectExitPeer(peerId: string) {
-  selectedExitPeer.value = peerId
-  showExitModal.value = false
-  exitSearchQuery.value = ''
-}
+const accelSummary = computed(() => {
+  if (!selectedConfig.value?.isLocal) return '请在这台设备上管理加速'
+  const acc = experienceStore.acceleration
+  if (!acc) return '暂时无法读取加速设置'
+  const ex = cardExit.value
+  if (!acc.enabled) return !ex ? '未开启' : '未开启 · 加速出口' +
+    (ex.online ? '已就绪' : isConfigBound(ex) ? '离线' : '待安装')
+  if (!ex || !isConfigBound(ex)) return '出口不可用，请重新选择'
+  if (!ex.online) return '出口离线，加速未生效'
+  if (configStatusKey(selectedConfig.value) !== 'online') return '设备离线，上线后生效'
+  if (!acc.runtime?.active) return acc.message || '已开启，等待生效'
+  const draft = accelerationDraft(acc, utcEnabled.value)
+  const names = SERVICE_PACKS.filter(p => draft.packIds.includes(p.id)).map(p => p.label)
+  if (draft.customDomainsText) names.push(draft.customDomainsText.split('\n').length + ' 个自定义域名')
+  return names.length ? '正在加速：' + names.join('、') : '正在加速'
+})
 
 const shareAddress = computed(() => {
-  const dev = selectedDevice.value
+  const dev = selectedConfig.value
   const name = dev?.isLocal ? shareConfig.value.share_name : dev?.shareName
   return buildShareAddress(dev?.vip || '', name)
 })
-const desktopAddress = computed(() => buildDesktopAddress(selectedDevice.value?.vip || ''))
 
-const mergedDomains = computed(() => {
-  const set = new Set<string>()
-  for (const pack of SERVICE_PACKS) {
-    if (selectedPackIds.value.includes(pack.id)) {
-      for (const d of pack.domains) set.add(d)
-    }
-  }
-  const extra = customDomainsText.value
-    .split(/[\n,;\s]+/)
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean)
-  for (const d of extra) set.add(d)
-  return Array.from(set)
+const desktopAddress = computed(() => buildDesktopAddress(selectedConfig.value?.vip || ''))
+
+const currentIncomingRemote = computed(() => incomingRemotePending.value[0] || null)
+const activeOutgoingForSelected = computed(() => {
+  const s = outgoingRemoteSession.value
+  if (!s || !selectedConfig.value) return null
+  if (s.target_node_id !== selectedConfig.value.id) return null
+  if (s.status !== 'pending' && s.status !== 'approved') return null
+  return s
 })
+
+const localTunnelButtonText = computed(() => {
+  if (busy.value) return button.value
+  if (action.value === 'stop') return '断开连接'
+  if (action.value === 'start') return phase.value === 'failed' ? '重新连接' : '连接'
+  return '暂不可用'
+})
+
+const quotaUsagePercent = computed(() => {
+  const lim = pairingSettings.value.outbound_limit
+  if (!lim) return 100
+  return Math.min(100, Math.round((pairingSettings.value.outbound_used / lim) * 100))
+})
+
+const claimQrDataUri = computed(() => {
+  if (!addCreatedConfig.value || !addClaimToken.value) return ''
+  try {
+    const payload = buildClaimQrPayload('gw.mynet.club', addClaimToken.value, addCreatedConfig.value.id)
+    return renderQrDataUri(payload, { size: 112, margin: 2 })
+  } catch {
+    return ''
+  }
+})
+
+const pairingQrDataUri = computed(() => {
+  if (!pairingCode.value) return ''
+  try {
+    return renderQrDataUri(buildPairingQrPayload(pairingCode.value), { size: 148, margin: 2 })
+  } catch {
+    return ''
+  }
+})
+
+const currentAgentPrompt = computed(() =>
+  buildAgentPrompt(
+    addCreatedConfig.value,
+    addClaimToken.value || '正在生成令牌…',
+    addTargetPlatform.value,
+  ),
+)
+
+const desktopInstalled = computed(() => isTauriDesktopRuntime() && (
+  (addTargetPlatform.value === 'macos' && /Macintosh|Mac OS X/.test(navigator.userAgent)) ||
+  (addTargetPlatform.value === 'windows' && /Windows/.test(navigator.userAgent))
+))
+const currentManualSteps = computed(() =>
+  manualStepsFor(
+    addTargetPlatform.value,
+    addClaimToken.value || '<claim-token>',
+    authStore.user?.email,
+  ),
+)
+
+// 右栏与中屏快捷玩法配置
+const playItems = computed(() => [
+  {
+    id: 'add-config',
+    kind: 'devices' as ExtremeIconName,
+    short: '添加设备',
+    title: '和另一台设备组网',
+    sub: '绑定 Windows、macOS、手机、Linux 或 OpenWrt',
+    badge: 0,
+    onClick: () => openAddConfigModal(),
+  },
+  {
+    id: 'friend-pair',
+    kind: 'users' as ExtremeIconName,
+    short: '好友组网',
+    title: '和好友组网',
+    sub: '配对码或扫码，5 分钟内直连',
+    badge: incomingRequests.value.length,
+    onClick: () => openFriendPairModal(incomingRequests.value.length > 0 ? 'requests' : 'join'),
+  },
+
+])
+
+// ======================== 视觉与状态辅助函数 ========================
+function isConfigBound(dev: ExtremeDevice): boolean {
+  if (dev.isLocal || dev.isFriend) return true
+  if (dev.bound !== undefined) return dev.bound
+  return Boolean(dev.online || dev.os || dev.deviceName)
+}
+
+function configGlyphKind(dev: ExtremeDevice): ExtremeIconName {
+  return osKind(dev.os, isConfigBound(dev))
+}
+
+function configStatusKey(dev: ExtremeDevice): 'online' | 'waiting' | 'offline' | 'unbound' {
+  if (!isConfigBound(dev)) return 'unbound'
+  if (dev.isLocal && isLocalMode()) {
+    if (phase.value === 'running') return 'online'
+    if (phase.value === 'stopped' || phase.value === 'failed') return 'offline'
+    return 'waiting'
+  }
+  if (dev.isLocal) return dev.online ? 'online' : 'offline'
+  const st = deviceStatusMap.value[dev.id]
+  if (st) return st
+  return dev.online ? 'online' : 'offline'
+}
+
+function configStatusLabel(dev: ExtremeDevice): string {
+  const key = configStatusKey(dev)
+  if (key === 'unbound') return dev.id === waitingExit.value ? '等待安装' : '未绑定'
+  if (dev.isLocal && isLocalMode()) return tunnel.label.value
+  if (key === 'online') return '在线'
+  if (key === 'waiting') return '待连接'
+  return '离线'
+}
+
+function heroEyebrow(dev: ExtremeDevice): string {
+  if (dev.isLocal) return '本机正在使用'
+  return isConfigBound(dev) ? '我的配置' : dev.id === waitingExit.value ? '加速出口' : '未绑定的配置'
+}
+
+function avatarStyle(name: string, size = 34): Record<string, string> {
+  return {
+    '--h': String(hashHue(name || '?')),
+    '--s': `${size}px`,
+    fontSize: `${Math.round(size * 0.42)}px`,
+  }
+}
+
+function avatarInitial(name: string): string {
+  return (name || '?').trim().slice(0, 1).toUpperCase()
+}
 
 function notify(message: string, type: 'positive' | 'negative' | 'info' = 'info') {
   if (type === 'negative') return notifyError(message)
@@ -1234,20 +2246,41 @@ async function copyText(text: string, okMsg: string) {
   }
 }
 
+function openAssistant() {
+  showLocalAi.value = true
+}
+
 function goCloudLogin() {
   router.push('/auth/login?redirect=/lite')
 }
 
-function selectDevice(id: string) {
-  selectedId.value = id
+async function switchAccount() {
+  try {
+    await authStore.logout()
+  } catch {
+    /* ignore */
+  }
+  router.push('/auth/login?redirect=/lite')
 }
 
-function togglePack(packId: string) {
-  if (selectedPackIds.value.includes(packId)) {
-    selectedPackIds.value = selectedPackIds.value.filter((id) => id !== packId)
-  } else {
-    selectedPackIds.value = [...selectedPackIds.value, packId]
+function goConsole() {
+  try {
+    localStorage.setItem('mynet_ui_mode', 'pro')
+  } catch {
+    /* ignore */
   }
+  router.push(isLocalMode() ? '/local/home' : '/cloud/dashboard')
+}
+
+function selectConfig(id: string) {
+  selectedId.value = id
+  editingSharePath.value = false
+  if (mainScrollEl.value) mainScrollEl.value.scrollTop = 0
+}
+
+function selectConfigFromPicker(id: string) {
+  showConfigPicker.value = false
+  selectConfig(id)
 }
 
 function startCountdown(seconds: number) {
@@ -1268,6 +2301,7 @@ function startCountdown(seconds: number) {
 }
 
 function resolveCloudStatusState(item: Record<string, unknown>): 'online' | 'waiting' | 'offline' {
+  if (typeof item.recently_online === 'boolean' && Number(item.node_status) === 2) return item.recently_online ? 'online' : 'offline'
   const ns = item.node_status ?? item.status
   if (ns === 2 || ns === '2' || ns === 'online' || item.is_online === true || item.online === true) {
     return 'online'
@@ -1276,25 +2310,6 @@ function resolveCloudStatusState(item: Record<string, unknown>): 'online' | 'wai
     return 'waiting'
   }
   return 'offline'
-}
-
-function deviceDotClass(dev: ExtremeDevice): string {
-  if (dev.isLocal && isLocalMode()) {
-    if (phase.value === 'running') return 'online'
-    return phase.value === 'stopped' || phase.value === 'failed' ? 'offline' : 'waiting'
-  }
-  if (dev.isLocal) return dev.online ? 'online' : 'offline'
-  const st = deviceStatusMap.value[dev.id]
-  if (st) return st
-  return dev.online ? 'online' : 'offline'
-}
-
-function deviceStatusText(dev: ExtremeDevice): string {
-  if (dev.isLocal && isLocalMode()) return tunnel.label.value
-  const st = deviceDotClass(dev)
-  if (st === 'online') return '在线'
-  if (st === 'waiting') return '待连接'
-  return '离线'
 }
 
 function formatOverlayIp(raw: unknown): string {
@@ -1312,11 +2327,11 @@ function formatOverlayIp(raw: unknown): string {
 
 function isExitCapableNode(item: Record<string, unknown>, os: string): boolean {
   const nodeType = Number(item.node_type ?? 0)
-  // 后端 Node::NODE_TYPE_GATEWAY (4) | Node::NODE_TYPE_PROXY (64)
+  if (os) return isLinuxOrRouter(os)
   if (Number.isFinite(nodeType) && (nodeType & (4 | 64)) !== 0) {
     return true
   }
-  return isLinuxOrRouter(os)
+  return false
 }
 
 function formatPlatform(raw: string): string {
@@ -1324,24 +2339,21 @@ function formatPlatform(raw: string): string {
   if (s.includes('darwin') || s.includes('mac')) return 'macOS'
   if (s.includes('win')) return 'Windows'
   if (s.includes('openwrt')) return 'OpenWrt'
+  if (s.includes('ios') || s.includes('iphone')) return 'iOS'
+  if (s.includes('android')) return 'Android'
   if (s.includes('linux')) return 'Linux'
   return raw
 }
 
-/**
- * 第一层：无条件从本机 localapi 组装本机节点与已组网对端，
- * 确保即使未登录云端 JWT，本机节点、VIP、在线态与当前出口也 100% 真实可见。
- */
+// ======================== 数据加载（本地层 + 云端层） ========================
 async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
   const map = new Map<string, ExtremeDevice>()
-
-  const [nodeStatusRes, identityRes, capRes, accRes, utcRes, shareRes] = await Promise.allSettled([
-    localGatewayApi.getNodeStatus(),
-    localHttp.get('/config/identity'),
-    localApi.getCapabilities(),
-    localApi.getAccelerationStatus(),
-    localApi.getUtcStatus(),
-    peerSessionService.getLocalShareConfig(),
+  const local = isLocalMode()
+  const [nodeStatusRes, identityRes, capRes, accRes] = await Promise.allSettled([
+    local ? experienceStore.nodeStatus : localGatewayApi.getNodeStatus(),
+    local ? { data: { data: experienceStore.identityInfo } } : localHttp.get('/config/identity'),
+    local ? experienceStore.capabilities : localApi.getCapabilities(),
+    local ? experienceStore.acceleration : localApi.getAccelerationStatus(),
   ])
 
   let identityName = ''
@@ -1354,51 +2366,56 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
   }
 
   let localPlatform = ''
-  if (capRes.status === 'fulfilled') {
+  if (capRes.status === 'fulfilled' && capRes.value) {
     localPlatform = formatPlatform(capRes.value.platform || '')
   }
 
   tunnel.sync(nodeStatusRes.status === 'fulfilled' ? nodeStatusRes.value : undefined)
   if (nodeStatusRes.status === 'fulfilled') {
     const ns = nodeStatusRes.value
+    localMachineId.value = ns.machine_id || ''
     const id = String(ns.node_id || localNodeId.value || '')
     if (id) localNodeId.value = id
     localDriver.value = ns.driver === 'wireguard' ? 'WireGuard' : ns.driver ? 'OpenGNB' : ''
     const online = ns.state === 'RUNNING' || ns.tun_up === true || ns.process_up === true
     if (id || ns.overlay_ip) {
-      const devId = id || 'local-node'
+      const devId = id || 'local-config'
       map.set(devId, {
         id: devId,
-        name: identityName || `本机节点 ${id ? id.slice(-4) : ''}`.trim(),
+        name: identityName || `本机配置 ${id ? id.slice(-4) : ''}`.trim(),
         vip: String(ns.overlay_ip || ''),
         os: localPlatform || '本机',
         online,
+        bound: true,
         isLocal: true,
         isFriend: false,
         isExitCandidate: isLinuxOrRouter(localPlatform),
       })
     }
 
-    // 同步本机已知对端（先读名字缓存）
     const peers = (ns.peers || []).filter((p) => !p.is_self && p.node_id)
     if (peers.length > 0) {
       let peerNames: Record<string, string> = {}
       try {
-        const res = await localApi.getNodeNames(peers.map((p) => String(p.node_id)))
+        const res = local
+          ? { names: experienceStore.nodeNames }
+          : await localApi.getNodeNames(peers.map((p) => String(p.node_id)))
         peerNames = res.names || {}
       } catch {
-        /* 无缓存时回退 peer.node_name / node_id */
+        /* 忽略缓存缺失 */
       }
       for (const p of peers) {
         const pid = String(p.node_id)
         if (!pid || map.has(pid)) continue
-        const pName = peerNames[pid] || p.node_name || `节点 ${pid.slice(-4)}`
+        const pName = peerNames[pid] || p.node_name || `配置 ${pid.slice(-4)}`
         map.set(pid, {
           id: pid,
           name: pName,
           vip: String(p.overlay || ''),
           os: '',
           online: !!p.routed,
+          unverified: true,
+          bound: true,
           isLocal: false,
           isFriend: false,
           isExitCandidate: false,
@@ -1407,55 +2424,65 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
     }
   }
 
-  if (accRes.status === 'fulfilled') {
+  if (accRes.status === 'fulfilled' && accRes.value) {
     const acc = accRes.value
     selectedExitPeer.value = acc.exit_peer || ''
-    lastAppliedExitPeer.value = selectedExitPeer.value
     selectedExitLabel.value = acc.exit_label || ''
-    if (Array.isArray(acc.dns_sources) && acc.dns_sources.length > 0) {
-      dnsSources.value = acc.dns_sources
-    }
-    accelRuntimeActive.value = !!acc.runtime?.active
-    accelStatusText.value = acc.message || (acc.enabled ? '已启用' : '未开启')
-    if (Array.isArray(acc.custom_domains) && acc.custom_domains.length > 0) {
-      const packDomainSet = new Set(SERVICE_PACKS.flatMap((p) => p.domains))
-      const matchedPacks = SERVICE_PACKS.filter((p) =>
-        p.domains.every((d) => acc.custom_domains!.includes(d))
-      ).map((p) => p.id)
-      selectedPackIds.value = matchedPacks
-      const extras = acc.custom_domains.filter((d) => !packDomainSet.has(d))
-      customDomainsText.value = extras.join('\n')
-    }
+
   }
 
+  return map
+}
+
+function liteKey(name: string) {
+  return JSON.stringify([
+    'lite',
+    authStore.user?.user_id || authStore.user?.email,
+    authStore.currentTenant?.tenant_id,
+    localNodeId.value,
+    name,
+  ])
+}
+
+function liteRead<T>(name: string, fetchValue: () => Promise<T>, force: boolean, ttl = Infinity) {
+  return experienceStore.readSetting(liteKey(name), fetchValue, force, ttl)
+}
+
+async function loadDetails(force: boolean) {
+  const scope = liteKey('details')
+  const [utcRes, shareRes] = await Promise.allSettled([
+    liteRead('utc', () => localApi.getUtcStatus(), force, runtimeInterval),
+    liteRead('share', () => peerSessionService.getLocalShareConfig(), force),
+  ])
+  detailsLoading.value = false
+  if (disposed || scope !== liteKey('details')) return
+  utcAvailable.value = utcRes.status === 'fulfilled'
   if (utcRes.status === 'fulfilled') {
     utcEnabled.value = !!utcRes.value.enabled
     utcConfigured.value = !!utcRes.value.configured
     utcRefsReady.value = !!utcRes.value.refs_ready
     utcRunning.value = !!utcRes.value.running
   }
-
   if (shareRes.status === 'fulfilled' && shareRes.value) {
     shareConfig.value = shareRes.value
     sharePathInput.value = shareRes.value.path || DEFAULT_SHARE_PATH
-    shareAllowFriends.value = shareRes.value.allow_friends !== false
   }
-
-  return map
 }
 
-/**
- * 第二层：若已登录云端，叠加完整自有设备、朋友设备、OS/出口资格与配对请求。
- */
 async function refreshAvailablePeerShares() {
   if (!authStore.isAuthenticated && !tokenManager.getAccessToken()) {
     availablePeerShares.value = []
     return
   }
   try {
-    availablePeerShares.value = await peerSessionService.listAvailablePeerShares(localNodeId.value || undefined)
+    availablePeerShares.value = await liteRead(
+      'shares',
+      () => peerSessionService.listAvailablePeerShares(localNodeId.value || undefined),
+      true,
+      runtimeInterval,
+    )
   } catch {
-    /* 云端共享列表瞬时失败时保留当前缓存 */
+    /* 保留当前缓存 */
   }
 }
 
@@ -1466,23 +2493,41 @@ function switchShareTab(tab: 'mine' | 'sharedWithMe') {
   }
 }
 
-async function mergeCloudLayer(map: Map<string, ExtremeDevice>) {
+async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) {
   if (!authStore.isAuthenticated && !tokenManager.getAccessToken()) {
     cloudAuthMissing.value = true
     availablePeerShares.value = []
     return
   }
 
-  const [nodesRes, routesRes, reqRes, setRes, sharesRes] = await Promise.allSettled([
-    nodeService.getNodes({ per_page: 100 }, true),
-    routesService.getOverview(),
-    pairingService.listRequests(),
-    pairingService.getSettings(),
-    peerSessionService.listAvailablePeerShares(localNodeId.value || undefined),
+  const scope = liteKey('cloud')
+  const [nodesRes, routesRes, reqRes, setRes, sharesRes, friendsRes] = await Promise.allSettled([
+    liteRead('nodes', () => nodeService.getNodes({ per_page: 100 }, force), force, 5 * runtimeInterval),
+    liteRead('routes', () => routesService.getOverview(), force, 5 * runtimeInterval),
+    liteRead('requests', () => pairingService.listRequests(), force, runtimeInterval),
+    liteRead('pairing', () => pairingService.getSettings(), force),
+    liteRead(
+      'shares',
+      () => peerSessionService.listAvailablePeerShares(localNodeId.value || undefined),
+      force,
+      runtimeInterval,
+    ),
+    liteRead('friends', async () => {
+      const res = await socialService.getAllFriendNodes()
+      const groups = res?.data?.friends_nodes ?? res?.data?.data?.friends_nodes ?? res?.friends_nodes
+      if (!Array.isArray(groups) || res?.success === false) throw new Error('好友设备获取失败')
+      return groups
+    }, force),
   ])
+  if (disposed || scope !== liteKey('cloud')) return
 
+  const peerShareById = new Map<string, AvailablePeerShare>()
   if (sharesRes.status === 'fulfilled') {
     availablePeerShares.value = sharesRes.value
+    for (const s of sharesRes.value) {
+      if (!s.running) continue
+      peerShareById.set(String(s.node_id), s)
+    }
   }
 
   const anyCloudOk =
@@ -1513,29 +2558,38 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>) {
     for (const item of arr as Record<string, unknown>[]) {
       const id = String(item.node_id ?? item.id ?? '')
       if (!id) continue
+      if (item.user_id && authStore.user?.user_id && String(item.user_id) !== String(authStore.user.user_id)) continue
       ownNodeIds.add(id)
       const existing = map.get(id)
-      const os = formatPlatform(String(item.os_type ?? item.os_name ?? item.os ?? item.platform ?? existing?.os ?? ''))
-      const isLocal = existing?.isLocal || (localNodeId.value !== '' && id === localNodeId.value)
+      const os = formatPlatform(
+        String(item.os_type ?? item.os_name ?? item.os ?? item.platform ?? existing?.os ?? ''),
+      )
+      const cachedLocal = existing?.isLocal || (localNodeId.value !== '' && id === localNodeId.value)
+      const isLocal = cachedLocal && machineBound(item) &&
+        (!localMachineId.value || !('machine_id' in item) || item.machine_id === localMachineId.value)
+      if (cachedLocal && !isLocal) localNodeId.value = ''
       const st = resolveCloudStatusState(item)
+      const deviceName = String(item.device_name ?? item.hostname ?? item.machine_name ?? '').trim()
       deviceStatusMap.value[id] = isLocal && existing?.online ? 'online' : st
+      const shareInfo = peerShareById.get(id)
       map.set(id, {
         id,
-        name: String(item.node_name ?? item.name ?? existing?.name ?? `节点 ${id}`),
-        // 本机实时 VIP / 在线态优先于云端心跳；云端整型 IP 转为点分十进制
+        name: String(item.node_name ?? item.name ?? existing?.name ?? `配置 ${id}`),
         vip: existing?.vip || formatOverlayIp(item.virtual_ip ?? item.node_ip ?? item.vip ?? item.ip),
         os,
         online: isLocal && existing ? existing.online : st === 'online',
+        bound: machineBound(item),
+        ...(deviceName ? { deviceName } : {}),
         isLocal,
         isFriend: false,
         isExitCandidate: isExitCapableNode(item, os),
+        ...(shareInfo?.share_name ? { shareName: shareInfo.share_name, shareRunning: true } : {}),
       })
     }
   }
 
   if (routesRes.status === 'fulfilled') {
     const ov = routesRes.value
-    // Only legacy servers supply a detail array. Never infer devices from a count.
     const details = ov.routes ?? ('active_routes' in ov ? ov.active_routes : undefined)
     const routes = Array.isArray(details)
       ? details.filter((item: unknown): item is Record<string, unknown> => !!item && typeof item === 'object')
@@ -1544,15 +2598,13 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>) {
       const targetId = String(r.target_node_id ?? r.peer_node_id ?? '')
       const sourceId = String(r.source_node_id ?? r.node_id ?? '')
       const peerId = targetId && targetId !== localNodeId.value ? targetId : sourceId
+      const attachedToLocal = !!localNodeId.value &&
+        (sourceId === localNodeId.value || targetId === localNodeId.value)
       if (!peerId) continue
       const existing = map.get(peerId)
       const owner = String(r.peer_user_name ?? r.target_user_name ?? r.owner_name ?? '')
-      const isCrossUser =
-        r.is_friend === true ||
-        owner !== '' ||
-        (ownNodeIds.size > 0 && !ownNodeIds.has(peerId))
-      if (existing && !existing.isFriend && !isCrossUser) continue
-
+      if (ownNodeIds.has(peerId)) continue
+      const isCrossUser = r.is_friend === true || owner !== '' || peerShareById.get(peerId)?.is_friend === true
       const os = formatPlatform(String(r.peer_os ?? r.target_os ?? r.os ?? existing?.os ?? ''))
       const rawRouteId = r.route_id !== undefined && r.route_id !== null ? String(r.route_id).trim() : ''
       const rawId = r.id !== undefined && r.id !== null ? String(r.id).trim() : ''
@@ -1561,18 +2613,46 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>) {
       if (!deviceStatusMap.value[peerId]) {
         deviceStatusMap.value[peerId] = st
       }
+      const shareInfo = peerShareById.get(peerId)
       map.set(peerId, {
         id: peerId,
-        name: String(r.peer_node_name ?? r.target_node_name ?? existing?.name ?? `节点 ${peerId}`),
+        name: String(r.peer_node_name ?? r.target_node_name ?? existing?.name ?? `配置 ${peerId}`),
         vip: existing?.vip || String(r.peer_virtual_ip ?? r.target_virtual_ip ?? r.virtual_ip ?? ''),
         os,
         online: st === 'online' || !!existing?.online,
+        bound: true,
         isLocal: false,
         isFriend: isCrossUser,
-        isExitCandidate: isLinuxOrRouter(os) && r.allow_exit !== false,
+        unverified: !isCrossUser,
+        isExitCandidate: attachedToLocal && isLinuxOrRouter(os) && r.allow_exit !== false,
         ...(owner ? { ownerName: owner } : {}),
         ...(routeId ? { routeId } : {}),
+        ...(shareInfo?.share_name ? { shareName: shareInfo.share_name, shareRunning: true } : {}),
       })
+    }
+  }
+
+  if (friendsRes.status === 'fulfilled') {
+    for (const group of friendsRes.value) {
+      if (!Array.isArray(group?.nodes)) continue
+      for (const node of group.nodes) {
+        const id = String(node?.id ?? node?.node_id ?? '')
+        if (!id || ownNodeIds.has(id)) continue
+        const peer = map.get(id)
+        const share = peerShareById.get(id)
+        const online = Boolean(peer?.online || node.status === 'online')
+        deviceStatusMap.value[id] = online ? 'online' : 'offline'
+        map.set(id, {
+          ...peer, id, online, isFriend: true, isLocal: false, unverified: false, bound: true,
+          ownerId: String(group.friend_id || node.owner_id || ''),
+          ownerName: String(node.friend_alias || group.friend_alias || node.owner_name || group.friend_name || '好友'),
+          name: String(node.name || node.node_name || peer?.name || '设备'),
+          vip: formatOverlayIp(node.vpn_ip) || peer?.vip || '',
+          os: peer?.os || '',
+          isExitCandidate: peer?.isExitCandidate ?? false,
+          ...(share?.share_name ? { shareName: share.share_name, shareRunning: true } : {}),
+        })
+      }
     }
   }
 
@@ -1585,13 +2665,40 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>) {
   }
 }
 
-async function refreshAll() {
-  if (busy.value || loading.value) return
+function displayDevices(map: Map<string, ExtremeDevice>) {
+  const list = Array.from(map.values())
+  devices.value = list
+  const own = list.filter(isOwned)
+  if (!selectedId.value || !own.some((d) => d.id === selectedId.value)) {
+    selectedId.value = own.find((d) => d.isLocal)?.id || ''
+  }
+}
+
+// 云端写操作只淘汰受影响的数据，避免连带重读本机配置和无关的云端信息。
+function refreshCloudChanges(...keys: string[]) {
+  if (keys.includes('routes')) keys.push('friends')
+  for (const name of keys) experienceStore.invalidateSettings(liteKey(name))
+  return refreshAll(false, true)
+}
+
+let pendingCloud = false
+let pendingRefresh = false
+async function refreshAll(force = true, cloudChange = false) {
+  if (busy.value && !cloudChange) return
+  if (loading.value) {
+    if (cloudChange) pendingCloud = true
+    if (force) pendingRefresh = true
+    return
+  }
   tunnelError.value = ''
   loading.value = true
+  refreshingLocal.value = true
+  detailsLoading.value = true
   try {
     if (isLocalMode()) {
-      await experienceStore.refreshExperience().catch(() => undefined)
+      await experienceStore.refreshAll(force)
+      if (!force || !experienceStore.nodeReady) await experienceStore.refreshNode(false)
+      if (disposed) return
       const wizard = experienceStore.experience?.wizard as
         | { logged_in?: boolean; user_email?: string; user_id?: string | number; tenant_id?: string | number }
         | undefined
@@ -1599,16 +2706,23 @@ async function refreshAll() {
         authStore.syncFromLocalSession(wizard)
       }
     }
+    if (disposed) return
     const map = await loadLocalLayer()
-    await mergeCloudLayer(map)
-    const list = Array.from(map.values())
-    devices.value = list
-    if (!selectedId.value || !list.some((d) => d.id === selectedId.value)) {
-      selectedId.value = localDevice.value?.id || list[0]?.id || ''
-    }
+    if (disposed) return
+    refreshingLocal.value = false
+    // 本机对端尚未核对归属。首屏保留框架，后续刷新保留上次列表。
+    await Promise.all([loadDetails(force), mergeCloudLayer(map, force)])
+    if (!disposed) displayDevices(map)
   } finally {
+    refreshingLocal.value = false
+    detailsLoading.value = false
     loading.value = false
     hasProbed.value = true
+    if ((pendingRefresh || pendingCloud) && !disposed) {
+      const forceNext = pendingRefresh
+      pendingRefresh = pendingCloud = false
+      refreshAll(forceNext, !forceNext).catch(() => undefined)
+    }
   }
 }
 
@@ -1617,6 +2731,7 @@ async function onOnboardingCompleted() {
 }
 
 watch(needsOnboarding, (need, prevNeed) => {
+  if (!need) previewOnly.value = false
   if (prevNeed && !need && !loading.value) {
     refreshAll().catch(() => undefined)
   }
@@ -1628,37 +2743,331 @@ watch(
     if (probed && !isLoading && needLogin && isLocalMode()) {
       router.replace({ path: '/auth/login', query: { redirect: '/lite' } }).catch(() => undefined)
     }
-  }
+  },
 )
 
-async function applyExitConfig() {
-  applyingExit.value = true
-  const previousExitPeer = lastAppliedExitPeer.value
+// ======================== 添加配置 & 认领令牌 ========================
+function openAddConfigModal() {
+  if (previewOnly.value) return
+  if (cloudAuthMissing.value) {
+    notify('请先登录云端账号后再添加配置', 'info')
+    return
+  }
+  addConfigName.value = `我的第 ${myConfigs.value.length + 1} 台设备`
+  addCreatedConfig.value = null
+  addClaimToken.value = ''
+  addingExit.value = false
+  addTargetPlatform.value = 'windows'
+  addIsFresh.value = true
+  showAddConfigModal.value = true
+}
+
+let claimGeneration = 0
+let expiryTimer: ReturnType<typeof setTimeout> | undefined
+function closeAddConfigModal() {
+  if (creatingConfig.value && !addCreatedConfig.value) return
+  claimGeneration++
+  clearTimeout(expiryTimer)
+  issuingClaimToken.value = false
+  if (addingExit.value && addCreatedConfig.value?.id === waitingExit.value) waitingPlatform.value = addTargetPlatform.value
+  const shouldRefresh = Boolean(addCreatedConfig.value && addIsFresh.value)
+  showAddConfigModal.value = false
+  addCreatedConfig.value = null
+  addClaimToken.value = ''
+  if (shouldRefresh) {
+    refreshCloudChanges('nodes').catch(() => undefined)
+  }
+}
+
+async function issueClaimTokenFor(configId: string) {
+  if (issuingClaimToken.value) return
+  const gen = ++claimGeneration
+  clearTimeout(expiryTimer)
+  issuingClaimToken.value = true
+  addClaimToken.value = ''
   try {
-    const enabled = selectedExitPeer.value !== ''
-    await localApi.putAcceleration({
-      enabled,
-      dns_enabled: enabled,
-      dns_sources: dnsSources.value,
-      exit_peer: selectedExitPeer.value,
-      custom_domains: mergedDomains.value,
-    })
-    await localApi.applyAcceleration()
-    lastAppliedExitPeer.value = selectedExitPeer.value
-    await refreshAll()
-    notify(enabled ? '出口与分流规则已生效' : '已切换回本机直连', 'positive')
+    if (!addIsFresh.value) {
+      const detail = await nodeService.getNode(configId, true)
+      if (gen !== claimGeneration || disposed) return
+      if (!detail.success || String(detail.data?.node_id) !== configId) throw new Error('无法核实设备状态，请刷新后重试')
+      if (resolveCloudStatusState({ ...detail.data }) === 'online') throw new Error('设备仍在线，请先在原设备断开连接')
+    }
+    const res = await nodeService.issueNodeClaimToken(configId)
+    if (disposed || gen !== claimGeneration) return
+    if (!res.data?.claim_token || String(res.data.node_id) !== configId) throw new Error('认领信息不匹配，请重新签发')
+    addClaimToken.value = res.data.claim_token
+    expiryTimer = setTimeout(() => { addClaimToken.value = '' }, (res.data.expires_in || 600) * 1000)
   } catch (err) {
-    selectedExitPeer.value = previousExitPeer
-    notify(err instanceof Error ? err.message : '应用出口配置失败', 'negative')
+    if (gen === claimGeneration) notify(displayError(err, '生成认领令牌失败'), 'negative')
   } finally {
+    if (gen === claimGeneration) issuingClaimToken.value = false
+  }
+}
+
+async function submitCreateConfig() {
+  const name = addConfigName.value.trim()
+  if (!name || creatingConfig.value || addCreatedConfig.value) return
+  creatingConfig.value = true
+  try {
+    const res = await nodeService.quickCreateNode(name, 'gnb')
+    const created = createdDevice(res)
+    addCreatedConfig.value = created
+    if (addingExit.value) {
+      waitingPlatform.value = addTargetPlatform.value
+      waitingExit.value = created.id
+    }
+    addIsFresh.value = true
+    experienceStore.invalidateSettings(liteKey('nodes'))
+    notify(`已创建配置「${name}」`, 'positive')
+    if (!disposed) await issueClaimTokenFor(created.id)
+  } catch (err) {
+    notify(displayError(err, '创建配置失败'), 'negative')
+  } finally {
+    creatingConfig.value = false
+  }
+}
+
+async function openBindOtherDevice(cfg: ExtremeDevice, forExit = false) {
+  if (!canBind(cfg)) return
+  if (cloudAuthMissing.value) {
+    notify('请先登录云端账号后再生成认领令牌', 'info')
+    return
+  }
+  addCreatedConfig.value = { id: cfg.id, name: cfg.name, vip: cfg.vip }
+  addIsFresh.value = false
+  if (!forExit && waitingExit.value === cfg.id) waitingExit.value = ''
+  addingExit.value = forExit
+  addTargetPlatform.value = !forExit ? 'windows' : cfg.id === waitingExit.value && !isConfigBound(cfg)
+    ? waitingPlatform.value : cfg.os === 'OpenWrt' ? 'openwrt' : 'linux'
+  showAddConfigModal.value = true
+  await issueClaimTokenFor(cfg.id)
+}
+
+// ======================== 更换设备 / 绑定本机 / 释放配置 ========================
+function openReplaceDeviceModal(cfg: ExtremeDevice) {
+  replaceTargetConfig.value = cfg
+}
+
+function handleReplaceToLocal(cfg: ExtremeDevice) {
+  replaceTargetConfig.value = null
+  handleBindToLocal(cfg)
+}
+
+async function handleReplaceToOther(cfg: ExtremeDevice) {
+  replaceTargetConfig.value = null
+  await openBindOtherDevice(cfg)
+}
+
+function handleBindToLocal(cfg: ExtremeDevice) {
+  if (!canBind(cfg)) return
+  if (!isLocalMode()) {
+    notify('请在目标电脑的 MyNet 客户端中绑定本机，或点击「绑定其他设备」生成指令', 'info')
+    return
+  }
+  if (localDevice.value && localDevice.value.id !== cfg.id) {
+    switchLocalTarget.value = cfg
+    return
+  }
+  executeBindLocal(cfg)
+}
+
+async function executeBindLocal(cfg: ExtremeDevice) {
+  if (bindingLocal.value || !canBind(cfg)) return
+  bindingLocal.value = true
+  try {
+    const online = await bindAndConnect(cfg.id, () => disposed)
+    if (disposed) return
+    selectedId.value = cfg.id
+    notify(online ? `「${cfg.name}」已绑定到本机并上线` : '连接已启动，尚未确认目标设备在线，请刷新查看', online ? 'positive' : 'info')
+  } catch (err) {
+    notify(displayError(err, '绑定到本机失败'), 'negative')
+  } finally {
+    bindingLocal.value = false
+    switchLocalTarget.value = null
+    await refreshAll(true)
+  }
+}
+
+function confirmDeleteConfig(cfg: ExtremeDevice) {
+  if (!canBind(cfg) || isConfigBound(cfg)) return
+  dangerDialog.value = {
+    title: `释放配置「${cfg.name}」？`,
+    desc: `组网 IP ${cfg.vip || ''} 将被回收，其他节点的路由将同步更新。此操作不可撤销。`,
+    btnText: '释放配置',
+    run: async () => {
+      const result = await nodeService.deleteNode(cfg.id)
+      if (!result.success) throw new Error(result.message || '释放配置失败')
+      experienceStore.invalidateSettings(liteKey('nodes'))
+      notify(`已释放配置「${cfg.name}」`, 'positive')
+      if (selectedId.value === cfg.id) selectedId.value = ''
+      await refreshCloudChanges('nodes', 'routes', 'shares')
+    },
+  }
+}
+
+function confirmUnlinkFriend(fr: ExtremeDevice) {
+  if (!fr.routeId) return
+  const friendLabel = fr.ownerName ? `${fr.ownerName} · ${fr.name}` : fr.name
+  dangerDialog.value = {
+    title: `解除与「${friendLabel}」的组网？`,
+    desc: '解除后立即断开双向组网；若当前加速出口指向该配置，将自动切回本机直连。',
+    btnText: '解除组网',
+    run: async () => {
+      await unlinkFriend(fr)
+    },
+  }
+}
+
+async function executeDangerDialog() {
+  if (!dangerDialog.value) return
+  dangerBusy.value = true
+  try {
+    await dangerDialog.value.run()
+    dangerDialog.value = null
+  } catch (err) {
+    notify(displayError(err, '操作失败'), 'negative')
+  } finally {
+    dangerBusy.value = false
+  }
+}
+
+// ======================== AI 模型加速 & UTC ========================
+let originalDraft: ReturnType<typeof accelerationDraft>
+function prepareAcceleration() {
+  const current = experienceStore.acceleration
+  if (!current || !canEditAccel.value || applyingExit.value || detailsLoading.value) return false
+  originalDraft = accelerationDraft(current, utcEnabled.value)
+  accelMore.value = false
+  accelDraft.value = { ...originalDraft, packIds: [...originalDraft.packIds] }
+  return true
+}
+
+function openAccelModal() {
+  if (!prepareAcceleration()) return
+  const d = accelDraft.value
+  d.exitPeer = initialExit(exitCandidates.value, d.enabled, d.exitPeer, waitingExit.value)
+  d.enabled = true
+  if (!d.packIds.length && !d.customDomainsText) d.packIds = ['ai']
+  if (!exitCandidates.value.length) addExit()
+  else showAccelModal.value = true
+}
+
+function toggleAcceleration() {
+  if (!prepareAcceleration()) return
+  const d = accelDraft.value
+  if (!d.enabled && (waitingExit.value || !pick.value?.online ||
+    (!d.packIds.length && !d.customDomainsText))) return openAccelModal()
+  d.enabled = !d.enabled
+  return applyAccelDraft()
+}
+
+function addExit() {
+  openAddConfigModal()
+  if (!showAddConfigModal.value) return
+  showAccelModal.value = false
+  addingExit.value = true
+  addConfigName.value = '我的加速出口'
+  addTargetPlatform.value = 'linux'
+}
+
+async function installExit(d: ExtremeDevice) {
+  if (!canBind(d)) return
+  showAccelModal.value = false
+  await openBindOtherDevice(d, true)
+  if (showAddConfigModal.value) {
+    waitingPlatform.value = addTargetPlatform.value
+    waitingExit.value = d.id
+  }
+}
+
+function remindExit(d: ExtremeDevice) {
+  showAccelModal.value = false
+  if (accelOn.value && selectedExitPeer.value === d.id) return
+  waitingExit.value = d.id
+  notify('停留在此页面，出口上线后会提醒你')
+}
+
+watch(waitingExit, (id, _, cleanup) => {
+  if (!id) return
+  const timer = setInterval(() => {
+    if (!document.hidden && !loading.value && !applyingExit.value &&
+        !exitCandidates.value.some(d => d.id === id && d.online))
+      refreshCloudChanges('nodes', 'routes').catch(() => undefined)
+  }, 30000)
+  cleanup(() => clearInterval(timer))
+})
+watch(() => exitCandidates.value.find(d => d.id === waitingExit.value)?.online, online => {
+  if (online) notify('加速出口已就绪，可以开启加速了', 'positive')
+})
+watch(() => liteKey('acceleration'), () => {
+  waitingExit.value = ''
+  showAccelModal.value = false
+  previewOnly.value = false
+})
+
+function toggleDraftPack(packId: string) {
+  if (accelDraft.value.packIds.includes(packId)) {
+    accelDraft.value.packIds = accelDraft.value.packIds.filter((id) => id !== packId)
+  } else {
+    accelDraft.value.packIds = [...accelDraft.value.packIds, packId]
+  }
+}
+
+async function savePreferredExit(id: string) {
+  const proxy = await localGatewayApi.getPluginProxy()
+  const policy = proxy.local?.policy || proxy.effective?.policy
+  if (!policy) throw new Error('无法读取出口策略')
+  const exits = policy.exits || []
+  const preferred = exits.find(e => String(e.node_id) === id)
+  const rest = exits.filter(e => String(e.node_id) !== id)
+  await localGatewayApi.postPluginProxy({
+    ...policy,
+    exits: [{ weight: 10, ...preferred, node_id: id, enabled: true }, ...rest]
+      .map((e, i) => ({ ...e, order: i + 1 })),
+  })
+}
+
+async function applyAccelDraft() {
+  if (applyingExit.value || !canEditAccel.value) return
+  const draft = { ...accelDraft.value, packIds: [...accelDraft.value.packIds] }
+  applyingExit.value = true
+  let saved = false
+  try {
+    validateAcceleration(pick.value, draft)
+    const cached = experienceStore.acceleration
+    if (!cached) throw new Error('请先刷新本机配置')
+    const changed = mergeAcceleration(cached, originalDraft, draft)
+    const utcChanged = draft.utcEnabled !== originalDraft.utcEnabled
+    if (changed) {
+      const current = await localApi.getAcceleration()
+      const next = mergeAcceleration(current, originalDraft, draft)
+      if (!next) return
+      await localApi.putAcceleration(next)
+      saved = true
+      experienceStore.invalidateSettings('proxy')
+      if (draft.exitPeer && draft.exitPeer !== originalDraft.exitPeer) await savePreferredExit(draft.exitPeer)
+      await localApi.applyAcceleration()
+    }
+    if (utcChanged) await setUtcEnabled(draft.utcEnabled)
+    if (draft.enabled) waitingExit.value = ''
+    showAccelModal.value = false
+    if (changed || utcChanged) notify('已应用加速设置', 'positive')
+  } catch (err) {
+    notify((saved ? '部分设置已保存，请检查运行状态。' : '') + displayError(err, '应用加速配置失败'), 'negative')
+  } finally {
+    if (saved) {
+      await experienceStore.refreshAcceleration().catch(() => notify('加速状态刷新失败，请重新检测', 'negative'))
+      const acc = experienceStore.acceleration
+      selectedExitPeer.value = acc?.exit_peer || ''
+      selectedExitLabel.value = acc?.exit_label || ''
+    }
     applyingExit.value = false
   }
 }
 
-async function toggleUtc() {
+async function setUtcEnabled(next: boolean) {
   togglingUtc.value = true
   try {
-    const next = !utcEnabled.value
     if (next && !utcConfigured.value) {
       if (!utcRefsReady.value) {
         const installed = await enrollUtcEndpoint(localNodeId.value || undefined, {
@@ -1669,11 +3078,10 @@ async function toggleUtc() {
         utcRefsReady.value = !!installed.refs_ready
       }
       const remote = await utcService.getClientConfig(
-        localNodeId.value ? { node_id: localNodeId.value } : undefined
+        localNodeId.value ? { node_id: localNodeId.value } : undefined,
       )
       if (!remote.peers || remote.peers.length === 0) {
-        notify('云端暂无已建立的 UTC 配对，请先在专业控制台建立配对', 'info')
-        return
+        throw new Error('云端暂无已建立的 UTC 通道配对，请先在专家模式完成配对')
       }
       const synced = await localApi.syncUtcConfig({
         edge_candidates: remote.edge_candidates,
@@ -1687,32 +3095,17 @@ async function toggleUtc() {
       utcRefsReady.value = !!synced.refs_ready
     }
     const res = await localApi.putUtcAcceleration(next)
+    experienceStore.invalidateSettings(liteKey('utc'))
     utcEnabled.value = !!res.enabled
     utcConfigured.value = !!res.configured
     utcRefsReady.value = !!res.refs_ready
     utcRunning.value = !!res.running
-    notify(next ? '已开启本机 UTC 加速' : '已关闭本机 UTC 加速', 'positive')
-  } catch (err) {
-    notify(displayError(err, '切换 UTC 加速失败'), 'negative')
   } finally {
     togglingUtc.value = false
   }
 }
 
-function clearOutgoingRemoteTimers() {
-  if (outgoingRemotePollTimer) {
-    clearInterval(outgoingRemotePollTimer)
-    outgoingRemotePollTimer = null
-  }
-  if (outgoingRemoteTickTimer) {
-    clearInterval(outgoingRemoteTickTimer)
-    outgoingRemoteTickTimer = null
-  }
-}
-
-const editingSharePath = ref(false)
-const openingShareDir = ref(false)
-
+// ======================== 共享文件夹操作 ========================
 function startEditSharePath() {
   sharePathInput.value = shareConfig.value.path || sharePathInput.value || DEFAULT_SHARE_PATH
   editingSharePath.value = true
@@ -1730,36 +3123,13 @@ async function openLocalShareDir() {
     if (res.opened) {
       notify('已在系统文件管理器中打开共享目录', 'positive')
     } else if (res.launch_requested) {
-      notify('已提交打开共享目录请求，请在系统文件管理器中查看', 'info')
+      notify('已提交打开请求，请在系统文件管理器中查看', 'info')
     } else {
       notify('未能确认打开共享目录，请手动访问当前路径', 'negative')
     }
   } catch (err) {
     const errInfo = parseShareErrorPayload(err)
-    if (errInfo.status === 404) {
-      const target = shareConfig.value.path || sharePathInput.value
-      $q.notify({
-        type: 'warning',
-        position: 'top',
-        timeout: 6000,
-        message: target
-          ? `当前本机服务版本暂不支持自动打开目录，请升级后重试（路径：${target}）`
-          : '当前本机服务版本暂不支持自动打开目录，请升级后重试',
-        actions: target
-          ? [
-              {
-                label: '复制路径',
-                color: 'white',
-                handler: () => {
-                  copyText(target, '已复制共享目录路径').catch(() => {})
-                },
-              },
-            ]
-          : [],
-      })
-    } else {
-      notify(errInfo.message || displayError(err, feedback('openShare')), 'negative')
-    }
+    notify(errInfo.message || displayError(err, feedback('openShare')), 'negative')
   } finally {
     openingShareDir.value = false
   }
@@ -1775,7 +3145,7 @@ async function syncLocalShareStatusToCloud(cfg: LocalShareConfig) {
       share_name: cfg.share_name,
     })
   } catch {
-    /* mynetd 已异步上报，前端兜底上报失败不阻断操作 */
+    /* mynetd 已异步上报 */
   }
 }
 
@@ -1784,11 +3154,10 @@ async function saveShareConfig() {
   try {
     const res = await peerSessionService.updateLocalShareConfig({
       path: sharePathInput.value.trim() || DEFAULT_SHARE_PATH,
-      allow_friends: shareAllowFriends.value,
     })
+    experienceStore.invalidateSettings(liteKey('share'))
     shareConfig.value = res
     sharePathInput.value = res.path || sharePathInput.value
-    shareAllowFriends.value = res.allow_friends !== false
     editingSharePath.value = false
     syncLocalShareStatusToCloud(res).catch(() => undefined)
     notify('共享目录配置已保存', 'positive')
@@ -1800,31 +3169,79 @@ async function saveShareConfig() {
   }
 }
 
-async function toggleShareServe() {
-  const action = shareConfig.value.running ? 'stop' : 'start'
+function openSharePicker(start: boolean) {
+  selectedShareIPs.value = [...(shareConfig.value.allowed_ips || [])]
+  shareWritable.value = shareConfig.value.writable === true
+  sharePicker.value = start ? 'start' : 'edit'
+}
+
+function closeSharePicker() {
+  if (!togglingShare.value) sharePicker.value = null
+}
+
+function acceptShareState(cfg: LocalShareConfig) {
+  experienceStore.invalidateSettings(liteKey('share'))
+  shareConfig.value = cfg
+}
+
+async function stopSharing() {
+  if (togglingShare.value) return
   togglingShare.value = true
   try {
-    const res = await peerSessionService.toggleLocalShareServe(
-      action,
-      action === 'start' ? localDevice.value?.vip : undefined
-    )
-    shareConfig.value = res
-    syncLocalShareStatusToCloud(res).catch(() => undefined)
-    notify(action === 'start' ? '本机共享文件夹已开启' : '本机共享文件夹已停止', 'positive')
-  } catch (err: unknown) {
-    const errInfo = parseShareErrorPayload(err)
-    notify(errInfo.message || displayError(err, feedback('share')), 'negative')
+    acceptShareState(await peerSessionService.toggleLocalShareServe('stop'))
+    await syncLocalShareStatusToCloud(shareConfig.value)
+    notify('已停止共享文件夹', 'positive')
+  } catch (err) {
+    notify(parseShareErrorPayload(err).message || displayError(err, feedback('share')), 'negative')
   } finally {
     togglingShare.value = false
+  }
+}
+
+async function applyShareSelection() {
+  if (!sharePicker.value || togglingShare.value) return
+  const ips = [...new Set(selectedShareIPs.value)]
+  if (sharePicker.value === 'start' && !ips.length) return
+  const start = ips.length > 0 && (sharePicker.value === 'start' || shareConfig.value.running)
+  const vip = localDevice.value?.vip
+  if (start && !vip) return notify('请先连接本机组网', 'negative')
+  const allowed = new Set(pickerGroups.value.flatMap(g => g.items.map(d => d.ip)))
+  if (ips.some(ip => !allowed.has(ip))) return notify('设备地址已变化，请重新选择', 'negative')
+  togglingShare.value = true
+  try {
+    if (shareConfig.value.running) {
+      acceptShareState(await peerSessionService.toggleLocalShareServe('stop'))
+      if (shareConfig.value.running) throw new Error('未能停止旧共享')
+    }
+    const friends = pickerGroups.value.some(g => g.key.startsWith('friend:') && g.items.some(d => ips.includes(d.ip)))
+    const saved = await peerSessionService.updateLocalShareConfig({
+      writable: shareWritable.value, allowed_ips: ips, allow_friends: friends,
+    })
+    acceptShareState(saved)
+    if (saved.writable !== shareWritable.value || (saved.allowed_ips || []).join() !== ips.join()) {
+      throw new Error('本机服务未确认共享权限，请升级后重试')
+    }
+    if (start) {
+      acceptShareState(await peerSessionService.toggleLocalShareServe('start', vip))
+      if (!shareConfig.value.running) throw new Error(shareConfig.value.guidance || '未能开启共享')
+    }
+    sharePicker.value = null
+    notify(start ? '已应用共享授权' : '授权已保存，共享已关闭', 'positive')
+  } catch (err) {
+    const info = parseShareErrorPayload(err)
+    if (info.config) acceptShareState(info.config)
+    if (start && !shareConfig.value.running) sharePicker.value = 'start'
+    notify(info.message || displayError(err, feedback('share')), 'negative')
+  } finally {
+    togglingShare.value = false
+    syncLocalShareStatusToCloud(shareConfig.value).catch(() => undefined)
   }
 }
 
 async function openPeerShareForDevice(target: ExtremeDevice) {
   if (!target.vip) return
   openingSharePeerId.value = target.id
-  if (selectedDevice.value?.id === target.id) {
-    openingShare.value = true
-  }
+  if (selectedConfig.value?.id === target.id) openingShare.value = true
   try {
     let vip = target.vip
     let shareName = target.shareName || 'MyNetShare'
@@ -1846,25 +3263,30 @@ async function openPeerShareForDevice(target: ExtremeDevice) {
       share_name: shareName,
       username,
     })
-    if (mountRes.mounted) {
-      notify('已拉起系统文件管理器连接共享目录', 'positive')
+    if (mountRes.mounted && mountRes.path) {
+      notify(mountRes.guidance || `已挂载到 ${mountRes.path}`, 'positive')
     } else {
-      notify(mountRes.guidance || '未能拉起系统文件管理器，请手动使用分享链接连接', 'negative')
+      notify(mountRes.guidance || '未确认挂载位置，请检查本机服务版本', 'negative')
     }
   } catch (err) {
     const errInfo = parseShareErrorPayload(err)
-    notify(errInfo.message || '原生挂载未就绪，请复制分享链接手动连接', 'negative')
+    notify(errInfo.message || '挂载失败，请检查共享权限和系统 SMB 凭据', 'negative')
   } finally {
-    if (openingSharePeerId.value === target.id) {
-      openingSharePeerId.value = ''
-    }
+    if (openingSharePeerId.value === target.id) openingSharePeerId.value = ''
     openingShare.value = false
   }
 }
 
-async function openPeerShare() {
-  if (!selectedDevice.value) return
-  await openPeerShareForDevice(selectedDevice.value)
+// ======================== 远程桌面 ========================
+function clearOutgoingRemoteTimers() {
+  if (outgoingRemotePollTimer) {
+    clearInterval(outgoingRemotePollTimer)
+    outgoingRemotePollTimer = null
+  }
+  if (outgoingRemoteTickTimer) {
+    clearInterval(outgoingRemoteTickTimer)
+    outgoingRemoteTickTimer = null
+  }
 }
 
 async function launchNativeRemote(session: RemoteDesktopSession) {
@@ -1884,13 +3306,9 @@ async function launchNativeRemote(session: RemoteDesktopSession) {
 function startOutgoingRemotePolling(session: RemoteDesktopSession) {
   clearOutgoingRemoteTimers()
   outgoingRemoteCountdown.value = Math.max(0, session.expires_in || 60)
-
   outgoingRemoteTickTimer = setInterval(() => {
-    if (outgoingRemoteCountdown.value > 0) {
-      outgoingRemoteCountdown.value -= 1
-    }
+    if (outgoingRemoteCountdown.value > 0) outgoingRemoteCountdown.value -= 1
   }, 1000)
-
   outgoingRemotePollTimer = setInterval(() => {
     pollOutgoingRemoteSession(session.session_id)
   }, 2000)
@@ -1922,29 +3340,28 @@ async function pollOutgoingRemoteSession(sessionId: string) {
       outgoingRemoteSession.value = null
     }
   } catch {
-    /* 轮询瞬时失败忽略，等待下次重试 */
+    /* 轮询瞬时失败忽略 */
   }
 }
 
-async function openPeerDesktop() {
-  if (!selectedDevice.value?.vip) return
+async function openPeerDesktop(target: ExtremeDevice) {
+  if (!target.vip) return
   if (cloudAuthMissing.value || !localDevice.value?.id) {
-    notify('请先登录云端账号后再发起远程桌面审批', 'info')
+    notify('请先登录云端账号后再发起远程桌面', 'info')
     return
   }
   requestingRemote.value = true
   try {
     const session = await peerSessionService.requestRemoteDesktop({
       source_node_id: localDevice.value.id,
-      target_node_id: selectedDevice.value.id,
+      target_node_id: target.id,
     })
     outgoingRemoteSession.value = session
     outgoingLaunchedId.value = ''
     startOutgoingRemotePolling(session)
-    notify('远程桌面申请已发送，等待对方 60 秒内确认', 'positive')
-  } catch (err: unknown) {
-    const msg = displayError(err, feedback('desktop'))
-    notify(msg, 'negative')
+    notify('远程桌面请求已发送，等待对方 60 秒内确认', 'positive')
+  } catch (err) {
+    notify(displayError(err, feedback('desktop')), 'negative')
   } finally {
     requestingRemote.value = false
   }
@@ -1960,7 +3377,7 @@ async function endOutgoingRemote() {
     await peerSessionService.respondRemoteDesktop(s.session_id, 'end')
     notify('远程桌面会话已结束', 'info')
   } catch {
-    /* 已过期或已结束忽略 */
+    /* ignore */
   }
 }
 
@@ -1971,37 +3388,33 @@ async function pollIncomingRemote() {
     incomingRemotePending.value = res.pending || []
     incomingRemoteActive.value = res.active || []
   } catch {
-    /* 静默忽略轮询异常 */
+    /* 忽略轮询异常 */
   }
 }
 
-async function respondIncomingRemote(session: RemoteDesktopSession, action: 'approve' | 'reject') {
+async function respondIncomingRemote(session: RemoteDesktopSession, op: 'approve' | 'reject') {
   respondingRemoteId.value = session.session_id
   try {
-    if (action === 'approve') {
+    if (op === 'approve') {
       try {
         const localRes = await peerSessionService.startLocalRemoteDesktop({
           ...(session.source_vip ? { peer_vip: session.source_vip } : {}),
           session_id: session.session_id,
           port: session.port,
         })
-        if (localRes?.guidance) {
-          notify(localRes.guidance, 'info')
-        }
+        if (localRes?.guidance) notify(localRes.guidance, 'info')
       } catch (localErr: unknown) {
         const guidance = (
-          localErr as { response?: { data?: { data?: { guidance?: string }; message?: string } } }
+          localErr as { response?: { data?: { data?: { guidance?: string } } } }
         )?.response?.data?.data?.guidance
-        if (guidance) {
-          notify(guidance, 'info')
-        }
+        if (guidance) notify(guidance, 'info')
       }
     }
-    await peerSessionService.respondRemoteDesktop(session.session_id, action)
-    notify(action === 'approve' ? '已同意本次远程桌面访问' : '已拒绝该远程桌面请求', 'positive')
+    await peerSessionService.respondRemoteDesktop(session.session_id, op)
+    notify(op === 'approve' ? '已同意本次远程桌面访问' : '已拒绝该远程桌面请求', 'positive')
     await pollIncomingRemote()
   } catch (err) {
-    notify(err instanceof Error ? err.message : '处理远程桌面请求失败', 'negative')
+    notify(displayError(err, '处理远程桌面请求失败'), 'negative')
   } finally {
     respondingRemoteId.value = ''
   }
@@ -2013,16 +3426,22 @@ async function forceStopIncomingRemote(session: RemoteDesktopSession) {
     try {
       await peerSessionService.stopLocalRemoteDesktop(session.session_id)
     } catch {
-      /* 本机停止失败仍继续吊销云端会话 */
+      /* 继续吊销云端会话 */
     }
     await peerSessionService.respondRemoteDesktop(session.session_id, 'end')
     notify('已强制结束远程桌面会话并收回一次性口令', 'positive')
     await pollIncomingRemote()
   } catch (err) {
-    notify(err instanceof Error ? err.message : '断开远程桌面会话失败', 'negative')
+    notify(displayError(err, '断开远程桌面会话失败'), 'negative')
   } finally {
     endingRemoteId.value = ''
   }
+}
+
+// ======================== 好友组网与配对 ========================
+function openFriendPairModal(tab: 'join' | 'invite' | 'requests' = 'join') {
+  pairTab.value = tab
+  showFriendPairModal.value = true
 }
 
 async function unlinkFriend(dev: ExtremeDevice) {
@@ -2030,26 +3449,20 @@ async function unlinkFriend(dev: ExtremeDevice) {
   unlinking.value = true
   try {
     const result = await routesService.disconnectRoute(dev.routeId)
-    if (!result.success) throw new Error(result.message || '解除连接失败')
+    if (!result.success) throw new Error(result.message || '解除组网失败')
     if (selectedExitPeer.value === dev.id) {
       selectedExitPeer.value = ''
       try {
-        await localApi.putAcceleration({
-          enabled: false,
-          dns_enabled: false,
-          dns_sources: dnsSources.value,
-          exit_peer: '',
-          custom_domains: mergedDomains.value,
-        })
+        const current = await localApi.getAcceleration()
+        await localApi.putAcceleration({ ...current, enabled: false, dns_enabled: false, exit_peer: '' })
         await localApi.applyAcceleration()
+        await experienceStore.refreshAcceleration()
       } catch {
-        /* 出口自动回退失败不阻断解绑 */
+        notify('已解除组网，但出口回退失败，请检查加速设置', 'negative')
       }
     }
-    notify(`已解除与 ${dev.name} 的好友连接`, 'positive')
-    await refreshAll()
-  } catch (err) {
-    notify(err instanceof Error ? err.message : '解除连接失败', 'negative')
+    notify(`已解除与 ${dev.name} 的好友组网`, 'positive')
+    await refreshCloudChanges('routes', 'shares', 'pairing', 'requests')
   } finally {
     unlinking.value = false
   }
@@ -2068,7 +3481,7 @@ async function generateCode(renew: boolean) {
     startCountdown(res.expires_in || 300)
     notify('配对码已生成（5 分钟有效）', 'positive')
   } catch (err) {
-    notify(err instanceof Error ? err.message : '生成配对码失败', 'negative')
+    notify(displayError(err, '生成配对码失败'), 'negative')
   } finally {
     generatingCode.value = false
   }
@@ -2078,7 +3491,7 @@ async function submitPairingRequest() {
   if (!localDevice.value || !inputCode.value.trim()) return
   submittingPair.value = true
   try {
-    const cleanCode = inputCode.value.replace(/\s+/g, '')
+    const cleanCode = inputCode.value.replace(/[\s-]+/g, '').toUpperCase()
     await pairingService.createRequest({
       code: cleanCode,
       source_node_id: localDevice.value.id,
@@ -2086,23 +3499,23 @@ async function submitPairingRequest() {
     })
     inputCode.value = ''
     inputMessage.value = ''
-    notify('配对请求已发送，等待对方确认', 'positive')
-    await refreshAll()
+    notify('组网请求已发送，等待对方确认', 'positive')
+    await refreshCloudChanges('requests', 'routes', 'shares', 'pairing')
   } catch (err) {
-    notify(err instanceof Error ? err.message : '发送配对请求失败', 'negative')
+    notify(displayError(err, '发送组网请求失败'), 'negative')
   } finally {
     submittingPair.value = false
   }
 }
 
-async function respondPairing(reqId: string | number, action: 'accept' | 'reject') {
+async function respondPairing(reqId: string | number, op: 'accept' | 'reject') {
   respondingId.value = String(reqId)
   try {
-    await pairingService.respondRequest(reqId, action)
-    notify(action === 'accept' ? '已同意连接，节点即将互通' : '已拒绝该配对请求', 'positive')
-    await refreshAll()
+    await pairingService.respondRequest(reqId, op)
+    notify(op === 'accept' ? '已同意组网，配置即将互通' : '已拒绝该组网请求', 'positive')
+    await refreshCloudChanges('requests', 'routes', 'shares', 'pairing')
   } catch (err) {
-    notify(err instanceof Error ? err.message : '处理配对请求失败', 'negative')
+    notify(displayError(err, '处理组网请求失败'), 'negative')
   } finally {
     respondingId.value = ''
   }
@@ -2112,16 +3525,18 @@ async function savePairingSettings() {
   savingSettings.value = true
   try {
     const res = await pairingService.updateSettings(editOutboundLimit.value)
+    experienceStore.invalidateSettings(liteKey('pairing'))
     pairingSettings.value = res
     showSettingsModal.value = false
-    notify('主动关联配额已更新', 'positive')
+    notify('主动组网额度已更新', 'positive')
   } catch (err) {
-    notify(err instanceof Error ? err.message : '保存设置失败', 'negative')
+    notify(displayError(err, '保存设置失败'), 'negative')
   } finally {
     savingSettings.value = false
   }
 }
 
+// ======================== MCP 探测 ========================
 async function openMcpModal() {
   showMcpModal.value = true
   if (mcpToolsCount.value === null) {
@@ -2137,7 +3552,7 @@ async function probeMcp() {
     const res = await localHttp.post(
       url,
       { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
-      { baseURL: '', timeout: 8000 }
+      { baseURL: '', timeout: 8000 },
     )
     const tools = (res.data as { result?: { tools?: unknown[] } })?.result?.tools
     if (Array.isArray(tools)) {
@@ -2150,12 +3565,29 @@ async function probeMcp() {
   }
 }
 
+// ======================== 键盘 ESC 关闭弹层 ========================
+function onKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Escape') return
+  if (sharePicker.value) { closeSharePicker(); return }
+  if (showAccountMenu.value) { showAccountMenu.value = false; return }
+  if (dangerDialog.value && !dangerBusy.value) { dangerDialog.value = null; return }
+  if (switchLocalTarget.value && !bindingLocal.value) { switchLocalTarget.value = null; return }
+  if (replaceTargetConfig.value) { replaceTargetConfig.value = null; return }
+  if (showConfigPicker.value) { showConfigPicker.value = false; return }
+  if (showSettingsModal.value) { showSettingsModal.value = false; return }
+  if (showMcpModal.value) { showMcpModal.value = false; return }
+  if (showAccelModal.value) { if (!applyingExit.value) showAccelModal.value = false; return }
+  if (showFriendPairModal.value) { showFriendPairModal.value = false; return }
+  if (showAddConfigModal.value) { closeAddConfigModal(); return }
+}
+
 onMounted(() => {
-  refreshAll()
+  window.addEventListener('keydown', onKeydown)
+  refreshAll(false)
   if (isLocalMode()) {
     tunnelTimer = setInterval(() => {
-      if (!loading.value && !document.hidden && selectedDevice.value?.isLocal) tunnel.poll()
-    }, 15000)
+      if (!loading.value && !document.hidden && selectedConfig.value?.isLocal) tunnel.poll()
+    }, runtimeInterval)
   }
   probeMcp()
   pollIncomingRemote()
@@ -2165,6 +3597,9 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
+  clearTimeout(expiryTimer)
+  window.removeEventListener('keydown', onKeydown)
   tunnel.dispose()
   clearInterval(tunnelTimer)
   if (countdownTimer) clearInterval(countdownTimer)

@@ -247,72 +247,14 @@
 
     <!-- 修复动作确认弹窗 -->
     <q-dialog v-model="repairOpen">
-      <div class="repair-modal">
-        <div class="repair-modal__head">
-          <div>
-            <h2 class="repair-modal__title">{{ repairTarget?.title }}</h2>
-            <div class="repair-modal__sub">{{ repairTarget?.description }}</div>
-          </div>
-          <button
-            type="button"
-            class="ui-btn ui-btn--ghost repair-modal__close"
-            aria-label="关闭"
-            @click="repairOpen = false"
-          >
-            <q-icon name="close" size="18px" />
-          </button>
-        </div>
-
-        <div class="repair-modal__body">
-          <div class="repair-modal__cmd ui-mono">mynet {{ repairTarget?.argv.join(' ') }}</div>
-          <div class="repair-modal__impact">影响：{{ repairTarget?.impact }}</div>
-
-          <q-checkbox
-            v-if="repairTarget?.mutating"
-            v-model="repairAcknowledged"
-            dense
-            label="我已了解影响，并确认现在执行"
-          />
-
-          <div v-if="repairResult" class="q-mt-md">
-            <div class="local-diag__muted q-mb-xs">执行结果</div>
-            <pre class="local-diag__raw ui-mono repair-modal__out">{{ repairResult }}</pre>
-          </div>
-          <div v-if="repairError" class="local-diag__err-text q-mt-sm">{{ repairError }}</div>
-        </div>
-
-        <div class="repair-modal__foot">
-          <button
-            type="button"
-            class="ui-btn ui-btn--outline ui-btn--sm"
-            :disabled="repairRunning"
-            @click="repairOpen = false"
-          >
-            取消
-          </button>
-          <button
-            type="button"
-            class="ui-btn ui-btn--sm"
-            :class="repairTarget?.mutating ? 'ui-btn--danger' : 'ui-btn--primary'"
-            :disabled="repairRunning || (repairTarget?.mutating ? !repairAcknowledged : false)"
-            @click="confirmRepair"
-          >
-            <q-spinner v-if="repairRunning" size="13px" color="white" />
-            <span>{{ repairRunning ? '执行中…' : '确认执行' }}</span>
-          </button>
-        </div>
-      </div>
+      <ActionProposalCard v-if="repairCard" :key="repairCard.id" :card="repairCard"
+        :busy="repairCard.status === 'running'" @cancel="repairOpen = false" @execute="confirmRepair" />
     </q-dialog>
 
     <!-- 本地 AI 排障抽屉 -->
-    <UserAiAssistant
+    <ScopedByokAssistant
+      :key="JSON.stringify([auth.currentTenant?.tenant_id, auth.user?.user_id, status?.node_id])"
       v-model="aiOpen"
-      :title-override="t('ai.localTitle')"
-      :subtitle-override="t('ai.localSubtitle')"
-      :context-snapshot="aiSnapshot"
-      :actions="actionOptions"
-      action-markers
-      @action-request="onActionRequest"
     />
   </div>
 </template>
@@ -322,72 +264,43 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { localGatewayApi, LocalApiError } from '../../services/local/localApi'
 import type { LocalNodeStatus } from '../../types/local'
-import UserAiAssistant from '../../components/ai/UserAiAssistant.vue'
+import ActionProposalCard from '../../components/ai/ActionProposalCard.vue'
+import { executeActionProposal, repairProposal, type ActionProposalCard as RepairCard } from '../../services/ai/actionProposals'
+import { useAuthStore } from '../../stores/auth'
+import ScopedByokAssistant from '../../components/ai/ScopedByokAssistant.vue'
 import AppPageHeader from '../../components/ui/AppPageHeader.vue'
 import AppSettingRow from '../../components/ui/AppSettingRow.vue'
-import { buildLocalDiagnosticSnapshot } from '../../services/ai/localContext'
 import {
   REPAIR_ACTIONS as repairActions,
-  actionCatalogForPrompt,
-  getRepairAction,
-  runRepairAction,
+
   type RepairAction,
 } from '../../services/local/repairActions'
 
 const { t } = useI18n()
 
+const auth = useAuthStore()
 const aiOpen = ref(false)
 const repairOpen = ref(false)
-const repairRunning = ref(false)
-const repairAcknowledged = ref(false)
-const repairTarget = ref<RepairAction | null>(null)
-const repairResult = ref('')
-const repairError = ref('')
+const repairCard = ref<RepairCard | null>(null)
 
 function openRepair(action: RepairAction): void {
-  repairTarget.value = action
-  repairAcknowledged.value = false
-  repairResult.value = ''
-  repairError.value = ''
+  repairCard.value = repairProposal(action)
   repairOpen.value = true
 }
 
-async function confirmRepair(): Promise<void> {
-  const action = repairTarget.value
-  if (!action) return
-  repairRunning.value = true
-  repairError.value = ''
-  repairResult.value = ''
+async function confirmRepair(card: RepairCard, confirmed: boolean): Promise<void> {
+  if (!repairOpen.value || card !== repairCard.value || card.status !== 'pending' || !confirmed) return
+  card.status = 'running'
   try {
-    const result = await runRepairAction(action.id, {
-      confirmed: action.mutating ? repairAcknowledged.value : true,
-    })
-    repairResult.value = ((result.stdout || '') + (result.stderr ? `\n${result.stderr}` : '')).trim() || '执行完成'
-    await loadStatus()
-    await runCheck().catch(() => undefined)
+    card.resultText = await executeActionProposal(card, confirmed)
+    card.status = 'done'
   } catch (e) {
-    repairError.value = e instanceof LocalApiError
-      ? (e.stdout || e.stderr || e.message)
-      : (e as Error).message
-  } finally {
-    repairRunning.value = false
+    card.status = 'error'
+    card.errorText = (e as Error).message
+    return
   }
-}
-
-const aiSnapshot = computed(() => buildLocalDiagnosticSnapshot({
-  scope: typeof statusObj.value.scope === 'string' ? statusObj.value.scope : null,
-  state: typeof status.value.state === 'string' ? status.value.state : null,
-  status: statusObj.value,
-  parity: parity.value,
-  checkOutput: checkOut.value,
-  actionCatalog: actionCatalogForPrompt(),
-}))
-
-const actionOptions = repairActions.map((action) => ({ id: action.id, title: action.title }))
-
-function onActionRequest(id: string): void {
-  const action = getRepairAction(id)
-  if (action) openRepair(action)
+  await loadStatus()
+  await runCheck().catch(() => undefined)
 }
 
 const tab = ref<'check' | 'parity' | 'facts' | 'raw' | 'repair'>('check')
@@ -637,74 +550,4 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 
-.repair-modal {
-  width: 480px;
-  max-width: calc(100vw - 32px);
-  background: var(--ui-bg-surface);
-  border: 1px solid var(--ui-border);
-  border-radius: 14px;
-  box-shadow: var(--ui-shadow-modal);
-  overflow: hidden;
-}
-
-.repair-modal__head {
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--ui-border);
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.repair-modal__title {
-  margin: 0;
-  font-size: 15.5px;
-  font-weight: 700;
-  color: var(--ui-text-primary);
-}
-
-.repair-modal__sub {
-  margin-top: 3px;
-  font-size: 12.5px;
-  color: var(--ui-text-muted);
-}
-
-.repair-modal__close {
-  width: 30px;
-  height: 30px;
-  padding: 0;
-}
-
-.repair-modal__body {
-  padding: 16px 20px;
-}
-
-.repair-modal__cmd {
-  padding: 8px 11px;
-  border-radius: 8px;
-  background: var(--ui-bg-canvas);
-  border: 1px solid var(--ui-border);
-  font-size: 12px;
-  color: var(--ui-text-primary);
-  margin-bottom: 10px;
-}
-
-.repair-modal__impact {
-  font-size: 13px;
-  color: var(--ui-text-secondary);
-  margin-bottom: 12px;
-}
-
-.repair-modal__out {
-  max-height: 220px;
-}
-
-.repair-modal__foot {
-  padding: 12px 20px;
-  border-top: 1px solid var(--ui-border);
-  background: var(--ui-bg-canvas);
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
 </style>

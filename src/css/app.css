@@ -19,6 +19,8 @@
 @import '../styles/experience.scss';
 @import '../styles/cloud-unified.scss';
 @import '../styles/ui-system.scss';
+/* Lite 布局随入口样式加载，避免路由切换时先绘制无样式内容。 */
+@import '../pages/extreme/extreme.css';
 
 /* 全局样式 */
 body {

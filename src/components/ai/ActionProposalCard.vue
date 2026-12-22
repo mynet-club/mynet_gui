@@ -13,7 +13,7 @@
           v-if="isDanger && card.status === 'pending'"
           color="negative"
           outline
-          label="高危操作"
+          label="请核对影响"
           class="q-mr-xs"
         />
         <q-badge
@@ -34,7 +34,7 @@
       </div>
 
       <q-checkbox
-        v-if="card.mutating && (card.status === 'pending' || (!localOnly && card.status === 'error'))"
+        v-if="card.mutating && card.status === 'pending'"
         v-model="checked"
         dense
         size="sm"
@@ -91,18 +91,18 @@
         />
         <q-btn v-if="localOnly && card.status === 'pending' && card.payload.name === 'remote_upgrade'"
           flat dense label="修改目标" :disable="busy" @click="emit('editTarget')" />
-        <q-btn v-if="localOnly && card.status === 'pending'" flat dense
+        <q-btn v-if="card.status === 'pending'" flat dense
           label="取消" :disable="busy" @click="emit('cancel')" />
         <q-btn
-          v-if="card.status === 'pending' || card.status === 'running' || (!localOnly && card.status === 'error')"
+          v-if="card.status === 'pending' || card.status === 'running'"
           unelevated
           dense
           size="sm"
           :color="isDanger ? 'negative' : 'primary'"
           :loading="card.status === 'running'"
           :disable="busy || (card.mutating && !checked)"
-          :label="isDanger ? '确认高危执行' : '确认执行'"
-          @click="emit('execute', card, card.mutating ? checked : true)"
+          label="确认执行"
+          @click="$event.isTrusted && emit('execute', card, !card.mutating || checked)"
         />
       </div>
     </q-card-section>

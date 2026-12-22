@@ -1,13 +1,13 @@
 <template>
   <div class="local-onboarding">
-    <div class="row items-center q-mb-md">
+    <div v-if="!embedded" class="row items-center q-mb-md">
       <div class="text-h5">配置向导</div>
       <q-space />
-      <q-btn v-if="!embedded" flat dense label="关闭" @click="goHome" />
+      <q-btn flat dense label="退出向导" :disable="busy" @click="goHome" />
     </div>
 
     <!-- 步骤条（登录统一走专属 /auth/login，本向导专注设备部署与接入） -->
-    <q-stepper v-model="step" animated flat class="q-mb-md">
+    <q-stepper v-if="!embedded" v-model="step" animated flat class="q-mb-md">
       <q-step :name="3" title="设备配置" icon="lan" :done="step > 3" />
       <q-step :name="4" title="接入本机" icon="link" :done="step > 4" />
       <q-step :name="5" title="完成" icon="check" />
@@ -24,9 +24,60 @@
       </p>
       <div class="row q-gutter-sm">
         <q-btn color="primary" label="前往登录" @click="goToLogin" />
-        <q-btn v-if="!embedded" flat label="稍后再说" @click="goHome" />
+        <q-btn flat label="稍后再说" @click="goHome" />
       </div>
     </MynetConfigCard>
+
+    <section v-else-if="embedded && step === 3" class="ex-glass ex-welcome">
+      <div v-if="resolving">正在识别本机配置…</div>
+      <template v-else-if="lookupFailed">
+        <strong>暂时无法确认已有配置</strong>
+        <button class="ex-btn primary" @click="resolveMachine">重新检测</button>
+      </template>
+      <template v-else>
+        <div class="ex-box-head">
+          <span class="ex-tag accent">{{ isPureNewUser ? '首次使用' : '新设备' }}</span>
+          <span class="ex-hint">{{ email }}</span>
+        </div>
+        <div>
+          <h1 class="ex-hero-title">{{ isPureNewUser ? '准备你的第一个配置' : '这台设备还没有绑定配置' }}</h1>
+          <p v-if="isPureNewUser">一个配置对应一台设备。之后换电脑、换手机，组网 IP 和好友关系都会保留。</p>
+          <p v-else>账号下已有 {{ allCandidateNodes.length }} 个配置。为这台设备新建一个，或接管一个已有配置。</p>
+        </div>
+        <div class="ex-box">
+          <label for="liteDeviceName"><b>为这台设备新建配置</b> <span v-if="!isPureNewUser" class="ex-tag accent">推荐</span></label>
+          <div class="ex-choice">
+            <input id="liteDeviceName" v-model="newNodeName" class="ex-input" :disabled="busy" maxlength="64"
+              placeholder="给这台设备起个名字" @keyup.enter="onAutoCreateAndConnect" />
+            <button class="ex-btn primary" :disabled="busy || !newNodeName.trim()" @click="onAutoCreateAndConnect">
+              {{ busy ? '正在准备配置…' : isPureNewUser ? '绑定到本机' : '新建并绑定' }}
+            </button>
+          </div>
+        </div>
+        <div v-if="isPureNewUser" class="ex-stack-sm">
+          <div v-for="(label, i) in ['创建配置', '分配组网 IP', '生成加密密钥', '同步到云端']" :key="label">
+            <span class="ex-tag accent">{{ i + 1 }}</span> {{ label }}
+          </div>
+        </div>
+        <template v-else>
+          <div>
+            <b>或接管已有配置</b>
+            <p>保留原组网 IP 与好友关系。最近 3 分钟内在线的配置受保护。</p>
+          </div>
+          <div class="ex-card ex-rows">
+            <div v-for="n in allCandidateNodes" :key="n.node_id" class="ex-row-item">
+              <div class="ex-row-main">
+                <div class="ex-row-title"><span>{{ n.node_name || n.node_id }}</span></div>
+                <div class="ex-row-sub">{{ [formatNodeIp(n.node_ip), n.os_name].filter(Boolean).join(' · ') }}</div>
+              </div>
+              <span v-if="n.online" class="ex-status s-online"><i />使用中</span>
+              <button v-else class="ex-btn tonal ex-sm" :disabled="busy" @click="openDeploymentConfirm(n)">接管</button>
+            </div>
+          </div>
+          <button class="ex-btn ghost" :disabled="busy" @click="goHome">暂不绑定，先看看</button>
+        </template>
+      </template>
+    </section>
 
     <!-- 3. 智能识别本机 / 新设备引导 -->
     <div v-else-if="step === 3">
@@ -132,7 +183,12 @@
     </MynetConfigCard>
 
     <!-- 所有已有节点共用选择与确认流程，包括本机历史匹配。 -->
-    <q-dialog :model-value="showNodePickerModal" persistent no-esc-dismiss no-backdrop-dismiss>
+    <q-dialog
+      :model-value="!embedded && showNodePickerModal"
+      :persistent="busy"
+      no-backdrop-dismiss
+      @update:model-value="open => { if (!open && showNodePickerModal) goHome() }"
+    >
       <q-card style="width: 720px; max-width: 92vw; max-height: 86vh; display: flex; flex-direction: column">
         <q-card-section class="row items-center q-pb-sm">
           <div>
@@ -142,6 +198,7 @@
             </div>
           </div>
           <q-space />
+          <q-btn flat dense label="退出向导" :disable="busy" @click="goHome" />
           <q-btn flat dense color="primary" label="重新检测" :disable="busy" @click="resolveMachine" />
           <q-badge color="primary" outline>{{ email || '已登录' }}</q-badge>
         </q-card-section>
@@ -270,6 +327,7 @@
           </template>
         </q-card-section>
         <q-card-actions align="right">
+          <q-btn flat label="退出向导" :disable="busy" @click="goHome" />
           <q-btn flat label="返回重选" :disable="busy" @click="closeDeploymentDialog" />
           <q-btn
             v-if="!deploymentTarget?.online"
@@ -290,7 +348,7 @@
 import { AxiosError } from 'axios'
 import { deploymentStatus } from './deploymentStatus'
 import { errorMessage } from '../../utils/feedback'
-import { isNodeStatusOnline } from '../../utils/onboardingState'
+import { activateDevice, bindDevice, checkDeviceOnline } from '../../services/local/deviceBinding'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
@@ -336,7 +394,7 @@ const onlineVerified = ref(false)
 const onlineTimedOut = ref(false)
 const connectInProgress = ref(false)
 const connectStage = ref('')
-const resolving = ref(false)
+const resolving = ref(props.embedded)
 const msg = ref('')
 const msgOk = ref(true)
 const email = ref('')
@@ -362,6 +420,7 @@ const connectFailed = ref(false)
 let pollGeneration = 0
 let expectedNodeId = ''
 let unmounted = false
+const lookup = new AbortController()
 
 const isPureNewUser = computed(
   () => !resolving.value && !lookupFailed.value && !matchedNode.value && unboundNodes.value.length === 0 && boundNodes.value.length === 0
@@ -440,12 +499,15 @@ function resetAccountScopedState() {
 }
 
 function goHome() {
+  if (busy.value || unmounted) return
+  lookup.abort()
+  deployPrivateHex.value = ''
   cancelPolling()
   if (props.embedded) {
     emit('close')
     return
   }
-  router.push('/local/home')
+  router.replace('/local/home')
 }
 
 function finishOnboarding() {
@@ -454,7 +516,7 @@ function finishOnboarding() {
     emit('completed')
     return
   }
-  router.push('/local/home')
+  router.replace('/local/home')
 }
 
 function toast(ok: boolean, text: string) {
@@ -479,7 +541,8 @@ function normalizeCandidate(raw: Record<string, unknown>): MachineCandidateNode 
 
 async function refreshSession() {
   try {
-    const r = await localHttp.get('/wizard/state')
+    const r = await localHttp.get('/wizard/state', { signal: lookup.signal })
+    if (lookup.signal.aborted) return
     const d = (r.data as {
       data?: {
         logged_in?: boolean
@@ -511,7 +574,8 @@ async function resolveMachine() {
   msg.value = ''
   matchedNode.value = null
   try {
-    const res = await localHttp.post('/wizard/resolve-machine', {}, { timeout: 60000 })
+    const res = await localHttp.post('/wizard/resolve-machine', {}, { timeout: 60000, signal: lookup.signal })
+    if (lookup.signal.aborted) return
     const data = (res.data as { data?: Record<string, unknown> })?.data || {}
     if (data.matched !== true && data.matched !== false) throw new Error('设备识别结果不完整')
     resolvedMachine.value = String(data.machine_id || '')
@@ -539,10 +603,12 @@ async function resolveMachine() {
     unboundNodes.value = (candidates.unbound_precreated || []).map(normalizeCandidate).filter((n) => n.node_id)
     boundNodes.value = (candidates.bound_devices || []).map(normalizeCandidate).filter((n) => n.node_id)
   } catch (e) {
+    if (lookup.signal.aborted) return
     // 云端 resolve-machine 暂不可用/返回 401/404/410 时，兜底拉取 /config/cloud 展示已有节点，
     // 绝不把接口失败误判成“账号下 0 个节点的新用户”。
     try {
-      const cloudRes = await localHttp.get('/config/cloud', { timeout: 30000 })
+      const cloudRes = await localHttp.get('/config/cloud', { timeout: 30000, signal: lookup.signal })
+      if (lookup.signal.aborted) return
       const cloudData = (cloudRes.data as { data?: { nodes?: Record<string, unknown>[] } | Record<string, unknown>[] })?.data
       const arr = Array.isArray(cloudData)
         ? cloudData
@@ -572,6 +638,7 @@ async function resolveMachine() {
     } catch {
       /* 兜底列表拉取也失败，按原错误提示 */
     }
+    if (lookup.signal.aborted) return
     lookupFailed.value = true
     const isAuthErr =
       (e instanceof LocalApiError && e.needLogin) ||
@@ -590,16 +657,7 @@ async function resolveMachine() {
 }
 
 async function activateAndConnect(nodeId: string, tenantOverride?: string, importedPrivateHex?: string) {
-  const { readLocalTenantId } = await import('../../services/local/localApi')
-  const tenant = tenantOverride || resolvedTenantId.value || (await readLocalTenantId()) || ''
-  if (!tenant) {
-    throw new Error('未能获取当前网络区（tenant），请重新登录')
-  }
-  await localHttp.post('/config/active', {
-    tenant,
-    node: nodeId,
-    setup_only: true
-  }, { timeout: 60000 })
+  await activateDevice(nodeId, tenantOverride || resolvedTenantId.value)
   if (importedPrivateHex) {
     await localHttp.post('/config/keys', {
       private_hex: importedPrivateHex,
@@ -627,21 +685,14 @@ async function confirmDeployment() {
   }
   busy.value = true
   try {
-    const res = await localHttp.post('/wizard/bind-machine', {
-      node_id: target.node_id,
-      ...(matchedNode.value?.online && target.node_id !== matchedNode.value.node_id && resolvedMachine.value
-        ? { separate_from: resolvedMachine.value } : {})
-    }, { timeout: 60000 })
-    const data = (res.data as { data?: { tenant_id?: string; node?: { node_id?: string | number } } })?.data
-    if (res.data?.success !== true || String(data?.node?.node_id ?? '') !== target.node_id) {
-      throw new Error('云端未确认所选节点，已停止部署，请重新检测')
-    }
+    const tenant = await bindDevice(target.node_id,
+      matchedNode.value?.online && target.node_id !== matchedNode.value.node_id ? resolvedMachine.value : undefined)
     deploymentDialogOpen.value = false
     deployPrivateHex.value = ''
     deployKeyMode.value = 'auto'
     separateFrom.value = ''
     toast(true, `已将节点「${target.node_name || target.node_id}」部署到本机`)
-    await activateAndConnect(target.node_id, data?.tenant_id, importedPrivateHex)
+    await activateAndConnect(target.node_id, tenant, importedPrivateHex)
   } catch (e) {
     if (isDeploymentConflict(e)) {
       deploymentDialogOpen.value = false
@@ -705,16 +756,6 @@ function parseConnectSteps(raw: unknown): ConnectStepView[] {
     .filter((s) => s.name !== '')
 }
 
-async function probeNodeOnlineOnce(): Promise<boolean> {
-  try {
-    const res = await localHttp.get('/node-status', { timeout: 8000 })
-    const data = (res.data as { data?: Record<string, unknown> })?.data ?? res.data
-    return isNodeStatusOnline(data, expectedNodeId)
-  } catch {
-    return false
-  }
-}
-
 async function pollUntilOnline(maxAttempts = 10, intervalMs = 1500): Promise<boolean> {
   const gen = ++pollGeneration
   waitingOnline.value = true
@@ -722,7 +763,7 @@ async function pollUntilOnline(maxAttempts = 10, intervalMs = 1500): Promise<boo
   try {
     for (let i = 0; i < maxAttempts; i += 1) {
       if (unmounted || gen !== pollGeneration) return false
-      const online = await probeNodeOnlineOnce()
+      const online = await checkDeviceOnline(expectedNodeId)
       if (unmounted || gen !== pollGeneration) return false
       if (online) {
         onlineVerified.value = true
@@ -814,7 +855,7 @@ async function onConnect() {
     // 409 operation_in_progress 或请求超时：先核对本机真实状态，避免盲目重复提交
     if (status === 409 || body.code === 'operation_in_progress' || axiosErr?.code === 'ECONNABORTED') {
       connectInProgress.value = true
-      const alreadyOnline = await probeNodeOnlineOnce()
+      const alreadyOnline = await checkDeviceOnline(expectedNodeId)
       if (alreadyOnline) {
         onlineVerified.value = true
         connectInProgress.value = false
@@ -861,18 +902,18 @@ watch(
 
 onMounted(async () => {
   await refreshSession()
-  await store.refreshAll().catch(() => undefined)
+  if (lookup.signal.aborted) return
   if (logged.value) {
     step.value = 3
     await resolveMachine()
   } else {
     step.value = 2
-    goToLogin()
   }
 })
 
 onUnmounted(() => {
   unmounted = true
+  lookup.abort()
   cancelPolling()
 })
 </script>

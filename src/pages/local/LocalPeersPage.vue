@@ -1,7 +1,7 @@
 <template>
   <div class="local-peers">
     <div class="text-h5 q-mb-md">节点与对端</div>
-    <MynetAsyncState :state="uiState" :error="err" @retry="load">
+    <MynetAsyncState :state="uiState" :error="err" @retry="store.refreshNode()">
       <MynetConfigCard title="对端列表" subtitle="来自本机 node-status">
         <q-table
           flat
@@ -25,24 +25,20 @@
 </template>
 
 <script setup lang="ts">
-import { errorMessage } from '../../utils/feedback'
 import { useExperienceStore } from '../../stores/experience'
-import { computed, onMounted, ref } from 'vue'
-import { buildNodeNameMap, mergePersistedNames, loadPersistedNames, peerDisplayName, type NodeNameSource } from '../../utils/nodeDisplay'
-import { localGatewayApi, LocalApiError } from '../../services/local/localApi'
-import type { LocalNodeStatus, UiState } from '../../types/local'
+import { computed } from 'vue'
+import { peerDisplayName } from '../../utils/nodeDisplay'
+import type { UiState } from '../../types/local'
 import MynetAsyncState from '../../components/mynet/MynetAsyncState.vue'
 import MynetConfigCard from '../../components/mynet/MynetConfigCard.vue'
 
 const store = useExperienceStore()
-const status = ref<LocalNodeStatus>({})
-const nodeNames = ref<NodeNameSource>({})
-const err = ref<LocalApiError | null>(null)
-const loading = ref(false)
+const status = computed(() => store.nodeStatus)
+const nodeNames = computed(() => store.nodeNames)
+const err = computed(() => store.nodeError)
 
 const uiState = computed<UiState>(() => {
-  if (loading.value && !status.value.peers) return 'loading'
-  if (err.value && !status.value.peers) return 'error'
+  if (!store.nodeReady) return err.value ? 'error' : 'loading'
   return 'ready'
 })
 
@@ -66,31 +62,4 @@ const cols = [
   { name: 'reach', label: '可达', field: 'reach', align: 'left' as const }
 ]
 
-async function load() {
-  loading.value = true
-  err.value = null
-  try {
-    status.value = await localGatewayApi.getNodeStatus()
-  } catch (e) {
-    err.value = e instanceof LocalApiError ? e : new LocalApiError({ success: false, message: errorMessage(e) })
-  } finally {
-    loading.value = false
-  }
-}
-
-async function loadNodeNames() {
-  try {
-    const { localApi } = await import('../../services/local/localApi')
-    const ids = (status.value.peers || []).map((p) => p.node_id).filter((x): x is string => !!x)
-    const res = await localApi.getNodeNames(ids)
-    nodeNames.value = mergePersistedNames(res.names || {})
-  } catch {
-    nodeNames.value = loadPersistedNames()
-  }
-}
-
-onMounted(() => {
-  load()
-  loadNodeNames()
-})
 </script>

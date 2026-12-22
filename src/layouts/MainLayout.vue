@@ -284,7 +284,7 @@
       <q-tooltip anchor="top middle" self="bottom middle">{{ $t('ai.title') }}</q-tooltip>
     </q-btn>
 
-    <UserAiAssistant v-model="showAi" />
+    <ScopedByokAssistant :key="JSON.stringify([currentTenant?.tenant_id, user?.user_id])" v-model="showAi" />
   </q-layout>
 </template>
 
@@ -298,7 +298,7 @@ import { useAuthStore } from '../stores/auth'
 import { useZoneWorkspaceStore } from '../stores/zoneWorkspace'
 import { useTenants } from '../composables/useTenants'
 import { useAssistantDrawer } from '../services/ai/assistantSessionController'
-import UserAiAssistant from '../components/ai/UserAiAssistant.vue'
+import ScopedByokAssistant from '../components/ai/ScopedByokAssistant.vue'
 import ModeSwitcher from '../components/common/ModeSwitcher.vue'
 import HeaderUtilityBar from '../components/common/HeaderUtilityBar.vue'
 import { isLocalMode } from '../config/localMode'

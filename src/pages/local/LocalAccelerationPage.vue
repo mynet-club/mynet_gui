@@ -4,7 +4,7 @@
     <AppPageHeader
       title="域名加速"
       subtitle="按域名规则将指定流量经优选出口节点转发，并支持 DNS 接管与本地三名单叠加。"
-      :badge="draft.enabled ? '运行中' : '已关闭'"
+      :badge="!draft.enabled ? '已关闭' : draft.global_mode && !store.acceleration?.runtime?.active ? '未就绪' : '运行中'"
       :badge-tone="draft.enabled ? 'ok' : 'muted'"
       :badge-dot="true"
     >
@@ -32,10 +32,15 @@
     <AppNoticeBanner
       v-else-if="!draft.enabled"
       tone="info"
-      message="域名加速当前已关闭；开启下方主开关后，出口转发与 DNS 接管将立即生效。"
+      message="加速当前已关闭。开启后可分别设置全局模式和 DNS 接管。"
     />
     <AppNoticeBanner
-      v-else-if="!draft.dns_enabled"
+      v-else-if="draft.global_mode && !store.acceleration?.runtime?.active"
+      tone="warn"
+      :message="store.acceleration?.runtime?.state === 'global_error' ? '全局模式应用失败，请检查防火墙权限和路由。IPv6 阻断未确认。' : '全局模式尚未确认生效，请刷新状态检查 IPv6 阻断与出口路由。'"
+    />
+    <AppNoticeBanner
+      v-else-if="!draft.dns_enabled && !draft.global_mode"
       tone="warn"
       message="域名加速已开启，但 DNS 接管未开启：当前仅按出口/路由转发，不做域名加速。"
     />
@@ -52,7 +57,7 @@
           </div>
           <div>
             <div class="ui-hero-title">
-              <span>{{ draft.enabled ? '域名分流加速已生效' : '域名加速已暂停' }}</span>
+              <span>{{ !draft.enabled ? '域名加速已暂停' : draft.global_mode ? '全局模式 · IPv4' : '域名分流加速已生效' }}</span>
               <span
                 v-if="draft.enabled && exitNodeLine"
                 class="ui-pill"
@@ -98,6 +103,18 @@
         title="转发与规则配置"
         description="点击右侧按钮在独立浮层中完成配置，保存后立即下发至本机域名加速。"
       >
+        <AppSettingRow v-if="store.isDesktop" label="全局模式"
+          hint="除本机直连网段、常用私网、传输端点和直连 IP 外，所有 IPv4 流量均走所选出口。启用期间阻断 IPv6 网络流量，关闭后解除阻断。">
+          <div class="row-sub">
+            {{ draft.global_mode ? '全局模式优先于域名和 IP 名单，关闭后恢复原分流。' :
+              !primaryExitOption ? '请先选择出口节点。' : !draft.enabled ? '请先开启加速。' : '当前按名单分流。' }}
+          </div>
+          <template #action>
+            <q-toggle v-model="draft.global_mode" aria-label="全局模式" class="ui-accent-toggle"
+              :disable="store.applying || (!draft.global_mode && (!primaryExitOption || !draft.enabled))"
+              @update:model-value="onToggleGlobal" />
+          </template>
+        </AppSettingRow>
         <!-- Row 1：出口节点 -->
         <AppSettingRow
           label="出口节点"
@@ -172,7 +189,7 @@
             </span>
           </div>
           <div class="row-sub">
-            加速 {{ draft.custom_domains.length }} 条 · 直连 {{ localDirectCount }} 条 · 拦截 {{ localBlockedCount }} 条（优先级：拦截 &gt; 直连 &gt; 加速）
+            加速 {{ localAccelCount }} 条 · 直连 {{ localDirectCount }} 条 · 拦截 {{ localBlockedCount }} 条（优先级：拦截 &gt; 直连 &gt; 加速）
           </div>
           <template #action>
             <button
@@ -311,7 +328,7 @@
                 :class="{ 'is-active': domainTab === 'accel' }"
                 @click="domainTab = 'accel'"
               >
-                加速名单（{{ draft.custom_domains.length }}）
+                加速名单（{{ localAccelCount }}）
               </button>
               <button
                 type="button"
@@ -412,7 +429,7 @@
           <!-- 加速名单（专家模式） -->
           <div v-else-if="domainTab === 'accel'" class="domains-grid">
             <div class="domains-col">
-              <div class="domains-col__label">本机自定义加速（每行一个域名）</div>
+              <div class="domains-col__label">本机自定义加速（每行一个域名或 IPv4/CIDR）</div>
               <q-input
                 v-model="customDomainsText"
                 type="textarea"
@@ -448,7 +465,7 @@
           <!-- 直连名单 -->
           <div v-else-if="domainTab === 'direct'" class="domains-grid">
             <div class="domains-col">
-              <div class="domains-col__label">本机强制直连（优先级高于加速）</div>
+              <div class="domains-col__label">本机强制直连（每行一个域名或 IPv4/CIDR，优先级高于加速）</div>
               <q-input
                 v-model="customDirectText"
                 type="textarea"
@@ -551,7 +568,7 @@ import { notifyError } from 'src/composables/useNotify'
 import { errorMessage as displayError } from 'src/utils/feedback'
 import { computed, onMounted, ref, watch } from 'vue'
 import { LocalStorage, useQuasar } from 'quasar'
-import { mergePersistedNames, loadPersistedNames, peerDisplayName, type NodeNameSource } from '../../utils/nodeDisplay'
+import { peerDisplayName } from '../../utils/nodeDisplay'
 import { formatExitNodeDetail, formatExitNodeLine, exitNodeTone } from '../../utils/exitProbe'
 import {
   AI_DOMAIN_PRESETS,
@@ -562,9 +579,10 @@ import {
   type AiDomainPreset,
   type AiPresetCategoryId
 } from '../../utils/aiDomainPresets'
+import { mergeDomainsAndIps, splitDomainsAndIps } from '../../utils/ruleEntries'
 import { useExperienceStore } from '../../stores/experience'
 import { localApi, localGatewayApi } from '../../services/local/localApi'
-import type { AccelerationConfig, LocalPeer } from '../../types/local'
+import type { AccelerationConfig } from '../../types/local'
 import MynetAsyncState from '../../components/mynet/MynetAsyncState.vue'
 import AppPageHeader from '../../components/ui/AppPageHeader.vue'
 import AppSettingGroup from '../../components/ui/AppSettingGroup.vue'
@@ -591,8 +609,8 @@ const dnsDrawerOpen = ref(false)
 const domainsModalOpen = ref(false)
 
 const exitMulti = ref<string[]>([])
-const peerList = ref<LocalPeer[]>([])
-const nodeNames = ref<NodeNameSource>({})
+const peerList = computed(() => store.nodeStatus.peers || [])
+const nodeNames = computed(() => store.nodeNames)
 const cloudDomains = ref<string[]>([])
 const cloudSearch = ref('')
 const domainExpertMode = ref<boolean>(LocalStorage.getItem<boolean>(DOMAIN_EXPERT_MODE_KEY) ?? false)
@@ -618,6 +636,8 @@ const draft = ref(emptyDraft())
 
 const customDomainsText = ref('')
 const customDirectText = ref('')
+const customIps = ref<string[]>([])
+const customDirectIps = ref<string[]>([])
 const customDnsText = ref('')
 const dnsDraftText = ref('')
 const dnsUpstreams = ref<string[]>([])
@@ -637,10 +657,11 @@ function parseIps(raw: string): string[] {
   return raw.split(/[\n,\s]+/).map((s) => s.trim()).filter(Boolean)
 }
 
+const localAccelCount = computed(() => parseLines(customDomainsText.value).length)
 const localDirectCount = computed(() => parseLines(customDirectText.value).length)
 const localBlockedCount = computed(() => parseLines(blockedText.value).length)
 const localDomainTotal = computed(() =>
-  draft.value.custom_domains.length + localDirectCount.value + localBlockedCount.value
+  localAccelCount.value + localDirectCount.value + localBlockedCount.value
 )
 
 const dnsRows = computed(() => {
@@ -741,7 +762,7 @@ const cloudDirectBox = computed(() => {
   return cloudDirect.value.filter((d) => d.toLowerCase().includes(q)).join('\n')
 })
 
-const customDirectList = computed(() => parseLines(customDirectText.value))
+const customDirectList = computed(() => splitDomainsAndIps(parseLines(customDirectText.value)).domains)
 
 const presetEnabledMap = computed<Record<string, boolean>>(() => {
   const map: Record<string, boolean> = {}
@@ -779,15 +800,17 @@ const filteredPresets = computed(() => {
 })
 
 function onTogglePreset(preset: AiDomainPreset, enable: boolean) {
+  const accelSplit = splitDomainsAndIps(parseLines(customDomainsText.value))
+  const directSplit = splitDomainsAndIps(parseLines(customDirectText.value))
   const next = togglePresetDomains(
     preset,
     enable,
     cloudDomains.value,
-    parseLines(customDomainsText.value),
-    parseLines(customDirectText.value)
+    accelSplit.domains,
+    directSplit.domains
   )
-  customDomainsText.value = next.customAccel.join('\n')
-  customDirectText.value = next.customDirect.join('\n')
+  customDomainsText.value = mergeDomainsAndIps(next.customAccel, accelSplit.ips).join('\n')
+  customDirectText.value = mergeDomainsAndIps(next.customDirect, directSplit.ips).join('\n')
 }
 
 watch(domainExpertMode, (enabled) => {
@@ -798,7 +821,9 @@ watch(domainExpertMode, (enabled) => {
 })
 
 watch(customDomainsText, (text) => {
-  draft.value.custom_domains = parseLines(text)
+  const { domains, ips } = splitDomainsAndIps(parseLines(text))
+  draft.value.custom_domains = domains
+  customIps.value = ips
 })
 
 function notify(message: string, type: 'positive' | 'warning' | 'negative' = 'positive') {
@@ -809,6 +834,7 @@ function notify(message: string, type: 'positive' | 'warning' | 'negative' = 'po
 function resetDraftFromStore() {
   const acc = store.acceleration as {
     enabled?: boolean
+    global_mode?: boolean
     dns_enabled?: boolean
     exit_peer?: string
     dns_sources?: string[]
@@ -817,6 +843,7 @@ function resetDraftFromStore() {
   } | null
   draft.value = {
     enabled: acc?.enabled ?? false,
+    global_mode: !!acc?.global_mode,
     dns_enabled: acc?.dns_enabled ?? false,
     dns_sources: (acc?.dns_sources && acc.dns_sources.length ? acc.dns_sources : ['custom', 'tenant', 'peer', 'clean_public']) as string[],
     custom_dns: [...(acc?.custom_dns || draft.value.custom_dns || [])],
@@ -826,24 +853,30 @@ function resetDraftFromStore() {
   if (!exitMulti.value.length && draft.value.exit_peer) {
     exitMulti.value = [draft.value.exit_peer]
   }
-  customDomainsText.value = draft.value.custom_domains.join('\n')
+  customDomainsText.value = mergeDomainsAndIps(draft.value.custom_domains, customIps.value).join('\n')
   customDnsText.value = (draft.value.custom_dns || []).join('\n')
 }
 
 async function loadPluginProxyData() {
   try {
-    const d = await localGatewayApi.getPluginProxy() as {
+    const d = await store.readSetting('proxy', () => localGatewayApi.getPluginProxy()) as {
       effective?: { policy?: { exits?: { node_id?: string; enabled?: boolean; order?: number }[] } }
       local?: {
         policy?: {
           exits?: { node_id?: string; enabled?: boolean; order?: number }[]
-          domain_rules?: { custom_direct?: string[] }
+          domain_rules?: {
+            custom_direct?: string[]
+            custom_ips?: string[]
+            custom_direct_ips?: string[]
+          }
         }
       }
       plugin_exits?: { node_id?: string; enabled?: boolean; order?: number }[]
     }
-    const list = d.local?.policy?.domain_rules?.custom_direct || []
-    customDirectText.value = list.join('\n')
+    const dr = d.local?.policy?.domain_rules
+    customIps.value = dr?.custom_ips || []
+    customDirectIps.value = dr?.custom_direct_ips || []
+    customDirectText.value = mergeDomainsAndIps(dr?.custom_direct || [], customDirectIps.value).join('\n')
     const source = (d.local?.policy?.exits?.length && d.local.policy.exits)
       || (d.effective?.policy?.exits?.length && d.effective.policy.exits)
       || d.plugin_exits
@@ -861,25 +894,37 @@ async function loadPluginProxyData() {
   }
 }
 
-async function savePluginProxyPatch(opts: { customDirect?: string[]; exits?: string[] }) {
+async function savePluginProxyPatch(opts: {
+  customDirect?: string[]
+  customIps?: string[]
+  customDirectIps?: string[]
+  exits?: string[]
+}) {
   const d = await localGatewayApi.getPluginProxy() as {
     local?: { policy?: Record<string, unknown> }
   }
   const policy = { ...(d.local?.policy || {}) }
-  if (opts.customDirect !== undefined) {
+  if (
+    opts.customDirect !== undefined ||
+    opts.customIps !== undefined ||
+    opts.customDirectIps !== undefined
+  ) {
     const dr = { ...((policy.domain_rules as Record<string, unknown>) || {}) }
-    dr.custom_direct = opts.customDirect
+    if (opts.customDirect !== undefined) dr.custom_direct = opts.customDirect
+    if (opts.customIps !== undefined) dr.custom_ips = opts.customIps
+    if (opts.customDirectIps !== undefined) dr.custom_direct_ips = opts.customDirectIps
     policy.domain_rules = dr
   }
   if (opts.exits !== undefined) {
     policy.exits = opts.exits.map((id, i) => ({ node_id: id, enabled: true, weight: 10, order: i + 1 }))
   }
   await localGatewayApi.postPluginProxy(policy)
+  store.invalidateSettings()
 }
 
 async function loadDomainsData() {
   try {
-    const res = await localApi.getDomains()
+    const res = await store.readSetting('domains', () => localApi.getDomains())
     cloudDomains.value = res.cloud_domains ?? []
     blockedText.value = (res.custom_blocked || []).join('\n')
     blockEnabled.value = res.blocked_enabled !== false
@@ -892,7 +937,7 @@ async function loadDomainsData() {
 
 async function loadDnsConfig() {
   try {
-    const r = await localGatewayApi.runCommand(['proxy', 'dns-hook', 'dns', 'status', '--json'], 10000)
+    const r = await store.readSetting('dns', () => localGatewayApi.runCommand(['proxy', 'dns-hook', 'dns', 'status', '--json'], 10000))
     const d = JSON.parse(r.stdout || '{}') as { upstreams?: string[] }
     dnsUpstreams.value = d.upstreams || []
   } catch {
@@ -902,7 +947,7 @@ async function loadDnsConfig() {
 
 async function loadAdblock() {
   try {
-    const r = await localGatewayApi.runCommand(['proxy', 'dns-hook', 'ad-block', 'status'], 15000)
+    const r = await store.readSetting('adblock', () => localGatewayApi.runCommand(['proxy', 'dns-hook', 'ad-block', 'status'], 15000))
     const t = r.stdout || ''
     const on = /enabled=true|已启用/.test(t)
     const m = t.match(/domains=(\d+)/)
@@ -923,8 +968,7 @@ async function onRefreshAll() {
       loadPluginProxyData(),
       loadDnsConfig(),
       loadDomainsData(),
-      loadAdblock(),
-      localGatewayApi.getNodeStatus().then((st) => { peerList.value = st.peers || [] })
+      loadAdblock()
     ])
     resetDraftFromStore()
   } finally {
@@ -932,10 +976,22 @@ async function onRefreshAll() {
   }
 }
 
+async function onToggleGlobal(v: boolean) {
+  errorMsg.value = ''
+  draft.value.global_mode = v
+  try {
+    await store.applyAcceleration(draft.value)
+    notify('已保存，PC 加速会话将在下一次刷新时更新路由。')
+  } catch (e) {
+    errorMsg.value = displayError(e)
+    resetDraftFromStore()
+  }
+}
+
 async function onToggleEnabled(v: boolean | number | null) {
   errorMsg.value = ''
   draft.value.enabled = !!v
-  if (!draft.value.enabled) draft.value.dns_enabled = false
+  if (!draft.value.enabled) { draft.value.dns_enabled = false; draft.value.global_mode = false }
   try {
     await store.applyAcceleration(draft.value)
     try { await savePluginProxyPatch({ exits: exitMulti.value }) } catch { /* 不挡总开关 */ }
@@ -1009,6 +1065,7 @@ async function onRefreshDomains() {
   refreshingDomains.value = true
   try {
     const res = await localApi.refreshDomains()
+    store.invalidateSettings()
     cloudDomains.value = res.cloud_domains ?? []
     notify('云端加速清单已刷新')
   } catch (e) {
@@ -1023,19 +1080,39 @@ async function onSaveDomainsModal() {
   errorMsg.value = ''
   try {
     if (domainTab.value === 'presets') {
-      draft.value.custom_domains = parseLines(customDomainsText.value)
+      const accelSplit = splitDomainsAndIps(parseLines(customDomainsText.value))
+      const directSplit = splitDomainsAndIps(parseLines(customDirectText.value))
+      draft.value.custom_domains = accelSplit.domains
+      customIps.value = accelSplit.ips
+      customDirectIps.value = directSplit.ips
+      await savePluginProxyPatch({
+        customIps: accelSplit.ips,
+        customDirect: directSplit.domains,
+        customDirectIps: directSplit.ips
+      })
       await store.applyAcceleration(draft.value)
-      await savePluginProxyPatch({ customDirect: parseLines(customDirectText.value) })
       notify('AI 与开发加速设置已保存生效')
     } else if (domainTab.value === 'block') {
       await localApi.putBlocked(parseLines(blockedText.value), blockEnabled.value)
+      store.invalidateSettings()
       await loadAdblock()
       notify('拦截名单已保存生效')
     } else if (domainTab.value === 'direct') {
-      await savePluginProxyPatch({ customDirect: parseLines(customDirectText.value) })
+      const directSplit = splitDomainsAndIps(parseLines(customDirectText.value))
+      customDirectIps.value = directSplit.ips
+      await savePluginProxyPatch({
+        customDirect: directSplit.domains,
+        customDirectIps: directSplit.ips
+      })
+      if (draft.value.enabled) {
+        await store.applyAcceleration(draft.value)
+      }
       notify('直连名单已保存生效')
     } else {
-      draft.value.custom_domains = parseLines(customDomainsText.value)
+      const accelSplit = splitDomainsAndIps(parseLines(customDomainsText.value))
+      draft.value.custom_domains = accelSplit.domains
+      customIps.value = accelSplit.ips
+      await savePluginProxyPatch({ customIps: accelSplit.ips })
       await store.applyAcceleration(draft.value)
       notify('加速名单已保存生效')
     }
@@ -1048,11 +1125,7 @@ async function onSaveDomainsModal() {
 }
 
 onMounted(() => {
-  Promise.allSettled([store.refreshAll(), loadPluginProxyData()]).then(() => resetDraftFromStore())
-  localGatewayApi.getNodeStatus().then((st) => { peerList.value = st.peers || [] }).catch(() => undefined)
-  localApi.getNodeNames()
-    .then((res) => { nodeNames.value = mergePersistedNames(res.names || {}) })
-    .catch(() => { nodeNames.value = loadPersistedNames() })
+  Promise.allSettled([store.refreshAll(false), loadPluginProxyData()]).then(() => resetDraftFromStore())
   loadAdblock()
   loadDnsConfig()
   loadDomainsData()

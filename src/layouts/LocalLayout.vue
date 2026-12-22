@@ -201,6 +201,9 @@
             :action-label="banner.actionLabel"
             @action="onBannerAction"
           />
+          <div v-if="showNode && store.nodeStale" class="q-pa-sm" role="status">
+            {{ store.nodeError ? '节点状态刷新失败，显示的数据可能已过期。' : '正在更新节点状态，当前显示上次记录。' }}
+          </div>
           <router-view />
         </div>
       </q-page>
@@ -222,7 +225,7 @@
       <q-tooltip anchor="top middle" self="bottom middle">本机 AI 助手（自选模型 / Key）</q-tooltip>
     </q-btn>
 
-    <LocalByokAiAssistant v-model="showLocalAi" />
+    <ScopedByokAssistant v-model="showLocalAi" />
   </q-layout>
 </template>
 
@@ -233,12 +236,14 @@ const iconUrl = (import.meta.env.BASE_URL || '/') + 'icons/icon.png'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { LocalStorage, useQuasar } from 'quasar'
+import { NODE_NAMES_KEY } from '../utils/nodeDisplay'
+import { runtimeInterval } from '../stores/localRead'
 import { useExperienceStore } from '../stores/experience'
 import { AUTH_EXPIRED_EVENT } from '../utils/tokenManager'
 import { useAssistantDrawer } from '../services/ai/assistantSessionController'
 import MynetStatusBanner from '../components/mynet/MynetStatusBanner.vue'
 import MynetLoginDialog from '../components/mynet/MynetLoginDialog.vue'
-import LocalByokAiAssistant from '../components/ai/LocalByokAiAssistant.vue'
+import ScopedByokAssistant from '../components/ai/ScopedByokAssistant.vue'
 import ModeSwitcher from '../components/common/ModeSwitcher.vue'
 import HeaderUtilityBar from '../components/common/HeaderUtilityBar.vue'
 
@@ -255,11 +260,10 @@ watch(left, (open) => LocalStorage.set('mynet_drawer_open', open))
 
 const formLabel = computed(() => (store.isGateway ? 'GW' : 'PC'))
 
-const identityName = ref('')
 const session = computed(() => {
   const w = store.experience?.wizard as Record<string, unknown> | undefined
   const node =
-    identityName.value ||
+    store.identityName ||
     String(w?.node_name || '') ||
     String((store.experience?.node as { node_name?: string } | undefined)?.node_name || '') ||
     ''
@@ -281,15 +285,6 @@ const localStatusDotClass = computed(() => {
 const currentBreadcrumbLabel = computed(() => {
   return String(route.meta?.title || (store.isGateway ? '网关总览' : '本机状态'))
 })
-
-async function loadIdentityName() {
-  try {
-    const { localHttp } = await import('../services/local/localApi')
-    const res = await localHttp.get('/config/identity')
-    const d = (res.data as { data?: { node_name?: string } })?.data
-    if (d?.node_name) identityName.value = d.node_name
-  } catch { /* optional */ }
-}
 
 const localNavItems = computed(() => {
   if (store.isGateway) {
@@ -379,20 +374,11 @@ function openHelpDocs() {
 }
 
 function onLoggedIn() {
-  store.refreshAll().catch(() => undefined)
-  loadIdentityName()
+  void refreshView()
 }
 
 async function onRefresh() {
-  await store.refreshAll()
-  await store.refreshCapabilities()
-  await loadIdentityName()
-  try {
-    const { localApi } = await import('../services/local/localApi')
-    const res = await localApi.refreshNodeNames()
-    const { replacePersistedNames } = await import('../utils/nodeDisplay')
-    replacePersistedNames(res.names || {})
-  } catch { /* 离线/未登录保留旧缓存 */ }
+  await Promise.all([refreshView(true), store.refreshNames().catch(() => undefined)])
 }
 
 function onBannerAction() {
@@ -416,33 +402,43 @@ function onBannerAction() {
   store.refreshAll().catch(() => undefined)
 }
 
-function startNameWarmup() {
-  const tick = () => {
-    import('../services/local/localApi')
-      .then(async (m) => {
-        const res = await m.localApi.getNodeNames()
-        const { mergePersistedNames } = await import('../utils/nodeDisplay')
-        mergePersistedNames(res.names || {})
-      })
-      .catch(() => undefined)
-  }
-  tick()
-  const timer = window.setInterval(tick, 5 * 60 * 1000)
-  onUnmounted(() => window.clearInterval(timer))
+const showNode = computed(() => [
+  'home', 'node-local', 'overview', 'peers', 'network', 'acceleration-proxy', 'acceleration-utc'
+].includes(String(route.name)))
+
+async function refreshView(force = false) {
+  await store.refreshAll(force)
+  if (showNode.value && !store.nodeReady) await store.refreshNode(false)
+}
+
+function backgroundRefresh() {
+  if (document.hidden || store.applying || loginOpen.value || store.loading) return
+  if (showNode.value) void store.refreshNode(false)
+}
+
+watch(() => route.path, backgroundRefresh)
+let refreshTimer: number
+function onStorage(event: StorageEvent) {
+  if (event.key === NODE_NAMES_KEY || event.key === null) store.syncNames()
 }
 
 function onAuthExpired() {
+  store.resetSession()
   loginOpen.value = true
 }
 
 onMounted(() => {
-  store.refreshAll().catch(() => undefined)
-  loadIdentityName()
-  startNameWarmup()
+  void refreshView()
+  refreshTimer = window.setInterval(backgroundRefresh, runtimeInterval)
+  document.addEventListener('visibilitychange', backgroundRefresh)
+  window.addEventListener('storage', onStorage)
   window.addEventListener(AUTH_EXPIRED_EVENT, onAuthExpired)
 })
 
 onUnmounted(() => {
+  window.clearInterval(refreshTimer)
+  document.removeEventListener('visibilitychange', backgroundRefresh)
+  window.removeEventListener('storage', onStorage)
   window.removeEventListener(AUTH_EXPIRED_EVENT, onAuthExpired)
 })
 </script>

@@ -4,7 +4,7 @@
       <q-toolbar class="ai-toolbar">
         <q-icon name="smart_toy" size="22px" class="q-mr-sm" />
         <div class="column ai-title-col">
-          <div class="text-subtitle1 ellipsis">本机 AI 助手</div>
+          <div class="text-subtitle1 ellipsis">MyNet 助手</div>
           <div class="text-caption subtitle-text ellipsis">
             {{ activeModelBadge }}
           </div>
@@ -32,15 +32,30 @@
             {{ kbStatus.synced ? `本地知识库已同步（${kbStatus.docCount} 篇 / ${kbStatus.chunkCount} 块），点击重新同步` : '同步本地知识库' }}
           </q-tooltip>
         </q-btn>
+        <q-btn flat round dense icon="history" aria-label="最近操作记录" @click="historyOpen = !historyOpen">
+          <q-tooltip>最近操作记录与回滚</q-tooltip>
+        </q-btn>
         <q-btn flat round dense icon="restart_alt" aria-label="清空对话" :disable="streaming" @click="reset">
           <q-tooltip>清空对话</q-tooltip>
         </q-btn>
         <q-btn flat round dense icon="close" aria-label="关闭" @click="open = false" />
       </q-toolbar>
 
+      <slot />
+      <IdleTipsCarousel
+        :paused="streaming || executingProposal || draft.trim() !== ''"
+        @select-tip="onSelectIdleTip"
+      />
+      <OperationHistoryPanel
+        v-if="historyOpen"
+        :scope="sessionKey || ''"
+        :busy="streaming || executingProposal"
+        @close="historyOpen = false"
+        @rollback-preview="onRollbackPreview"
+      />
       <q-separator />
 
-      <q-banner v-if="!isConfigured" dense class="bg-warning text-dark">
+      <q-banner v-if="!isQuickMode && !isConfigured" dense class="bg-warning text-dark">
         <div class="row items-center justify-between no-wrap q-gutter-sm">
           <span>尚未配置智能助手模型，点击右侧配置 API Key 后即可开始对话。</span>
           <q-btn
@@ -103,10 +118,10 @@
         :streaming="streaming"
         :busy="streaming || executingProposal"
         :send-cooldown="sendCooldown"
-        :can-send-quick="isConfigured"
-        empty-title="本机智能排障与配置助手"
-        empty-hint="支持按需调用本机检查、对端一致性、脱敏日志与云端拓扑工具；所有写操作均以结构化确认卡片呈现，经你点击确认后才会执行。"
-        :quick-questions="quickQuestions"
+        :can-send-quick="isQuickMode || isConfigured"
+        empty-title="MyNet 智能助手"
+        empty-hint="请先核对上方会话目标。切换设备后，原会话的待确认操作将取消。"
+        :quick-questions="target && target !== 'local' ? [] : isQuickMode ? localPrompts : quickQuestions"
         :copied-message-index="copiedMessageIndex"
         :is-near-bottom="isNearBottom"
         show-user-copy
@@ -118,7 +133,7 @@
         :run-action-label="id => `执行：${actionTitle(id)}`"
         @scroll="onMessagesScroll"
         @scroll-to-bottom="scrollToBottom(true)"
-        @ask-quick="q => askQuick(q)"
+        @ask-quick="q => isQuickMode ? runQuickInput(q) : askQuick(q)"
         @toggle-traces="toggleTraces"
         @markdown-click="onMarkdownClick"
         @cancel-proposal="card => { card.status = 'cancelled' }"
@@ -198,51 +213,17 @@
         v-model:slash-selected-index="slashSelectedIndex"
         :slash-commands="matchedSlashCommands"
         :slash-menu-open="slashMenuOpen"
-        :placeholder="executingProposal ? '正在执行当前操作，请等待完成后再继续对话…' : '输入 / 查看快捷命令（如 /list），或直接描述排障需求…'"
-        :input-disabled="!isConfigured || executingProposal"
+        :placeholder="executingProposal ? '正在执行当前操作，请等待完成后再继续对话…' : isQuickMode ? '本机快捷模式：输入“检查本机”“关闭 DNS 加速”“添加域名 a.com, b.com”或搜索帮助…' : '输入 / 查看快捷命令（如 /list），或直接描述排障需求…'"
+        :input-disabled="(!isQuickMode && !isConfigured) || executingProposal"
         :list-disabled="streaming || executingProposal"
         :streaming="streaming"
-        :can-send="canSend"
+        :can-send="effectiveCanSend"
         @dismiss-slash="slashMenuDismissed = true"
         @select-slash="executeSlashCommand"
         @push-list="pushCommonActionsMessage"
         @stop="stop"
         @enter="onInputEnter"
       />
-    </q-card>
-  </q-dialog>
-
-  <!-- 旧 [[action:id]] 本机修复动作确认卡片 -->
-  <q-dialog v-model="repairOpen">
-    <q-card style="min-width: 420px; max-width: 92vw">
-      <q-card-section class="text-subtitle1">{{ repairTarget?.title }}</q-card-section>
-      <q-card-section class="q-pt-none">
-        <div class="text-caption text-grey-7 q-mb-sm">{{ repairTarget?.description }}</div>
-        <div class="mono text-caption command-preview q-mb-sm">mynet {{ repairTarget?.argv.join(' ') }}</div>
-        <div class="text-body2 q-mb-sm">影响：{{ repairTarget?.impact }}</div>
-        <q-checkbox
-          v-if="repairTarget?.mutating"
-          v-model="repairAcknowledged"
-          dense
-          label="我已了解影响，并确认现在执行"
-        />
-        <div v-if="repairResult" class="q-mt-sm">
-          <div class="text-caption text-grey-7">执行结果</div>
-          <pre class="raw mono compact">{{ repairResult }}</pre>
-        </div>
-        <div v-if="repairError" class="text-negative text-caption q-mt-sm">{{ repairError }}</div>
-      </q-card-section>
-      <q-card-actions align="right">
-        <q-btn flat label="取消" v-close-popup :disable="repairRunning" />
-        <q-btn
-          unelevated
-          :color="repairTarget?.mutating ? 'warning' : 'primary'"
-          :label="repairRunning ? '执行中…' : '确认执行'"
-          :loading="repairRunning"
-          :disable="repairTarget?.mutating ? !repairAcknowledged : false"
-          @click="confirmRepair"
-        />
-      </q-card-actions>
     </q-card>
   </q-dialog>
 
@@ -274,31 +255,41 @@ import AssistantMessageList from './AssistantMessageList.vue'
 import AssistantComposer from './AssistantComposer.vue'
 import NetworkReportCard from './NetworkReportCard.vue'
 import InteractiveQuestionsCard from './InteractiveQuestionsCard.vue'
-import { LocalApiError } from '../../services/local/localApi'
+import IdleTipsCarousel, { type IdleTipItem } from './IdleTipsCarousel.vue'
+import OperationHistoryPanel from './OperationHistoryPanel.vue'
+import { repairProposal } from '../../services/ai/actionProposals'
+import { detectCrossDeviceWriteIntent, type AssistantTarget, type KnownScopeNode } from '../../services/ai/assistantScope'
+import type { AssistantServiceMode } from '../../services/ai/assistantMode'
+import { continueDomains, runQuickAction } from '../../services/ai/quickActions'
+import { previewTrustedOperation, type AssistantHistoryEntry } from '../../services/ai/trustedExecution'
 import {
   REPAIR_ACTIONS,
   getRepairAction,
-  runRepairAction,
-  type RepairAction,
 } from '../../services/local/repairActions'
 
 const NEAR_BOTTOM_PX = 80
 
 const props = defineProps<{
   modelValue: boolean
-  uiMode?: AssistantUiMode
+  uiMode?: AssistantUiMode | undefined
   sessionKey?: string
+  target?: AssistantTarget
+  serviceMode?: AssistantServiceMode
+  targetOffline?: boolean
+  knownNodes?: KnownScopeNode[]
+  localNodeId?: string
 }>()
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
+  'switch-target': [target: AssistantTarget]
 }>()
 
 const $q = useQuasar()
 const route = useRoute()
 const router = useRouter()
 
-const session = useByokAssistantController(props.sessionKey || 'byo')
+const session = useByokAssistantController(props.sessionKey || 'byo', props.target)
 
 const {
   messages,
@@ -323,7 +314,6 @@ const {
   canSend,
   syncByokState,
   onSyncKb,
-  refreshLocalSnapshot,
   reset,
   askQuick,
   pushCommonActionsMessage,
@@ -375,6 +365,13 @@ watch(
 )
 
 const configDialogOpen = ref(false)
+const historyOpen = ref(false)
+const isQuickMode = computed(() => props.serviceMode === 'quick')
+const effectiveCanSend = computed(() => (
+  isQuickMode.value
+    ? !streaming.value && !executingProposal.value && !sendCooldown.value && draft.value.trim() !== ''
+    : canSend.value
+))
 const messageListRef = ref<{ scrollToBottom: () => void } | null>(null)
 let previousScroll = 0
 
@@ -404,6 +401,8 @@ function toggleTraces(index: number): void {
 }
 
 const knownActionIds = REPAIR_ACTIONS.map((a) => a.id)
+const localPrompts = ['检查本机', '本机 IP', '添加加速域名', '删除加速域名', '查看在线设备', '查看 DNS 加速域名', '开启 DNS 加速', '关闭 DNS 加速',
+  '查看 GNB 版本', '检查 GNB 更新', '查看 UTC 状态', '查看共享状态', '重新应用配置', '重启组网服务']
 const quickQuestions = [
   '新手上手：检查我的进度，一步步带我完成注册、建节点和分享加速',
   '帮我深度检查本机健康状态、对端一致性和最近日志',
@@ -413,7 +412,7 @@ const quickQuestions = [
 
 const matchedSlashCommands = computed(() => matchSlashCommands(draft.value, 'local'))
 const slashMenuOpen = computed(
-  () => !streaming.value && !slashMenuDismissed.value && matchedSlashCommands.value.length > 0,
+  () => !isQuickMode.value && !streaming.value && !slashMenuDismissed.value && matchedSlashCommands.value.length > 0,
 )
 
 watch(draft, () => {
@@ -459,6 +458,7 @@ function canCopyAssistant(message: AssistantUiMessage): boolean {
 }
 
 function messageActionIds(message: AssistantUiMessage): string[] {
+  if (props.target && props.target !== 'local') return []
   return message.role === 'assistant' && !message.pending && !message.proposals?.length && !message.inputForms?.length
     ? extractActionIds(message.content, knownActionIds)
     : []
@@ -466,6 +466,90 @@ function messageActionIds(message: AssistantUiMessage): string[] {
 
 function actionTitle(id: string): string {
   return getRepairAction(id)?.title ?? id
+}
+
+let quickTurn = 0
+let domainPrompt: string | undefined
+watch(() => [props.target, props.sessionKey, props.serviceMode, open.value], () => {
+  quickTurn++
+  domainPrompt = undefined
+})
+onBeforeUnmount(() => { quickTurn++ })
+
+async function runQuickInput(question: string): Promise<void> {
+  const text = question.trim()
+  if (!text || streaming.value || executingProposal.value) return
+  const turn = ++quickTurn
+  session.retireDecisions()
+  draft.value = ''
+  messages.value.push({ role: 'user', content: text })
+  scrollToBottom(true)
+  try {
+    const input = continueDomains(text, domainPrompt)
+    domainPrompt = undefined
+    const result = await runQuickAction(input, props.target || 'local', props.sessionKey)
+    if (turn !== quickTurn) return
+    domainPrompt = result.domainPrompt
+    if (result.updatePackage && open.value) {
+      window.dispatchEvent(new CustomEvent('mynet:assistant-update', { detail: result.updatePackage }))
+    }
+    messages.value.push({
+      role: 'assistant',
+      content: result.text,
+      ...(result.proposal ? { proposals: [result.proposal] } : {}),
+    })
+  } catch (e) {
+    if (turn !== quickTurn) return
+    messages.value.push({ role: 'assistant', content: `快捷操作执行失败：${(e as Error).message}` })
+  }
+  scrollToBottom(true)
+}
+
+function onSelectIdleTip(tip: IdleTipItem): void {
+  if (streaming.value || executingProposal.value) return
+  if (isQuickMode.value || !isConfigured.value) {
+    runQuickInput(tip.prompt).catch(() => undefined)
+    return
+  }
+  askQuick(tip.prompt)
+}
+
+async function onRollbackPreview(entry: AssistantHistoryEntry): Promise<void> {
+  if (!entry.rollback_action || streaming.value || executingProposal.value) return
+  historyOpen.value = false
+  try {
+    const turn = ++quickTurn
+    const preview = await previewTrustedOperation(entry.rollback_action, entry.rollback_params || {}, { scope: props.sessionKey })
+    if (turn !== quickTurn) return
+    session.retireDecisions()
+    messages.value.push({
+      role: 'assistant',
+      content: `已生成「${entry.title || entry.action}」的回滚预览，请核对后明确点击确认。`,
+      proposals: [
+        {
+          id: `rollback-${Date.now()}`,
+          kind: 'byo_local_change',
+          title: `回滚：${entry.title || entry.action}`,
+          summary: preview.summary || '将恢复至变更前状态，需再次确认后才会执行。',
+          impact: preview.impact || '恢复变更前的本机设置。',
+          riskLevel: preview.risk_level === 'danger' ? 'danger' : 'normal',
+          mutating: true,
+          paramsPreview: preview.params_preview || [{ label: '目标操作', value: entry.title || entry.action }],
+          payload: {
+            name: entry.rollback_action,
+            trusted_action: entry.rollback_action,
+            trusted_operation_id: preview.operation_id,
+            trusted_binding: preview.binding,
+            args: entry.rollback_params || {},
+          },
+          status: 'pending',
+        },
+      ],
+    })
+    scrollToBottom(true)
+  } catch (e) {
+    $q.notify?.({ type: 'warning', message: `无法生成回滚预览：${(e as Error).message}` })
+  }
 }
 
 function onInputEnter(): void {
@@ -476,51 +560,43 @@ function onInputEnter(): void {
       return
     }
   }
-  const exact = resolveExactSlashCommand(draft.value, 'local')
+  const exact = !isQuickMode.value && resolveExactSlashCommand(draft.value, 'local')
   if (exact) {
     executeSlashCommand(exact)
+    return
+  }
+  const cross = detectCrossDeviceWriteIntent(
+    draft.value,
+    props.target || 'local',
+    props.knownNodes || [],
+    props.localNodeId || '',
+  )
+  if (cross) {
+    const asked = draft.value.trim()
+    draft.value = ''
+    messages.value.push({ role: 'user', content: asked })
+    messages.value.push({
+      role: 'assistant',
+      content: `当前会话对象为「本机」，检测到你要操作其他设备（${cross.label}）。为避免误操作，未直接修改，请先切换到对应设备会话后重新生成预览。`,
+    })
+    emit('switch-target', cross.target)
+    scrollToBottom(true)
+    return
+  }
+  if (isQuickMode.value) {
+    runQuickInput(draft.value).catch(() => undefined)
     return
   }
   send().catch(() => undefined)
 }
 
-// ── 旧 [[action:id]] 本机修复动作确认卡片 ──
-const repairOpen = ref(false)
-const repairRunning = ref(false)
-const repairAcknowledged = ref(false)
-const repairTarget = ref<RepairAction | null>(null)
-const repairResult = ref('')
-const repairError = ref('')
-
 function openRepairById(id: string): void {
+  if ((props.target && props.target !== 'local') || streaming.value || executingProposal.value) return
   const action = getRepairAction(id)
   if (!action) return
-  repairTarget.value = action
-  repairAcknowledged.value = false
-  repairResult.value = ''
-  repairError.value = ''
-  repairOpen.value = true
-}
-
-async function confirmRepair(): Promise<void> {
-  const action = repairTarget.value
-  if (!action) return
-  repairRunning.value = true
-  repairError.value = ''
-  repairResult.value = ''
-  try {
-    const result = await runRepairAction(action.id, {
-      confirmed: action.mutating ? repairAcknowledged.value : true,
-    })
-    repairResult.value = ((result.stdout || '') + (result.stderr ? `\n${result.stderr}` : '')).trim() || '执行完成'
-    await refreshLocalSnapshot(true)
-  } catch (e) {
-    repairError.value = e instanceof LocalApiError
-      ? (e.stdout || e.stderr || e.message)
-      : (e as Error).message
-  } finally {
-    repairRunning.value = false
-  }
+  session.retireDecisions()
+  messages.value.push({ role: 'assistant', content: '请核对本机操作。', proposals: [repairProposal(action)] })
+  scrollToBottom(true)
 }
 
 const unbindView = session.bindView({

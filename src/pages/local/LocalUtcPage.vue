@@ -300,11 +300,12 @@ import { notifyError } from 'src/composables/useNotify'
 import { errorMessage as displayError } from 'src/utils/feedback'
 import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
-import { localApi, localGatewayApi } from '../../services/local/localApi'
+import { useExperienceStore } from '../../stores/experience'
+import { localApi } from '../../services/local/localApi'
 import { describeUtcError, utcService } from '../../services/utc/utcService'
-import type { LocalNodeStatus, LocalUtcPairView, LocalUtcStatus } from '../../types/local'
+import type { LocalUtcPairView, LocalUtcStatus } from '../../types/local'
 import { utcModeLabel, utcPairReasonLabel, utcPairStateMeta } from '../../utils/utcFormat'
-import { loadPersistedNames, peerDisplayName } from '../../utils/nodeDisplay'
+import { peerDisplayName } from '../../utils/nodeDisplay'
 import { enrollUtcEndpoint } from '../../utils/utcEnrollment'
 import { applyPairIntent } from '../../utils/utcPairAction'
 import AppPageHeader from '../../components/ui/AppPageHeader.vue'
@@ -314,10 +315,11 @@ import AppConfirmDialog from '../../components/ui/AppConfirmDialog.vue'
 const $q = useQuasar()
 
 const status = ref<LocalUtcStatus | null>(null)
-const nodeStatus = ref<LocalNodeStatus | null>(null)
+const store = useExperienceStore()
+const nodeStatus = computed(() => store.nodeStatus)
 const pairs = ref<LocalUtcPairView[]>([])
 const pairBusy = ref<number | null>(null)
-const nodeNames = ref(loadPersistedNames())
+const nodeNames = computed(() => store.nodeNames)
 const loading = ref(false)
 const toggling = ref(false)
 const syncing = ref(false)
@@ -441,15 +443,12 @@ async function refresh() {
   loading.value = true
   errorMsg.value = ''
   try {
-    const [nextStatus, nextPairs, nextNodeStatus] = await Promise.all([
+    const [nextStatus, nextPairs] = await Promise.all([
       localApi.getUtcStatus(),
       localApi.getUtcPairs().catch(() => null),
-      localGatewayApi.getNodeStatus().catch(() => null)
     ])
     status.value = nextStatus
     pairs.value = nextPairs?.pairs || []
-    nodeStatus.value = nextNodeStatus
-    nodeNames.value = loadPersistedNames()
   } catch (e) {
     errorMsg.value = displayError(e)
   } finally {

@@ -14,6 +14,7 @@
         <q-btn flat round dense icon="close" :aria-label="t('common.close')" @click="open = false" />
       </q-toolbar>
 
+      <slot name="header-extra" />
       <q-separator />
 
       <q-banner v-if="!loggedIn" dense class="bg-warning text-dark">
@@ -66,6 +67,7 @@
         @toggle-traces="toggleTraces"
         @markdown-click="onMarkdownClick"
         @execute-proposal="onExecuteProposal"
+        @cancel-proposal="card => { if (card.status === 'pending') card.status = 'cancelled' }"
         @action-click="id => emit('action-request', id)"
         @suggestion-click="onSuggestionClick"
         @copy-message="copyFullMessage"
@@ -148,8 +150,9 @@ const props = withDefaults(defineProps<{
   actions?: Array<{ id: string; title: string }>
   /** 是否解析动作标记（云端助手不开） */
   actionMarkers?: boolean
-  uiMode?: AssistantUiMode
-  sessionKey?: string
+  target?: import('../../services/ai/assistantScope').AssistantTarget
+  uiMode?: AssistantUiMode | undefined
+  sessionKey?: string | undefined
 }>(), {
   contextSnapshot: '',
   titleOverride: '',
@@ -169,7 +172,7 @@ const router = useRouter()
 const { t } = useI18n()
 
 const resolvedSessionKey = props.sessionKey || (props.actionMarkers ? 'cloud-local-diag' : 'cloud')
-const session = useCloudAssistantController(resolvedSessionKey)
+const session = useCloudAssistantController(resolvedSessionKey, props.target)
 
 const {
   messages,

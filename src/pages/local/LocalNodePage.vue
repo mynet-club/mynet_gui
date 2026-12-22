@@ -43,7 +43,7 @@
                 <q-item-section>一致性检查</q-item-section>
               </q-item>
               <q-separator />
-              <q-item clickable v-close-popup @click="loadAll">
+              <q-item clickable v-close-popup @click="loadAll()">
                 <q-item-section>刷新状态</q-item-section>
               </q-item>
             </q-list>
@@ -361,7 +361,6 @@ import { useQuasar } from 'quasar'
 import { useExperienceStore } from '../../stores/experience'
 import { localGatewayApi } from '../../services/local/localApi'
 import { useLocalCommand } from '../../composables/useLocalCommand'
-import type { LocalNodeStatus } from '../../types/local'
 import AppPageHeader from '../../components/ui/AppPageHeader.vue'
 import AppSettingGroup from '../../components/ui/AppSettingGroup.vue'
 import AppSettingRow from '../../components/ui/AppSettingRow.vue'
@@ -373,8 +372,8 @@ import AppConfirmDialog from '../../components/ui/AppConfirmDialog.vue'
 const $q = useQuasar()
 const store = useExperienceStore()
 const cmd = useLocalCommand()
-const status = ref<LocalNodeStatus>({})
-const identity = ref<Record<string, string>>({})
+const status = computed(() => store.nodeStatus)
+const identity = computed(() => store.identityInfo)
 const keys = ref<{ pub?: string; public_hex?: string; algorithm?: string }>({})
 const currentPublicKey = computed(() => (keys.value.public_hex || keys.value.pub || '').trim())
 const showSwitch = ref(false)
@@ -656,17 +655,16 @@ async function openSwitchDialog() {
   await loadCloudNodes()
 }
 
-async function loadAll() {
-  try { status.value = await localGatewayApi.getNodeStatus() } catch { /* partial */ }
+async function loadAll(initial = false) {
+  const update = initial ? undefined : store.refreshAll()
   try {
-    const id = await localGatewayApi.runCommand(['config', 'identity', '--json'], 15000)
-    identity.value = JSON.parse(id.stdout || '{}')
+    keys.value = await store.readSetting('publicKey', async () => {
+      const k = await localGatewayApi.runCommand(['config', 'keys', '--json'], 15000)
+      const { pub, public_hex, algorithm } = JSON.parse(k.stdout || '{}')
+      return { pub, public_hex, algorithm }
+    }, !initial)
   } catch { /* optional */ }
-  try {
-    const k = await localGatewayApi.runCommand(['config', 'keys', '--json'], 15000)
-    keys.value = JSON.parse(k.stdout || '{}')
-  } catch { /* optional */ }
-  store.refreshAcceleration().catch(() => undefined)
+  await update
 }
 
 async function loadCloudNodes() {
@@ -820,8 +818,8 @@ async function onExport() {
     activeKeyOp.value = ''
   }
 }
-function onPull() { cmd.run(['config', 'pull', '--json'], '同步配置', 90000).then(loadAll) }
-function onApply() { cmd.run(['apply', '--auto'], '应用配置', 90000).then(loadAll) }
+function onPull() { cmd.run(['config', 'pull', '--json'], '同步配置', 90000).then(() => loadAll()) }
+function onApply() { cmd.run(['apply', '--auto'], '应用配置', 90000).then(() => loadAll()) }
 async function onParity() {
   try {
     const r = await localGatewayApi.runCommand(['config', 'parity', '--json'], 20000)
@@ -832,9 +830,7 @@ async function onParity() {
 }
 
 onMounted(() => {
-  loadAll()
-  loadCloudNodes()
-  loadBackups()
+  loadAll(true)
 })
 </script>
 

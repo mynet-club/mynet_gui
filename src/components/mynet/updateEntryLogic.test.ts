@@ -594,3 +594,12 @@ describe('更新中心', () => {
     expect(groups.flatMap(g => g.rows)).toHaveLength(view.components.length)
   })
 })
+
+it('shows overall progress and transfer rate while downloading a component', () => {
+  const message = localTransactionMessage({
+    phase: 'DOWNLOADING', package: 'mynet-agent', downloaded_bytes: 1048576,
+    total_bytes: 2097152, speed_bps: 25600,
+  })
+  expect(message).toContain('mynet-agent · 50%')
+  expect(message).toContain('1.0 MiB / 2.0 MiB · 25 KiB/s')
+})

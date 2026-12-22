@@ -31,6 +31,9 @@ import {
   projectMcpToolsFromRegistry,
   resolveLegacyToolAction,
 } from './actionRegistry'
+import {
+  confirmAndExecuteTrustedOperation, previewTrustedOperation,
+} from './trustedExecution'
 import type { ByokToolDefinition } from './byokChat'
 
 export {
@@ -893,7 +896,11 @@ async function tryCallLocalMcpTool(
       .map((c) => c.text as string)
     if (textParts.length === 0) return uncertain()
     const merged = textParts.join('\n')
-    const detail = redactJsonValue(safeJsonParse(merged)) as NetworkResult
+    const envelope = safeJsonParse(merged)
+    if (envelope.preview_only === true && args.confirm === true) {
+      return { isError: true, content: JSON.stringify({ error: '当前连接仅提供预览，未执行。请在设备管理页操作。' }) }
+    }
+    const detail = redactJsonValue(envelope) as NetworkResult
     if (body.result?.isError) return { isError: true, content: truncateRedacted(merged) }
     let inputForm: InteractiveInputForm | undefined
     let proposal: ActionProposalCard | undefined
@@ -1728,7 +1735,7 @@ const previewTools = new Set(['remote_deploy_node', 'remote_deploy_openwrt', 're
 const directWrites = new Set(['run_local_repair', 'set_local_acceleration', 'set_local_utc_relay',
   'set_upgrade_config', 'run_upgrade', 'mynet_write_share_file', 'set_gateway_proxy'])
 
-export async function previewByoTool(name: string, raw: string): Promise<ToolExecutionResult> {
+export async function previewByoTool(name: string, raw: string, scope = ''): Promise<ToolExecutionResult> {
   const parsedArgs = JSON.parse(raw || '{}')
   if (!parsedArgs || typeof parsedArgs !== 'object' || Array.isArray(parsedArgs)) throw new Error('工具参数格式错误')
   const resolved = resolveLegacyToolAction(name, parsedArgs as Record<string, unknown>)
@@ -1746,14 +1753,28 @@ export async function previewByoTool(name: string, raw: string): Promise<ToolExe
       throw new Error('本机升级不能用于远端设备')
     }
     delete args.confirm
+    const preview = scope && ['set_local_acceleration', 'mynet_manage_exit_domains'].includes(resolvedName)
+      ? await previewTrustedOperation(resolved.action.action_id, args, { scope }) : undefined
+    const normalOps = new Set(['set_local_acceleration', 'mynet_manage_exit_domains', 'set_upgrade_config', 'set_local_utc_relay'])
+    const riskLevel: 'normal' | 'danger' = normalOps.has(resolvedName) ? 'normal' : 'danger'
     return {
       content: '{"pending":true}',
       proposal: {
         id: makeProposalId(), kind: 'byo_local_change', title: LOCAL_AI_TOOL_LABELS[resolvedName] || resolved.action.title_zh || resolvedName,
-        summary: '仅在当前本机执行，请核对目标和参数。', impact: '可能更改本机配置、文件或中断当前服务。',
-        riskLevel: 'danger', mutating: true, status: 'pending',
+        summary: '仅在当前本机执行，请核对目标和参数。', impact: ({
+          run_upgrade: '更新所选组件，相关服务可能短暂重启。',
+          set_local_acceleration: '更改本机加速设置，现有域名列表会保留。',
+          set_local_utc_relay: '更改本机中继开关，可能影响正在使用中继的连接。',
+          set_upgrade_config: '保存更新偏好，后续检查将使用新设置。',
+          mynet_write_share_file: '写入指定的共享文件，其他共享用户可看到变更。',
+          set_gateway_proxy: '应用网关分流设置，后续连接将使用新策略。',
+          mynet_manage_exit_domains: '更新本机加速域名列表，未涉及的其他域名保持不变。',
+        } as Record<string, string>)[resolvedName] || '执行所选修复，相关服务可能短暂重启。',
+        riskLevel, mutating: true, status: 'pending',
         paramsPreview: [{ label: '目标', value: '当前本机' }, { label: '参数', value: truncateRedacted(args) }],
-        payload: { name: resolvedName, args, action_id: resolved.action.action_id },
+        payload: { name: resolvedName, args, action_id: resolved.action.action_id,
+          trusted_operation_id: preview?.operation_id, trusted_binding: preview?.binding,
+          trusted_action: resolved.action.action_id },
       },
     }
   }
@@ -1766,11 +1787,29 @@ export function toolFailed(result: ToolExecutionResult) {
 }
 
 export async function confirmByoChange(card: ActionProposalCard, confirmed: boolean) {
+  if (confirmed !== true || card.kind !== 'byo_local_change') {
+    throw new Error('本机操作未确认或无效')
+  }
+  if (typeof card.payload.trusted_operation_id === 'string' && card.payload.trusted_operation_id) {
+    const trustedOut = await confirmAndExecuteTrustedOperation({
+      operationId: card.payload.trusted_operation_id,
+      binding: card.payload.trusted_binding,
+      action: String(card.payload.trusted_action || card.payload.name || ''),
+      title: card.title,
+      summary: card.summary,
+      impact: card.impact || card.summary,
+      trustedUserEvent: true,
+    })
+    if (trustedOut.status === 'error') throw new Error(trustedOut.text)
+    if (trustedOut.status === 'preview_only') return { status: 'unknown', text: trustedOut.text } as const
+    if (trustedOut.status === 'cancelled') return { status: 'cancelled', text: trustedOut.text } as const
+    return { status: trustedOut.status, text: trustedOut.text } as const
+  }
   const { name, args } = card.payload
   const resolved = typeof name === 'string' && args && typeof args === 'object' && !Array.isArray(args)
     ? resolveLegacyToolAction(name, args as Record<string, unknown>)
     : null
-  if (!confirmed || card.kind !== 'byo_local_change' || typeof name !== 'string' || !resolved || !resolved.isMutating ||
+  if (typeof name !== 'string' || !resolved || !resolved.isMutating ||
       (card.payload.action_id !== undefined && card.payload.action_id !== resolved.action.action_id) ||
       (resolved.toolName === 'cancel_task' || !directWrites.has(resolved.toolName) && !networkWrites.has(resolved.toolName) && resolved.toolName !== 'apply_network_tuning' && resolved.toolName !== 'mynet_manage_exit_domains') || !args || typeof args !== 'object') {
     throw new Error('本机操作未确认或无效')
@@ -1778,6 +1817,9 @@ export async function confirmByoChange(card: ActionProposalCard, confirmed: bool
   const resolvedName = resolved.toolName
   const result = await dispatchLocalAiTool(resolvedName, JSON.stringify({ ...resolved.args, confirm: true }))
   const receipt = safeJsonParse(result.content)
+  if (receipt.preview_only === true || (result.isError && /仅提供预览/.test(String(receipt.error || '')))) {
+    throw new Error(String(receipt.error || '当前连接仅提供预览，未执行。请在设备管理页或 MyNet 桌面端操作。'))
+  }
   if (networkWrites.has(resolvedName) || resolvedName === 'apply_network_tuning') {
     if (receipt.state === 'unknown') return { status: 'unknown', text: '回执不明，请核验，勿重复提交。' } as const
     if (toolFailed(result)) throw new Error(String(receipt.error || '执行失败'))
