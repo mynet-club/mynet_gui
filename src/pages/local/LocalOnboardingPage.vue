@@ -297,7 +297,7 @@
 import { AxiosError } from 'axios'
 import { deploymentStatus } from './deploymentStatus'
 import { errorMessage } from '../../utils/feedback'
-import { isNodeStatusOnline } from '../../utils/onboardingState'
+import { activateDevice, bindDevice, checkDeviceOnline } from '../../services/local/deviceBinding'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
@@ -606,16 +606,7 @@ async function resolveMachine() {
 }
 
 async function activateAndConnect(nodeId: string, tenantOverride?: string, importedPrivateHex?: string) {
-  const { readLocalTenantId } = await import('../../services/local/localApi')
-  const tenant = tenantOverride || resolvedTenantId.value || (await readLocalTenantId()) || ''
-  if (!tenant) {
-    throw new Error('未能获取当前网络区（tenant），请重新登录')
-  }
-  await localHttp.post('/config/active', {
-    tenant,
-    node: nodeId,
-    setup_only: true
-  }, { timeout: 60000 })
+  await activateDevice(nodeId, tenantOverride || resolvedTenantId.value)
   if (importedPrivateHex) {
     await localHttp.post('/config/keys', {
       private_hex: importedPrivateHex,
@@ -643,21 +634,14 @@ async function confirmDeployment() {
   }
   busy.value = true
   try {
-    const res = await localHttp.post('/wizard/bind-machine', {
-      node_id: target.node_id,
-      ...(matchedNode.value?.online && target.node_id !== matchedNode.value.node_id && resolvedMachine.value
-        ? { separate_from: resolvedMachine.value } : {})
-    }, { timeout: 60000 })
-    const data = (res.data as { data?: { tenant_id?: string; node?: { node_id?: string | number } } })?.data
-    if (res.data?.success !== true || String(data?.node?.node_id ?? '') !== target.node_id) {
-      throw new Error('云端未确认所选节点，已停止部署，请重新检测')
-    }
+    const tenant = await bindDevice(target.node_id,
+      matchedNode.value?.online && target.node_id !== matchedNode.value.node_id ? resolvedMachine.value : undefined)
     deploymentDialogOpen.value = false
     deployPrivateHex.value = ''
     deployKeyMode.value = 'auto'
     separateFrom.value = ''
     toast(true, `已将节点「${target.node_name || target.node_id}」部署到本机`)
-    await activateAndConnect(target.node_id, data?.tenant_id, importedPrivateHex)
+    await activateAndConnect(target.node_id, tenant, importedPrivateHex)
   } catch (e) {
     if (isDeploymentConflict(e)) {
       deploymentDialogOpen.value = false
@@ -721,16 +705,6 @@ function parseConnectSteps(raw: unknown): ConnectStepView[] {
     .filter((s) => s.name !== '')
 }
 
-async function probeNodeOnlineOnce(): Promise<boolean> {
-  try {
-    const res = await localHttp.get('/node-status', { timeout: 8000 })
-    const data = (res.data as { data?: Record<string, unknown> })?.data ?? res.data
-    return isNodeStatusOnline(data, expectedNodeId)
-  } catch {
-    return false
-  }
-}
-
 async function pollUntilOnline(maxAttempts = 10, intervalMs = 1500): Promise<boolean> {
   const gen = ++pollGeneration
   waitingOnline.value = true
@@ -738,7 +712,7 @@ async function pollUntilOnline(maxAttempts = 10, intervalMs = 1500): Promise<boo
   try {
     for (let i = 0; i < maxAttempts; i += 1) {
       if (unmounted || gen !== pollGeneration) return false
-      const online = await probeNodeOnlineOnce()
+      const online = await checkDeviceOnline(expectedNodeId)
       if (unmounted || gen !== pollGeneration) return false
       if (online) {
         onlineVerified.value = true
@@ -830,7 +804,7 @@ async function onConnect() {
     // 409 operation_in_progress 或请求超时：先核对本机真实状态，避免盲目重复提交
     if (status === 409 || body.code === 'operation_in_progress' || axiosErr?.code === 'ECONNABORTED') {
       connectInProgress.value = true
-      const alreadyOnline = await probeNodeOnlineOnce()
+      const alreadyOnline = await checkDeviceOnline(expectedNodeId)
       if (alreadyOnline) {
         onlineVerified.value = true
         connectInProgress.value = false
