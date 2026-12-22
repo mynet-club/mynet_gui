@@ -726,7 +726,7 @@ body.body--dark .ex-v2 .ex-seg button.on,
 /* 快捷玩法（中屏/窄屏时显示在主区） */
 .ex-v2 .ex-quick {
   display: none;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 .ex-v2 .ex-quick-tile {
@@ -1186,3 +1186,24 @@ body.body--dark .ex-v2 .ex-seg button.on,
   .ex-v2 .ex-code-display { font-size: 28px; }
   .ex-v2 .ex-req-acts .ex-btn { flex: 1; }
 }
+
+.ex-v2 .ex-exits { display: flex; flex-direction: column; gap: 6px; }
+.ex-v2 .ex-exit {
+  display: flex; align-items: center; gap: 12px; padding: 11px 13px;
+  border-radius: 16px; background: var(--fill); text-align: left;
+  transition: background .15s, box-shadow .15s;
+}
+.ex-v2 .ex-exit:hover { background: var(--fill-2); }
+.ex-v2 .ex-exit.on { background: var(--accent-tint); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.ex-v2 .ex-card .ex-exit { margin: 0 4px 4px; }
+.ex-v2 .ex-exit.on .ex-pack-check { background: var(--accent); color: var(--on-accent); }
+.ex-v2 .ex-exit-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.ex-v2 .ex-more { align-self: flex-start; font-weight: 650; font-size: 13.5px; }
+.ex-v2 .ex-more[aria-expanded="true"] svg { transform: rotate(90deg); }
+
+.ex-v2 .ex-stage { height: 100%; overflow: auto; display: grid; align-items: safe center; padding: 24px 16px; }
+.ex-v2 .ex-stage .local-onboarding { width: min(100%, 620px); min-width: 0; margin: auto; }
+.ex-v2 .ex-welcome { display: flex; flex-direction: column; gap: 20px; padding: clamp(18px, 4vw, 32px); border-radius: 26px; }
+.ex-v2 .ex-welcome p { color: var(--label-2); margin: 6px 0 0; line-height: 1.6; }
+.ex-v2 .ex-choice { display: flex; gap: 10px; flex-wrap: wrap; }
+.ex-v2 .ex-choice .ex-input { flex: 1 1 180px; min-width: 0; }

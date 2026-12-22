@@ -56,3 +56,23 @@ export function mergeAcceleration(current: AccelerationConfig, before: Draft, af
   }
   return next
 }
+
+export function availableExits(devices: ExtremeDevice[], waiting = '') {
+  const rank = (d: ExtremeDevice) => d.bound === false ? (d.id === waiting ? 2 : 3) : d.online ? 0 : 1
+  return devices.filter(d => !d.isLocal && !d.unverified &&
+    (d.bound === false ? !d.isFriend : d.isExitCandidate))
+    .sort((a, b) => rank(a) - rank(b))
+}
+
+export function initialExit(exits: ExtremeDevice[], enabled: boolean, saved: string, waiting: string) {
+  return [enabled && saved, waiting, saved].find(id => id && exits.some(d => d.id === id)) ||
+    exits.find(d => d.bound !== false)?.id || ''
+}
+
+export function validateAcceleration(exit: ExtremeDevice | undefined, draft: Draft) {
+  if (!draft.enabled) return
+  if (!exit?.online || exit.bound === false || exit.id !== draft.exitPeer || !exit.isExitCandidate)
+    throw new Error('请选择一个在线的出口')
+  if (!draft.packIds.length && !draft.customDomainsText.split(/[\s,;]+/).some(Boolean))
+    throw new Error('请至少选择一个要加速的服务')
+}

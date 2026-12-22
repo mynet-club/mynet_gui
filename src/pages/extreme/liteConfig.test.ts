@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { QuickCreateNodeResponse } from '../../types/node'
-import { accelerationDraft, canBind, createdDevice, isOwned, mergeAcceleration } from './liteConfig'
+import { availableExits, initialExit, validateAcceleration, accelerationDraft, canBind, createdDevice, isOwned, mergeAcceleration } from './liteConfig'
 import { buildAgentPrompt, manualStepsFor, SERVICE_PACKS, TARGET_PLATFORMS } from './extremePresets'
 
 const config = {
@@ -66,5 +66,28 @@ describe('加速设置往返', () => {
   })
   it('已有出口不代表加速已启用', () => {
     expect(accelerationDraft({ ...config, enabled: false }, false).enabled).toBe(false)
+  })
+})
+
+describe('Lite 加速出口', () => {
+  const live = { ...device, id: 'live', online: true, bound: true, isExitCandidate: true }
+  const offline = { ...live, id: 'offline', online: false }
+  const free = { ...device, id: 'free', bound: false }
+  const pending = { ...free, id: 'pending' }
+  it('只列出可用权限范围内的出口和自有空配置，在线优先', () => {
+    const list = availableExits([free, offline, pending, live, { ...live, isLocal: true },
+      { ...live, unverified: true }, { ...free, isFriend: true }, device], pending.id)
+    expect(list).toEqual([live, offline, pending, free])
+    expect(initialExit(list, true, offline.id, pending.id)).toBe(offline.id)
+    expect(initialExit(list, false, offline.id, pending.id)).toBe(pending.id)
+    expect(initialExit(list, false, 'missing', '')).toBe(live.id)
+    expect(initialExit([free], false, '', '')).toBe('')
+  })
+  it('开启需要在线出口和服务，关闭不依赖出口状态', () => {
+    const draft = accelerationDraft({ ...config, exit_peer: live.id }, false)
+    expect(() => validateAcceleration(live, draft)).not.toThrow()
+    expect(() => validateAcceleration(offline, { ...draft, exitPeer: offline.id })).toThrow('在线')
+    expect(() => validateAcceleration(live, { ...draft, customDomainsText: ' , ' })).toThrow('服务')
+    expect(() => validateAcceleration(undefined, { ...draft, enabled: false })).not.toThrow()
   })
 })

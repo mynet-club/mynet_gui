@@ -26,36 +26,10 @@ export interface ServicePack {
 }
 
 export const SERVICE_PACKS: ServicePack[] = [
-  {
-    id: 'ai',
-    label: 'AI 模型',
-    sub: 'OpenAI · Claude · Gemini',
-    domains: ['openai.com', 'chatgpt.com', 'claude.ai', 'anthropic.com', 'gemini.google.com'],
-  },
-  {
-    id: 'github',
-    label: 'GitHub',
-    sub: '代码托管与资源',
-    domains: ['github.com', 'githubusercontent.com', 'githubassets.com'],
-  },
-  {
-    id: 'youtube',
-    label: 'YouTube',
-    sub: '视频与媒体流',
-    domains: ['youtube.com', 'googlevideo.com', 'ytimg.com'],
-  },
-  {
-    id: 'steam',
-    label: 'Steam',
-    sub: '商店与社区',
-    domains: ['steampowered.com', 'steamcommunity.com', 'steamstatic.com'],
-  },
-  {
-    id: 'dev',
-    label: '开发工具',
-    sub: 'Slack · npm · Docker',
-    domains: ['slack.com', 'npmjs.org', 'docker.io'],
-  },
+  { id: 'ai', label: 'AI 模型与助手', sub: 'Claude · Gemini · OpenAI', domains: ['claude.ai', 'api.anthropic.com', 'gemini.google.com', 'openai.com', 'chatgpt.com'] },
+  { id: 'dev', label: '开发与代码托管', sub: 'GitHub · Cursor · npm', domains: ['github.com', 'api.github.com', 'cursor.sh', 'npmjs.org'] },
+  { id: 'media', label: '视频与海外媒体', sub: 'YouTube · X', domains: ['youtube.com', 'googlevideo.com', 'x.com'] },
+  { id: 'collab', label: '国际办公协作', sub: 'Slack · Notion · Figma', domains: ['slack.com', 'notion.so', 'figma.com'] },
 ]
 
 export type TargetPlatformId = 'macos' | 'windows' | 'iphone' | 'android' | 'linux' | 'openwrt'

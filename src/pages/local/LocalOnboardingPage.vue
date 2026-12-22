@@ -1,13 +1,13 @@
 <template>
   <div class="local-onboarding">
-    <div class="row items-center q-mb-md">
+    <div v-if="!embedded" class="row items-center q-mb-md">
       <div class="text-h5">配置向导</div>
       <q-space />
       <q-btn flat dense label="退出向导" :disable="busy" @click="goHome" />
     </div>
 
     <!-- 步骤条（登录统一走专属 /auth/login，本向导专注设备部署与接入） -->
-    <q-stepper v-model="step" animated flat class="q-mb-md">
+    <q-stepper v-if="!embedded" v-model="step" animated flat class="q-mb-md">
       <q-step :name="3" title="设备配置" icon="lan" :done="step > 3" />
       <q-step :name="4" title="接入本机" icon="link" :done="step > 4" />
       <q-step :name="5" title="完成" icon="check" />
@@ -27,6 +27,57 @@
         <q-btn flat label="稍后再说" @click="goHome" />
       </div>
     </MynetConfigCard>
+
+    <section v-else-if="embedded && step === 3" class="ex-glass ex-welcome">
+      <div v-if="resolving">正在识别本机配置…</div>
+      <template v-else-if="lookupFailed">
+        <strong>暂时无法确认已有配置</strong>
+        <button class="ex-btn primary" @click="resolveMachine">重新检测</button>
+      </template>
+      <template v-else>
+        <div class="ex-box-head">
+          <span class="ex-tag accent">{{ isPureNewUser ? '首次使用' : '新设备' }}</span>
+          <span class="ex-hint">{{ email }}</span>
+        </div>
+        <div>
+          <h1 class="ex-hero-title">{{ isPureNewUser ? '准备你的第一个配置' : '这台设备还没有绑定配置' }}</h1>
+          <p v-if="isPureNewUser">一个配置对应一台设备。之后换电脑、换手机，组网 IP 和好友关系都会保留。</p>
+          <p v-else>账号下已有 {{ allCandidateNodes.length }} 个配置。为这台设备新建一个，或接管一个已有配置。</p>
+        </div>
+        <div class="ex-box">
+          <label for="liteDeviceName"><b>为这台设备新建配置</b> <span v-if="!isPureNewUser" class="ex-tag accent">推荐</span></label>
+          <div class="ex-choice">
+            <input id="liteDeviceName" v-model="newNodeName" class="ex-input" :disabled="busy" maxlength="64"
+              placeholder="给这台设备起个名字" @keyup.enter="onAutoCreateAndConnect" />
+            <button class="ex-btn primary" :disabled="busy || !newNodeName.trim()" @click="onAutoCreateAndConnect">
+              {{ busy ? '正在准备配置…' : isPureNewUser ? '绑定到本机' : '新建并绑定' }}
+            </button>
+          </div>
+        </div>
+        <div v-if="isPureNewUser" class="ex-stack-sm">
+          <div v-for="(label, i) in ['创建配置', '分配组网 IP', '生成加密密钥', '同步到云端']" :key="label">
+            <span class="ex-tag accent">{{ i + 1 }}</span> {{ label }}
+          </div>
+        </div>
+        <template v-else>
+          <div>
+            <b>或接管已有配置</b>
+            <p>保留原组网 IP 与好友关系。最近 3 分钟内在线的配置受保护。</p>
+          </div>
+          <div class="ex-card ex-rows">
+            <div v-for="n in allCandidateNodes" :key="n.node_id" class="ex-row-item">
+              <div class="ex-row-main">
+                <div class="ex-row-title"><span>{{ n.node_name || n.node_id }}</span></div>
+                <div class="ex-row-sub">{{ [formatNodeIp(n.node_ip), n.os_name].filter(Boolean).join(' · ') }}</div>
+              </div>
+              <span v-if="n.online" class="ex-status s-online"><i />使用中</span>
+              <button v-else class="ex-btn tonal ex-sm" :disabled="busy" @click="openDeploymentConfirm(n)">接管</button>
+            </div>
+          </div>
+          <button class="ex-btn ghost" :disabled="busy" @click="goHome">暂不绑定，先看看</button>
+        </template>
+      </template>
+    </section>
 
     <!-- 3. 智能识别本机 / 新设备引导 -->
     <div v-else-if="step === 3">
@@ -133,7 +184,7 @@
 
     <!-- 所有已有节点共用选择与确认流程，包括本机历史匹配。 -->
     <q-dialog
-      :model-value="showNodePickerModal"
+      :model-value="!embedded && showNodePickerModal"
       :persistent="busy"
       no-backdrop-dismiss
       @update:model-value="open => { if (!open && showNodePickerModal) goHome() }"
@@ -343,7 +394,7 @@ const onlineVerified = ref(false)
 const onlineTimedOut = ref(false)
 const connectInProgress = ref(false)
 const connectStage = ref('')
-const resolving = ref(false)
+const resolving = ref(props.embedded)
 const msg = ref('')
 const msgOk = ref(true)
 const email = ref('')

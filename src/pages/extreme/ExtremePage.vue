@@ -1,6 +1,9 @@
 <template>
   <div class="ex-v2">
-    <div class="ex-shell">
+    <div v-if="!daemonUnavailable && needsOnboarding && !previewOnly" class="ex-stage">
+      <LocalOnboardingPage embedded @completed="onOnboardingCompleted" @close="previewOnly = true" />
+    </div>
+    <div v-else class="ex-shell">
       <!-- ==================== 左栏：我的配置 ==================== -->
       <aside class="ex-sidebar ex-glass" aria-label="我的配置">
         <div class="ex-side-head">
@@ -20,7 +23,7 @@
             class="ex-btn ghost icon ex-sm"
             title="添加配置"
             aria-label="添加配置"
-            @click="openAddConfigModal"
+            :disabled="previewOnly" @click="openAddConfigModal"
           >
             <ExtremeIcon name="plus" :size="17" :stroke-width="2.2" />
           </button>
@@ -46,7 +49,7 @@
               </span>
               <span class="ex-nav-sub">
                 <span class="ex-mono">{{ cfg.vip || '等待分配 IP' }}</span>
-                <template v-if="!isConfigBound(cfg)"> · 未绑定设备</template>
+                <template v-if="!isConfigBound(cfg)"> · {{ waitingExit === cfg.id ? '等待安装' : '未绑定设备' }}</template>
               </span>
             </span>
             <span class="ex-sdot" :class="`s-${configStatusKey(cfg)}`" :title="configStatusLabel(cfg)" />
@@ -148,7 +151,7 @@
               <button type="button" class="ex-btn primary ex-sm" @click="goCloudLogin">去登录</button>
             </div>
 
-            <div v-if="incomingRequests.length > 0" class="ex-callout warn">
+            <div v-if="!previewOnly && incomingRequests.length > 0" class="ex-callout warn">
               <span class="callout-ico"><ExtremeIcon name="bell" :size="20" /></span>
               <div class="callout-text">
                 <b>{{ incomingRequests[0]?.source_user_name || '好友' }}</b>
@@ -183,17 +186,11 @@
             </div>
           </div>
 
-          <!-- 未初始化本机配置时内嵌初始化向导 -->
-          <div v-if="!daemonUnavailable && needsOnboarding">
-            <LocalOnboardingPage
-              embedded
-              @completed="onOnboardingCompleted"
-              @close="goConsole"
-            />
+          <div v-if="previewOnly" class="ex-callout info">
+            <div class="callout-text">这台设备还没有绑定配置<small>当前为只读浏览，绑定后即可组网、共享和加速。</small></div>
+            <button class="ex-btn primary ex-sm" @click="previewOnly = false">去绑定</button>
           </div>
-
-          <!-- ==================== 正常主内容 ==================== -->
-          <template v-else-if="!daemonUnavailable">
+          <template v-if="!daemonUnavailable">
             <!-- Hero 配置概览卡 -->
             <section v-if="selectedConfig" class="ex-hero ex-card" aria-label="配置概览">
               <span class="ex-glyph ex-lg" :class="`k-${configGlyphKind(selectedConfig)}`">
@@ -230,7 +227,7 @@
                 </div>
               </div>
 
-              <div class="ex-hero-actions">
+              <div v-if="!previewOnly" class="ex-hero-actions">
                 <!-- 本机配置操作 -->
                 <template v-if="selectedConfig.isLocal && isLocalMode()">
                   <button
@@ -292,9 +289,10 @@
                     class="ex-btn"
                     @click="openBindOtherDevice(selectedConfig)"
                   >
-                    绑定其他设备
+                    {{ waitingExit === selectedConfig.id ? '改绑其他设备' : '绑定其他设备' }}
                   </button>
-                  <button
+                  <button v-if="waitingExit === selectedConfig.id" class="ex-btn primary" @click="installExit(selectedConfig)">继续安装</button>
+                  <button v-else
                     type="button"
                     class="ex-btn primary"
                     :disabled="bindingLocal"
@@ -383,7 +381,7 @@
               <span class="ex-glyph ex-lg k-devices"><ExtremeIcon name="devices" :size="26" /></span>
               <div class="ex-empty-title">还没有配置</div>
               <div class="ex-empty-sub">添加第一个配置，把这台设备接入你的私人组网。</div>
-              <button type="button" class="ex-btn primary" @click="openAddConfigModal">
+              <button type="button" class="ex-btn primary" :disabled="previewOnly" @click="openAddConfigModal">
                 <ExtremeIcon name="plus" :size="16" :stroke-width="2.2" />
                 添加配置
               </button>
@@ -396,7 +394,7 @@
                 :key="p.id"
                 type="button"
                 class="ex-quick-tile"
-                @click="p.onClick()"
+                :disabled="previewOnly" @click="p.onClick()"
               >
                 <span class="ex-glyph" :class="`k-${p.kind}`">
                   <ExtremeIcon :name="p.kind" :size="18" />
@@ -404,8 +402,7 @@
                 <span style="min-width: 0; max-width: 100%">
                   <div class="q-title">{{ p.short }}</div>
                   <div class="q-sub">
-                    <span v-if="p.on" style="color: var(--green)">● 已开启</span>
-                    <template v-else>{{ p.sub }}</template>
+                    {{ p.sub }}
                   </div>
                 </span>
                 <span v-if="p.badge > 0" class="ex-badge">{{ p.badge }}</span>
@@ -419,8 +416,28 @@
               </div>
             </section>
 
-            <!-- ================= 共享文件夹分区 ================= -->
-            <section v-if="selectedConfig && isConfigBound(selectedConfig)" class="ex-section">
+            <section v-if="selectedConfig && isConfigBound(selectedConfig)" class="ex-card ex-rows" aria-label="AI 模型加速">
+              <div class="ex-share-head">
+                <span class="ex-glyph k-bolt"><ExtremeIcon name="bolt" :size="18" /></span>
+                <div class="ex-row-main">
+                  <h2 class="ex-row-title">AI 模型加速</h2>
+                  <div class="ex-row-sub" :title="accelSummary">{{ accelSummary }}</div>
+                </div>
+                <button type="button" class="ex-switch" :class="{ on: accelOn }" role="switch"
+                  :aria-checked="accelOn" :aria-label="selectedConfig.name + ' 的 AI 模型加速'"
+                  :disabled="!canEditAccel || applyingExit || detailsLoading" @click="toggleAcceleration" />
+              </div>
+              <button v-if="accelOn || (canEditAccel && waitingExit)" type="button" class="ex-exit"
+                :disabled="applyingExit || detailsLoading" @click="openAccelModal">
+                <ExtremeIcon :name="cardExit ? configGlyphKind(cardExit) : 'server'" :size="20" />
+                <span class="ex-row-main">
+                  <span class="ex-row-title"><span>{{ cardExit?.name || selectedExitLabel || '更改出口' }}</span></span>
+                  <span class="ex-row-sub">{{ cardExit ? exitDescription(cardExit) : '出口不可用' }}</span>
+                </span>
+                <ExtremeIcon name="chevR" :size="16" />
+              </button>
+            </section>
+            <section v-if="selectedConfig && isConfigBound(selectedConfig)" class="ex-section" :inert="previewOnly">
               <div class="ex-section-head">
                 <h2 class="ex-section-title">共享文件夹</h2>
                 <div v-if="selectedConfig.isLocal" class="ex-seg" role="tablist">
@@ -669,7 +686,7 @@
             </section>
 
             <!-- ================= 好友分区 ================= -->
-            <section v-if="selectedConfig && isConfigBound(selectedConfig)" class="ex-section">
+            <section v-if="selectedConfig && isConfigBound(selectedConfig)" class="ex-section" :inert="previewOnly">
               <div class="ex-section-head">
                 <h2 class="ex-section-title">
                   好友
@@ -750,8 +767,8 @@
 
             <!-- 未绑定配置的说明卡 -->
             <div v-else-if="selectedConfig && !isConfigBound(selectedConfig)" class="ex-card ex-empty inline">
-              <span class="ex-glyph k-link"><ExtremeIcon name="link" :size="18" /></span>
-              <div class="ex-empty-sub">
+              <div v-if="waitingExit === selectedConfig.id" class="ex-empty-sub">装好上线后，就可以选它来做 AI 模型加速。</div>
+              <div v-else class="ex-empty-sub">
                 <b style="color: var(--label)">绑定设备后可用</b><br />
                 共享文件夹、好友组网和远程访问，都需要这个配置先运行在一台设备上。
               </div>
@@ -769,7 +786,7 @@
           :key="p.id"
           type="button"
           class="ex-play"
-          @click="p.onClick()"
+          :disabled="previewOnly" @click="p.onClick()"
         >
           <span class="ex-glyph" :class="`k-${p.kind}`">
             <ExtremeIcon :name="p.kind" :size="18" />
@@ -777,7 +794,7 @@
           <span style="flex: 1; min-width: 0">
             <div class="ex-play-title">
               {{ p.title }}
-              <span v-if="p.on" class="ex-tag green">已开启</span>
+
               <span v-if="p.badge > 0" class="ex-badge">{{ p.badge }}</span>
             </div>
             <div class="ex-play-sub">{{ p.sub }}</div>
@@ -804,9 +821,9 @@
         <template v-if="!addCreatedConfig">
           <div class="ex-dlg-head">
             <div class="ex-dlg-head-text">
-              <div class="ex-dlg-title">添加配置</div>
-              <div class="ex-dlg-sub">一个配置对应一台设备，之后可随时更换设备</div>
-              <div class="ex-steps-pill">
+              <div class="ex-dlg-title">{{ addingExit ? (exitCandidates.length ? '添加加速出口' : '先准备一个加速出口') : '添加配置' }}</div>
+              <div class="ex-dlg-sub">{{ addingExit ? '用于「' + localDevice?.name + '」的 AI 模型加速' : '一个配置对应一台设备，之后可随时更换设备' }}</div>
+              <div v-if="!addingExit" class="ex-steps-pill">
                 <i class="on" /><i />第 1 步，共 2 步
               </div>
             </div>
@@ -815,6 +832,16 @@
             </button>
           </div>
           <div class="ex-dlg-body">
+            <template v-if="addingExit">
+              <p>只有 Linux 和 OpenWrt 两种设备支持。选一台能长期联网、并且能直接访问 claude.ai 等服务的设备。</p>
+              <div class="ex-exit-types" role="radiogroup" aria-label="设备类型">
+                <button v-for="p in bindingPlatforms" :key="p.id" type="button" role="radio"
+                  class="ex-exit" :class="{ on: addTargetPlatform === p.id }"
+                  :aria-checked="addTargetPlatform === p.id" @click="addTargetPlatform = p.id">
+                  <ExtremeIcon :name="p.kind" :size="20" />{{ p.label }}
+                </button>
+              </div>
+            </template>
             <div class="ex-field">
               <label for="exAddConfigName">配置名称</label>
               <input
@@ -827,7 +854,9 @@
               />
               <span class="ex-hint">建议用设备的用途或位置命名，方便以后识别。</span>
             </div>
-            <div class="ex-box" style="gap: 8px">
+            <button v-if="addingExit" type="button" class="ex-btn ghost ex-sm" :disabled="creatingConfig"
+              @click="closeAddConfigModal(); openFriendPairModal('join')">好友有这样的设备？和好友组网 ›</button>
+            <div v-else class="ex-box" style="gap: 8px">
               <div class="ex-box-title" style="font-weight: 600; color: var(--label-2); font-size: 12.5px">
                 创建后会自动
               </div>
@@ -840,7 +869,9 @@
             </div>
           </div>
           <div class="ex-dlg-foot">
-            <button type="button" class="ex-btn" @click="closeAddConfigModal">取消</button>
+            <button v-if="addingExit && exitCandidates.length" type="button" class="ex-btn" :disabled="creatingConfig"
+              @click="closeAddConfigModal(); showAccelModal = true">返回</button>
+            <button v-else type="button" class="ex-btn" @click="closeAddConfigModal">取消</button>
             <button
               type="button"
               class="ex-btn primary"
@@ -857,7 +888,7 @@
           <div class="ex-dlg-head">
             <div class="ex-dlg-head-text">
               <div class="ex-dlg-title">
-                {{ addIsFresh ? '添加配置' : `绑定设备 · ${addCreatedConfig.name}` }}
+                {{ addingExit ? '安装加速出口' : addIsFresh ? '添加配置' : `绑定设备 · ${addCreatedConfig.name}` }}
               </div>
               <div class="ex-dlg-sub">
                 {{ addIsFresh ? '在要接入的设备上完成认领' : '保留组网 IP 与好友关系，换到新设备上运行' }}
@@ -893,7 +924,7 @@
               <span class="ex-label">要绑定的设备</span>
               <div class="ex-plat" role="tablist">
                 <button
-                  v-for="p in TARGET_PLATFORMS"
+                  v-for="p in bindingPlatforms"
                   :key="p.id"
                   type="button"
                   :class="{ on: addTargetPlatform === p.id }"
@@ -1153,7 +1184,7 @@
         <div class="ex-dlg-head">
           <div class="ex-dlg-head-text">
             <div class="ex-dlg-title">AI 模型加速</div>
-            <div class="ex-dlg-sub">指定一个出口，只让选中的服务走加速通道</div>
+            <div class="ex-dlg-sub">用于「{{ localDevice?.name }}」</div>
           </div>
           <button type="button" class="ex-btn icon ex-sm ex-dlg-close" aria-label="关闭" @click="!applyingExit && (showAccelModal = false)">
             <ExtremeIcon name="x" :size="15" :stroke-width="2.4" />
@@ -1161,37 +1192,35 @@
         </div>
 
         <div class="ex-dlg-body">
-          <div class="ex-toggle-row">
-            <span class="ex-glyph k-bolt"><ExtremeIcon name="bolt" :size="18" /></span>
-            <div class="grow">
-              <div class="ex-toggle-title">启用加速</div>
-              <div class="ex-toggle-sub">
-                {{ accelDraft.enabled ? '选中服务的流量将经由出口转发' : '关闭时所有流量本机直连' }}
-              </div>
+          <div class="ex-field">
+            <div class="ex-box-head">
+              <span class="ex-label">加速出口</span>
+              <button type="button" class="ex-btn ghost ex-sm" :disabled="applyingExit" @click="addExit">
+                <ExtremeIcon name="plus" :size="14" />添加
+              </button>
             </div>
-            <button
-              type="button"
-              class="ex-switch"
-              :class="{ on: accelDraft.enabled }"
-              role="switch"
-              :aria-checked="accelDraft.enabled"
-              aria-label="启用加速"
-              @click="toggleAccelDraftEnabled"
-            />
+            <div class="ex-exits" role="radiogroup" aria-label="加速出口">
+              <button v-for="ex in exitCandidates" :key="ex.id" type="button" role="radio"
+                class="ex-exit" :class="{ on: pick?.id === ex.id }" :disabled="applyingExit"
+                :aria-checked="pick?.id === ex.id" @click="accelDraft.exitPeer = ex.id">
+                <ExtremeIcon :name="configGlyphKind(ex)" :size="22" />
+                <span class="ex-row-main">
+                  <span class="ex-row-title"><span>{{ ex.ownerName ? ex.ownerName + ' · ' : '' }}{{ ex.name }}</span></span>
+                  <span class="ex-row-sub">{{ exitDescription(ex) }}</span>
+                </span>
+                <span class="ex-pack-check"><ExtremeIcon v-if="pick?.id === ex.id" name="check" :size="12" /></span>
+              </button>
+            </div>
           </div>
-
-          <div :class="{ 'ex-dim': !accelDraft.enabled }" style="display: flex; flex-direction: column; gap: 18px">
-            <div class="ex-field">
-              <label for="exAccelExitSelect">出口</label>
-              <select id="exAccelExitSelect" v-model="accelDraft.exitPeer" class="ex-select">
-                <option value="">本机直连（不走出口）</option>
-                <option v-for="ex in exitCandidates" :key="ex.id" :value="ex.id">
-                  {{ ex.isFriend ? '好友' : '自有' }} · {{ ex.ownerName ? `${ex.ownerName} · ` : '' }}{{ ex.name }}（{{ ex.online ? '在线' : '离线' }}）
-                </option>
-              </select>
-              <span class="ex-hint">仅列出你有权使用的 Linux / OpenWrt 出口</span>
-            </div>
-
+          <div v-if="!pick" class="ex-box">还没有可以直接用的加速出口。选一个未绑定设备的配置去安装，或者点「添加」新建一个。</div>
+          <div v-else-if="!isConfigBound(pick)" class="ex-box">
+            {{ waitingExit === pick.id ? '这个出口还没装好，装好上线后会提醒你。' : '这个配置还没有绑定设备。把它绑定到一台 Linux 或 OpenWrt 设备，上线后就能用来加速。' }}
+          </div>
+          <div v-else-if="!pick.online" class="ex-box">
+            这个出口现在离线。{{ pick.isFriend ? '请好友检查设备是否开机、联网。' : '请检查那台设备是否开机、联网，也可以换一台设备。' }}
+            <button v-if="!pick.isFriend" type="button" class="ex-btn ex-sm" @click="installExit(pick)">换设备</button>
+          </div>
+          <template v-else>
             <div class="ex-field">
               <span class="ex-label">加速的服务</span>
               <div class="ex-packs">
@@ -1214,7 +1243,10 @@
                 </button>
               </div>
             </div>
-
+            <button type="button" class="ex-btn ghost ex-more" :aria-expanded="accelMore" @click="accelMore = !accelMore">
+              <ExtremeIcon name="chevR" :size="16" />更多选项
+            </button>
+            <template v-if="accelMore">
             <div class="ex-field">
               <label for="exAccelDomainsInput">自定义域名</label>
               <textarea
@@ -1242,19 +1274,20 @@
                 @click="accelDraft.utcEnabled = !accelDraft.utcEnabled"
               />
             </div>
-          </div>
+            </template>
+          </template>
         </div>
 
         <div class="ex-dlg-foot">
-          <span class="ex-hint only-wide" style="margin-right: auto">引擎：本机 DNS Hook</span>
-          <button type="button" class="ex-btn" @click="!applyingExit && (showAccelModal = false)">取消</button>
-          <button
-            type="button"
-            class="ex-btn primary"
-            :disabled="applyingExit || togglingUtc"
-            @click="applyAccelDraft"
-          >
-            {{ applyingExit || togglingUtc ? '应用中…' : '应用' }}
+          <button type="button" class="ex-btn" :disabled="applyingExit" @click="showAccelModal = false">取消</button>
+          <button v-if="pick && !isConfigBound(pick)" type="button" class="ex-btn primary" @click="installExit(pick)">
+            {{ waitingExit === pick.id ? '继续安装' : '去绑定设备' }}
+          </button>
+          <button v-else-if="pick && !pick.online" type="button" class="ex-btn primary" @click="remindExit(pick)">
+            {{ accelOn && selectedExitPeer === pick.id ? '知道了' : '上线后提醒我' }}
+          </button>
+          <button v-else type="button" class="ex-btn primary" :disabled="!pick || applyingExit || togglingUtc" @click="applyAccelDraft">
+            {{ applyingExit ? '应用中…' : accelOn ? '保存' : '开启加速' }}
           </button>
         </div>
       </div>
@@ -1589,7 +1622,7 @@
               </span>
               <span class="ex-nav-sub">
                 <span class="ex-mono">{{ cfg.vip || '等待分配 IP' }}</span>
-                <template v-if="!isConfigBound(cfg)"> · 未绑定设备</template>
+                <template v-if="!isConfigBound(cfg)"> · {{ waitingExit === cfg.id ? '等待安装' : '未绑定设备' }}</template>
               </span>
             </span>
             <span class="ex-sdot" :class="`s-${configStatusKey(cfg)}`" />
@@ -1599,6 +1632,7 @@
           <button
             type="button"
             class="ex-btn tonal"
+            :disabled="previewOnly"
             @click="showConfigPicker = false; openAddConfigModal()"
           >
             <ExtremeIcon name="plus" :size="16" :stroke-width="2.2" />
@@ -1699,7 +1733,7 @@ import { useQuasar } from 'quasar'
 import { notifyError } from 'src/composables/useNotify'
 import { accountLabelFor, errorMessage as displayError, feedback } from 'src/utils/feedback'
 import UpdateEntry from '../../components/mynet/UpdateEntry.vue'
-import { accelerationDraft, canBind, createdDevice, isOwned, mergeAcceleration } from './liteConfig'
+import { availableExits, initialExit, validateAcceleration, accelerationDraft, canBind, createdDevice, isOwned, mergeAcceleration } from './liteConfig'
 import { bindAndConnect } from '../../services/local/deviceBinding'
 import LocalOnboardingPage from '../local/LocalOnboardingPage.vue'
 import ExtremeIcon, { type ExtremeIconName } from './ExtremeIcon.vue'
@@ -1829,7 +1863,13 @@ const endingRemoteId = ref('')
 // AI 模型加速 & 出口分流状态
 const selectedExitPeer = ref('')
 const selectedExitLabel = ref('')
-const accelRuntimeActive = ref(false)
+const addingExit = ref(false)
+const accelMore = ref(false)
+const waitingExit = ref('')
+const waitingPlatform = ref<TargetPlatformId>('linux')
+const bindingPlatforms = computed(() => addingExit.value
+  ? TARGET_PLATFORMS.filter(p => p.id === 'linux' || p.id === 'openwrt')
+  : TARGET_PLATFORMS)
 const applyingExit = ref(false)
 const unlinking = ref(false)
 
@@ -1934,6 +1974,7 @@ const onboardingResolution = computed(() =>
   }),
 )
 const daemonUnavailable = computed(() => hasProbed.value && onboardingResolution.value.daemonUnavailable)
+const previewOnly = ref(false)
 const needsOnboarding = computed(
   () => hasProbed.value && onboardingResolution.value.needsOnboarding && !onboardingResolution.value.needsLogin,
 )
@@ -1966,32 +2007,33 @@ watch(sharedWithMeTotalPages, (total) => {
   if (sharedWithMePage.value > total) sharedWithMePage.value = total
 })
 
-const exitCandidates = computed(() => {
-  const cands = devices.value.filter((d) => !d.isLocal && !d.unverified && isConfigBound(d) && d.isExitCandidate)
-  if (selectedExitPeer.value && !cands.some((c) => c.id === selectedExitPeer.value)) {
-    const matched = devices.value.find((d) => d.id === selectedExitPeer.value)
-    if (matched) return [matched, ...cands]
-    return [
-      {
-        id: selectedExitPeer.value,
-        name: selectedExitLabel.value || `出口 ${selectedExitPeer.value}`,
-        vip: '',
-        os: 'Linux',
-        online: true,
-        bound: true,
-        isLocal: false,
-        isFriend: false,
-        isExitCandidate: true,
-      },
-      ...cands,
-    ]
-  }
-  return cands
-})
+const exitCandidates = computed(() => availableExits(devices.value, waitingExit.value))
+const pick = computed(() => exitCandidates.value.find(d => d.id === accelDraft.value.exitPeer))
+const canEditAccel = computed(() => !previewOnly.value && !!selectedConfig.value?.isLocal && !!experienceStore.acceleration)
+const accelOn = computed(() => canEditAccel.value && !!experienceStore.acceleration?.enabled)
+const cardExit = computed(() => exitCandidates.value.find(d =>
+  d.id === (accelOn.value ? selectedExitPeer.value : waitingExit.value)))
 
-const selectedExitNode = computed(() => {
-  if (!selectedExitPeer.value) return null
-  return exitCandidates.value.find((c) => c.id === selectedExitPeer.value) || null
+function exitDescription(d: ExtremeDevice) {
+  const state = !isConfigBound(d) && waitingExit.value === d.id ? '待安装' : configStatusLabel(d)
+  return [d.isFriend ? '好友' : '自有', d.os, state].filter(Boolean).join(' · ')
+}
+
+const accelSummary = computed(() => {
+  if (!selectedConfig.value?.isLocal) return '请在这台设备上管理加速'
+  const acc = experienceStore.acceleration
+  if (!acc) return '暂时无法读取加速设置'
+  const ex = cardExit.value
+  if (!acc.enabled) return !ex ? '未开启' : '未开启 · 加速出口' +
+    (ex.online ? '已就绪' : isConfigBound(ex) ? '离线' : '待安装')
+  if (!ex || !isConfigBound(ex)) return '出口不可用，请重新选择'
+  if (!ex.online) return '出口离线，加速未生效'
+  if (configStatusKey(selectedConfig.value) !== 'online') return '设备离线，上线后生效'
+  if (!acc.runtime?.active) return acc.message || '已开启，等待生效'
+  const draft = accelerationDraft(acc, utcEnabled.value)
+  const names = SERVICE_PACKS.filter(p => draft.packIds.includes(p.id)).map(p => p.label)
+  if (draft.customDomainsText) names.push(draft.customDomainsText.split('\n').length + ' 个自定义域名')
+  return names.length ? '正在加速：' + names.join('、') : '正在加速'
 })
 
 const shareAddress = computed(() => {
@@ -2068,10 +2110,9 @@ const playItems = computed(() => [
   {
     id: 'add-config',
     kind: 'devices' as ExtremeIconName,
-    short: '添加配置',
+    short: '添加设备',
     title: '和另一台设备组网',
     sub: '绑定 Windows、macOS、手机、Linux 或 OpenWrt',
-    on: false,
     badge: 0,
     onClick: () => openAddConfigModal(),
   },
@@ -2081,22 +2122,10 @@ const playItems = computed(() => [
     short: '好友组网',
     title: '和好友组网',
     sub: '配对码或扫码，5 分钟内直连',
-    on: false,
     badge: incomingRequests.value.length,
     onClick: () => openFriendPairModal(incomingRequests.value.length > 0 ? 'requests' : 'join'),
   },
-  {
-    id: 'ai-accel',
-    kind: 'bolt' as ExtremeIconName,
-    short: 'AI 加速',
-    title: 'AI 模型加速',
-    sub: accelRuntimeActive.value
-      ? `出口：${selectedExitNode.value?.name || selectedExitLabel.value || '已选出口'}`
-      : 'Claude / Gemini / OpenAI / GitHub 分流加速',
-    on: accelRuntimeActive.value,
-    badge: 0,
-    onClick: () => openAccelModal(),
-  },
+
 ])
 
 // ======================== 视觉与状态辅助函数 ========================
@@ -2125,7 +2154,7 @@ function configStatusKey(dev: ExtremeDevice): 'online' | 'waiting' | 'offline' |
 
 function configStatusLabel(dev: ExtremeDevice): string {
   const key = configStatusKey(dev)
-  if (key === 'unbound') return '未绑定'
+  if (key === 'unbound') return dev.id === waitingExit.value ? '等待安装' : '未绑定'
   if (dev.isLocal && isLocalMode()) return tunnel.label.value
   if (key === 'online') return '在线'
   if (key === 'waiting') return '待连接'
@@ -2134,7 +2163,7 @@ function configStatusLabel(dev: ExtremeDevice): string {
 
 function heroEyebrow(dev: ExtremeDevice): string {
   if (dev.isLocal) return '本机正在使用'
-  return isConfigBound(dev) ? '我的配置' : '未绑定的配置'
+  return isConfigBound(dev) ? '我的配置' : dev.id === waitingExit.value ? '加速出口' : '未绑定的配置'
 }
 
 function avatarStyle(name: string, size = 34): Record<string, string> {
@@ -2243,10 +2272,11 @@ function formatOverlayIp(raw: unknown): string {
 
 function isExitCapableNode(item: Record<string, unknown>, os: string): boolean {
   const nodeType = Number(item.node_type ?? 0)
+  if (os) return isLinuxOrRouter(os)
   if (Number.isFinite(nodeType) && (nodeType & (4 | 64)) !== 0) {
     return true
   }
-  return isLinuxOrRouter(os)
+  return false
 }
 
 function formatPlatform(raw: string): string {
@@ -2342,7 +2372,7 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
     const acc = accRes.value
     selectedExitPeer.value = acc.exit_peer || ''
     selectedExitLabel.value = acc.exit_label || ''
-    accelRuntimeActive.value = Boolean(acc.runtime?.active || acc.enabled)
+
   }
 
   return map
@@ -2491,8 +2521,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
           item.last_heartbeat ||
           item.last_heartbeat_at ||
           item.last_seen ||
-          item.last_seen_at ||
-          item.pubkey,
+          item.last_seen_at,
       )
       deviceStatusMap.value[id] = isLocal && existing?.online ? 'online' : st
       const shareInfo = peerShareById.get(id)
@@ -2502,7 +2531,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
         vip: existing?.vip || formatOverlayIp(item.virtual_ip ?? item.node_ip ?? item.vip ?? item.ip),
         os,
         online: isLocal && existing ? existing.online : st === 'online',
-        bound: hasBoundEvidence,
+        bound: isLocal || st === 'online' || (typeof item.machine_bound === 'boolean' ? item.machine_bound : hasBoundEvidence),
         ...(deviceName ? { deviceName } : {}),
         isLocal,
         isFriend: false,
@@ -2522,6 +2551,8 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
       const targetId = String(r.target_node_id ?? r.peer_node_id ?? '')
       const sourceId = String(r.source_node_id ?? r.node_id ?? '')
       const peerId = targetId && targetId !== localNodeId.value ? targetId : sourceId
+      const attachedToLocal = !!localNodeId.value &&
+        (sourceId === localNodeId.value || targetId === localNodeId.value)
       if (!peerId) continue
       const existing = map.get(peerId)
       const owner = String(r.peer_user_name ?? r.target_user_name ?? r.owner_name ?? '')
@@ -2546,7 +2577,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
         isLocal: false,
         isFriend: isCrossUser,
         unverified: !isCrossUser,
-        isExitCandidate: isLinuxOrRouter(os) && r.allow_exit !== false,
+        isExitCandidate: attachedToLocal && isLinuxOrRouter(os) && r.allow_exit !== false,
         ...(owner ? { ownerName: owner } : {}),
         ...(routeId ? { routeId } : {}),
         ...(shareInfo?.share_name ? { shareName: shareInfo.share_name, shareRunning: true } : {}),
@@ -2663,6 +2694,7 @@ async function onOnboardingCompleted() {
 }
 
 watch(needsOnboarding, (need, prevNeed) => {
+  if (!need) previewOnly.value = false
   if (prevNeed && !need && !loading.value) {
     refreshAll().catch(() => undefined)
   }
@@ -2679,6 +2711,7 @@ watch(
 
 // ======================== 添加配置 & 认领令牌 ========================
 function openAddConfigModal() {
+  if (previewOnly.value) return
   if (cloudAuthMissing.value) {
     notify('请先登录云端账号后再添加配置', 'info')
     return
@@ -2686,7 +2719,8 @@ function openAddConfigModal() {
   addConfigName.value = `我的第 ${myConfigs.value.length + 1} 台设备`
   addCreatedConfig.value = null
   addClaimToken.value = ''
-  addTargetPlatform.value = 'macos'
+  addingExit.value = false
+  addTargetPlatform.value = 'windows'
   addIsFresh.value = true
   showAddConfigModal.value = true
 }
@@ -2698,6 +2732,7 @@ function closeAddConfigModal() {
   claimGeneration++
   clearTimeout(expiryTimer)
   issuingClaimToken.value = false
+  if (addingExit.value && addCreatedConfig.value?.id === waitingExit.value) waitingPlatform.value = addTargetPlatform.value
   const shouldRefresh = Boolean(addCreatedConfig.value && addIsFresh.value)
   showAddConfigModal.value = false
   addCreatedConfig.value = null
@@ -2740,6 +2775,10 @@ async function submitCreateConfig() {
     const res = await nodeService.quickCreateNode(name, 'gnb')
     const created = createdDevice(res)
     addCreatedConfig.value = created
+    if (addingExit.value) {
+      waitingPlatform.value = addTargetPlatform.value
+      waitingExit.value = created.id
+    }
     addIsFresh.value = true
     experienceStore.invalidateSettings(liteKey('nodes'))
     notify(`已创建配置「${name}」`, 'positive')
@@ -2751,7 +2790,7 @@ async function submitCreateConfig() {
   }
 }
 
-async function openBindOtherDevice(cfg: ExtremeDevice) {
+async function openBindOtherDevice(cfg: ExtremeDevice, forExit = false) {
   if (!canBind(cfg)) return
   if (cloudAuthMissing.value) {
     notify('请先登录云端账号后再生成认领令牌', 'info')
@@ -2759,7 +2798,10 @@ async function openBindOtherDevice(cfg: ExtremeDevice) {
   }
   addCreatedConfig.value = { id: cfg.id, name: cfg.name, vip: cfg.vip }
   addIsFresh.value = false
-  addTargetPlatform.value = 'macos'
+  if (!forExit && waitingExit.value === cfg.id) waitingExit.value = ''
+  addingExit.value = forExit
+  addTargetPlatform.value = !forExit ? 'windows' : cfg.id === waitingExit.value && !isConfigBound(cfg)
+    ? waitingPlatform.value : cfg.os === 'OpenWrt' ? 'openwrt' : 'linux'
   showAddConfigModal.value = true
   await issueClaimTokenFor(cfg.id)
 }
@@ -2853,27 +2895,77 @@ async function executeDangerDialog() {
 
 // ======================== AI 模型加速 & UTC ========================
 let originalDraft: ReturnType<typeof accelerationDraft>
-function openAccelModal() {
+function prepareAcceleration() {
   const current = experienceStore.acceleration
-  if (!current || detailsLoading.value) {
-    notify('正在读取本机设置，请稍后再试', 'info')
-    return
-  }
+  if (!current || !canEditAccel.value || applyingExit.value || detailsLoading.value) return false
   originalDraft = accelerationDraft(current, utcEnabled.value)
+  accelMore.value = false
   accelDraft.value = { ...originalDraft, packIds: [...originalDraft.packIds] }
-  showAccelModal.value = true
+  return true
 }
 
-function toggleAccelDraftEnabled() {
-  accelDraft.value.enabled = !accelDraft.value.enabled
-  if (accelDraft.value.enabled && !originalDraft.enabled && !originalDraft.packIds.length &&
-    !originalDraft.customDomainsText && !accelDraft.value.packIds.length && !accelDraft.value.customDomainsText) {
-    accelDraft.value.packIds = ['ai']
-  }
-  if (accelDraft.value.enabled && !accelDraft.value.exitPeer && exitCandidates.value.length > 0) {
-    accelDraft.value.exitPeer = exitCandidates.value[0]?.id || ''
+function openAccelModal() {
+  if (!prepareAcceleration()) return
+  const d = accelDraft.value
+  d.exitPeer = initialExit(exitCandidates.value, d.enabled, d.exitPeer, waitingExit.value)
+  d.enabled = true
+  if (!d.packIds.length && !d.customDomainsText) d.packIds = ['ai']
+  if (!exitCandidates.value.length) addExit()
+  else showAccelModal.value = true
+}
+
+function toggleAcceleration() {
+  if (!prepareAcceleration()) return
+  const d = accelDraft.value
+  if (!d.enabled && (waitingExit.value || !pick.value?.online ||
+    (!d.packIds.length && !d.customDomainsText))) return openAccelModal()
+  d.enabled = !d.enabled
+  return applyAccelDraft()
+}
+
+function addExit() {
+  openAddConfigModal()
+  if (!showAddConfigModal.value) return
+  showAccelModal.value = false
+  addingExit.value = true
+  addConfigName.value = '我的加速出口'
+  addTargetPlatform.value = 'linux'
+}
+
+async function installExit(d: ExtremeDevice) {
+  if (!canBind(d)) return
+  showAccelModal.value = false
+  await openBindOtherDevice(d, true)
+  if (showAddConfigModal.value) {
+    waitingPlatform.value = addTargetPlatform.value
+    waitingExit.value = d.id
   }
 }
+
+function remindExit(d: ExtremeDevice) {
+  showAccelModal.value = false
+  if (accelOn.value && selectedExitPeer.value === d.id) return
+  waitingExit.value = d.id
+  notify('停留在此页面，出口上线后会提醒你')
+}
+
+watch(waitingExit, (id, _, cleanup) => {
+  if (!id) return
+  const timer = setInterval(() => {
+    if (!document.hidden && !loading.value && !applyingExit.value &&
+        !exitCandidates.value.some(d => d.id === id && d.online))
+      refreshCloudChanges('nodes', 'routes').catch(() => undefined)
+  }, 30000)
+  cleanup(() => clearInterval(timer))
+})
+watch(() => exitCandidates.value.find(d => d.id === waitingExit.value)?.online, online => {
+  if (online) notify('加速出口已就绪，可以开启加速了', 'positive')
+})
+watch(() => liteKey('acceleration'), () => {
+  waitingExit.value = ''
+  showAccelModal.value = false
+  previewOnly.value = false
+})
 
 function toggleDraftPack(packId: string) {
   if (accelDraft.value.packIds.includes(packId)) {
@@ -2898,12 +2990,12 @@ async function savePreferredExit(id: string) {
 }
 
 async function applyAccelDraft() {
-  if (applyingExit.value) return
+  if (applyingExit.value || !canEditAccel.value) return
   const draft = { ...accelDraft.value, packIds: [...accelDraft.value.packIds] }
   applyingExit.value = true
   let saved = false
   try {
-    // 未编辑的字段保留 Agent 最新值，包括专业模式的全局模式、DNS 和多出口策略。
+    validateAcceleration(pick.value, draft)
     const cached = experienceStore.acceleration
     if (!cached) throw new Error('请先刷新本机配置')
     const changed = mergeAcceleration(cached, originalDraft, draft)
@@ -2919,17 +3011,17 @@ async function applyAccelDraft() {
       await localApi.applyAcceleration()
     }
     if (utcChanged) await setUtcEnabled(draft.utcEnabled)
+    if (draft.enabled) waitingExit.value = ''
     showAccelModal.value = false
     if (changed || utcChanged) notify('已应用加速设置', 'positive')
   } catch (err) {
     notify((saved ? '部分设置已保存，请检查运行状态。' : '') + displayError(err, '应用加速配置失败'), 'negative')
   } finally {
     if (saved) {
-      await experienceStore.refreshAcceleration()
+      await experienceStore.refreshAcceleration().catch(() => notify('加速状态刷新失败，请重新检测', 'negative'))
       const acc = experienceStore.acceleration
       selectedExitPeer.value = acc?.exit_peer || ''
       selectedExitLabel.value = acc?.exit_label || ''
-      accelRuntimeActive.value = Boolean(acc?.runtime?.active || acc?.enabled)
     }
     applyingExit.value = false
   }
