@@ -133,7 +133,7 @@ export function parseLocalShareConfig(raw: unknown): LocalShareConfig | undefine
   return {
     enabled: obj.enabled === true,
     writable: obj.writable === true,
-    allowed_ips: Array.isArray(obj.allowed_ips) ? obj.allowed_ips.filter((ip): ip is string => typeof ip === "string") : [],
+    allowed_ips: Array.isArray(obj.allowed_ips) ? obj.allowed_ips.filter((ip): ip is string => typeof ip === 'string') : [],
     allow_friends: obj.allow_friends !== false,
     path: obj.path,
     share_name: typeof obj.share_name === 'string' && obj.share_name.trim() ? obj.share_name : 'MyNetShare',
@@ -352,7 +352,7 @@ export const peerSessionService = {
     username?: string
     password?: string
   }): Promise<LocalShareMountResult> {
-    const res = await localHttp.post('/share/mount', payload)
+    const res = await localHttp.post('/share/mount', payload, { timeout: 60000 })
     const parsed = parseLocalShareMountResult(shareResponseData(res.data))
     if (!parsed) {
       throw new Error('挂载共享目录返回格式异常')

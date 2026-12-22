@@ -490,22 +490,15 @@
                       :aria-checked="shareConfig.running"
                       aria-label="共享文件夹开关"
                       :disabled="detailsLoading || editingSharePath || savingShareConfig || togglingShare || (!shareConfig.running && !selectedConfig.vip)"
-                      @click="toggleShareServe"
+                      @click="shareConfig.running ? stopSharing() : openSharePicker(true)"
                     />
                   </div>
 
-                  <label class="ex-kv">
-                    <span class="ex-kv-k">授权 IP</span>
-                    <input v-model="shareIPs" class="ex-input ex-mono" placeholder="多个组网 IP 用逗号分隔"
-                      :disabled="shareConfig.running || togglingShare || savingShareConfig" />
-                  </label>
-                  <label class="ex-kv">
-                    <span class="ex-kv-k">写入权限</span>
-                    <span class="ex-kv-v">
-                      <input v-model="shareWritable" type="checkbox" :disabled="shareConfig.running || togglingShare || savingShareConfig" />
-                      {{ shareWritable ? '允许写入和删除' : '允许写入（当前只读）' }}
-                    </span>
-                  </label>
+                  <div class="ex-kv">
+                    <span class="ex-kv-k">授权设备</span>
+                    <span class="ex-kv-v">{{ shareConfig.allowed_ips?.length || 0 }} 台 · {{ shareConfig.writable ? '可读写' : '只读' }}</span>
+                    <button type="button" class="ex-btn tonal ex-sm" :disabled="editingSharePath || togglingShare || detailsLoading" @click="openSharePicker(false)">编辑授权</button>
+                  </div>
                   <div v-if="editingSharePath" class="ex-kv">
                     <span class="ex-kv-k">目录</span>
                     <input
@@ -688,6 +681,12 @@
                   好友
                   <small>{{ displayedFriends.length }}</small>
                 </h2>
+                <div v-if="displayedFriends.length" class="ex-friend-filter" role="group" aria-label="好友设备状态">
+                  <button v-for="opt in friendFilters" :key="opt.id" type="button" :class="opt.id"
+                    :aria-pressed="friendFilter === opt.id" @click="friendFilter = opt.id; friendPageNo = 1">
+                    {{ opt.label }} {{ friendView.counts[opt.id] }}
+                  </button>
+                </div>
                 <button
                   v-if="selectedConfig.isLocal"
                   type="button"
@@ -715,7 +714,8 @@
               </div>
 
               <div v-else class="ex-card ex-rows">
-                <div v-for="fr in displayedFriends" :key="fr.id" class="ex-row-item hoverable">
+                <div v-if="!friendView.total" class="ex-empty inline">暂无{{ friendFilter === 'online' ? '在线' : '离线' }}设备</div>
+                <div v-for="fr in friendView.items" :key="fr.id" class="ex-row-item hoverable">
                   <span class="ex-avatar" :style="avatarStyle(fr.ownerName || fr.name)">
                     {{ avatarInitial(fr.ownerName || fr.name) }}
                   </span>
@@ -736,7 +736,7 @@
                   </div>
                   <div class="ex-row-trail">
                     <button
-                      v-if="fr.shareRunning || fr.routeId"
+                      v-if="fr.shareRunning"
                       type="button"
                       class="ex-btn tonal ex-sm"
                       :disabled="!fr.vip || configStatusKey(fr) !== 'online' || openingSharePeerId === fr.id"
@@ -757,6 +757,12 @@
                       <ExtremeIcon name="unlink" :size="16" />
                     </button>
                   </div>
+                </div>
+                <div v-if="friendView.pages > 1" class="ex-section-foot">
+                  <span>共 {{ friendView.total }} 台</span>
+                  <button type="button" class="ex-btn ghost ex-sm" :disabled="friendView.current <= 1" @click="friendPageNo = friendView.current - 1">上一页</button>
+                  <span class="ex-mono">{{ friendView.current }} / {{ friendView.pages }}</span>
+                  <button type="button" class="ex-btn ghost ex-sm" :disabled="friendView.current >= friendView.pages" @click="friendPageNo = friendView.current + 1">下一页</button>
                 </div>
               </div>
             </section>
@@ -1585,6 +1591,38 @@
       </div>
     </div>
 
+    <div v-if="sharePicker" class="ex-overlay" role="dialog" aria-modal="true" aria-label="共享授权">
+      <div class="ex-scrim" @click="closeSharePicker" />
+      <div class="ex-dialog">
+        <div class="ex-dlg-head">
+          <div class="ex-dlg-head-text">
+            <div class="ex-dlg-title">{{ sharePicker === 'start' ? '开启共享' : '编辑共享授权' }}</div>
+            <div class="ex-dlg-sub">已选 {{ selectedShareIPs.length }} 台 · 仅允许勾选的组网 IP 访问</div>
+          </div>
+          <button type="button" class="ex-btn icon ex-sm" aria-label="关闭" :disabled="togglingShare" @click="closeSharePicker"><ExtremeIcon name="x" :size="16" /></button>
+        </div>
+        <div class="ex-dlg-body">
+          <label class="ex-share-option"><input v-model="shareWritable" type="checkbox" :disabled="togglingShare" />允许写入和删除（默认只读）</label>
+          <div v-if="!pickerGroups.length" class="ex-empty-sub">暂无可授权设备，请先连接其他设备或添加好友。</div>
+          <div v-for="group in pickerGroups" :key="group.key">
+            <div class="ex-share-group">{{ group.owner }} · {{ group.items.length }}</div>
+            <label v-for="device in group.items" :key="device.ip" class="ex-share-option">
+              <input v-model="selectedShareIPs" type="checkbox" :value="device.ip" :disabled="togglingShare" />
+              <span class="ex-sdot" :class="device.online ? 's-online' : 's-offline'" :title="device.online ? '在线' : '离线'" />
+              <span class="ex-row-main">{{ device.name }}</span>
+              <span class="ex-mono">{{ device.ip }}</span>
+            </label>
+          </div>
+        </div>
+        <div class="ex-dlg-foot">
+          <button class="ex-btn ghost" type="button" :disabled="togglingShare" @click="closeSharePicker">取消</button>
+          <button class="ex-btn primary" type="button" :disabled="togglingShare || (sharePicker === 'start' && !selectedShareIPs.length)" @click="applyShareSelection">
+            {{ togglingShare ? '处理中…' : sharePicker === 'start' ? '开启共享' : shareConfig.running && !selectedShareIPs.length ? '保存并停止共享' : '保存' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- ==================== 弹层 10：手机端配置选择器 ==================== -->
     <div v-if="showConfigPicker" class="ex-overlay" role="dialog" aria-modal="true" aria-label="我的配置">
       <div class="ex-scrim" @click="showConfigPicker = false" />
@@ -1734,6 +1772,7 @@ import { bindAndConnect } from '../../services/local/deviceBinding'
 import LocalOnboardingPage from '../local/LocalOnboardingPage.vue'
 import ExtremeIcon, { type ExtremeIconName } from './ExtremeIcon.vue'
 import { isLocalMode } from '../../config/localMode'
+import { shareGroups, friendPage, type FriendFilter } from './shareDevices'
 import { createTunnelControl } from './tunnelControl'
 import { nodeService } from '../../services/node/nodeService'
 import { socialService } from '../../services/social/socialService'
@@ -1840,7 +1879,11 @@ const shareConfig = ref<LocalShareConfig>({
 })
 const sharePathInput = ref(DEFAULT_SHARE_PATH)
 const shareWritable = ref(false)
-const shareIPs = ref('')
+const selectedShareIPs = ref<string[]>([])
+const sharePicker = ref<'start' | 'edit' | null>(null)
+const friendFilter = ref<FriendFilter>('all')
+const friendPageNo = ref(1)
+const friendFilters = [{ id: 'all', label: '全部' }, { id: 'online', label: '在线' }, { id: 'offline', label: '离线' }] as const
 const editingSharePath = ref(false)
 const openingShareDir = ref(false)
 const savingShareConfig = ref(false)
@@ -1958,6 +2001,10 @@ const displayedFriends = computed(() => {
   if (!selectedConfig.value) return []
   return selectedConfig.value.isLocal ? friendConfigs.value : []
 })
+
+const friendView = computed(() => friendPage(displayedFriends.value, friendFilter.value, friendPageNo.value, d => configStatusKey(d) === 'online'))
+watch(() => friendView.value.pages, pages => { friendPageNo.value = Math.min(friendPageNo.value, pages) })
+const pickerGroups = computed(() => shareGroups([...myConfigs.value, ...friendConfigs.value], localDevice.value?.vip || '', shareConfig.value.allowed_ips || []))
 
 const onboardingResolution = computed(() =>
   resolveOnboardingState({
@@ -2410,8 +2457,6 @@ async function loadDetails(force: boolean) {
   if (shareRes.status === 'fulfilled' && shareRes.value) {
     shareConfig.value = shareRes.value
     sharePathInput.value = shareRes.value.path || DEFAULT_SHARE_PATH
-    shareWritable.value = shareRes.value.writable === true
-    shareIPs.value = shareRes.value.allowed_ips?.join(', ') ?? ''
   }
 }
 
@@ -2471,6 +2516,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
   if (sharesRes.status === 'fulfilled') {
     availablePeerShares.value = sharesRes.value
     for (const s of sharesRes.value) {
+      if (!s.running) continue
       peerShareById.set(String(s.node_id), s)
     }
   }
@@ -2589,9 +2635,10 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
         deviceStatusMap.value[id] = online ? 'online' : 'offline'
         map.set(id, {
           ...peer, id, online, isFriend: true, isLocal: false, unverified: false, bound: true,
+          ownerId: String(group.friend_id || node.owner_id || ''),
           ownerName: String(node.friend_alias || group.friend_alias || node.owner_name || group.friend_name || '好友'),
           name: String(node.name || node.node_name || peer?.name || '设备'),
-          vip: peer?.vip || String(node.vpn_ip || ''),
+          vip: formatOverlayIp(node.vpn_ip) || peer?.vip || '',
           os: peer?.os || '',
           isExitCandidate: peer?.isExitCandidate ?? false,
           ...(share?.share_name ? { shareName: share.share_name, shareRunning: true } : {}),
@@ -3124,32 +3171,72 @@ async function saveShareConfig() {
   }
 }
 
-async function toggleShareServe() {
-  const op = shareConfig.value.running ? 'stop' : 'start'
+function openSharePicker(start: boolean) {
+  selectedShareIPs.value = [...(shareConfig.value.allowed_ips || [])]
+  shareWritable.value = shareConfig.value.writable === true
+  sharePicker.value = start ? 'start' : 'edit'
+}
+
+function closeSharePicker() {
+  if (!togglingShare.value) sharePicker.value = null
+}
+
+function acceptShareState(cfg: LocalShareConfig) {
+  experienceStore.invalidateSettings(liteKey('share'))
+  shareConfig.value = cfg
+}
+
+async function stopSharing() {
+  if (togglingShare.value) return
   togglingShare.value = true
   try {
-    if (op === 'start') {
-      const ips = [...new Set(shareIPs.value.split(/[,，\s]+/).filter(Boolean))]
-      if (!ips.length) return notify('请填写允许访问的组网 IP', 'negative')
-      const saved = await peerSessionService.updateLocalShareConfig({ writable: shareWritable.value, allowed_ips: ips })
-      if (saved.writable !== shareWritable.value || saved.allowed_ips?.join() !== ips.join()) {
-        return notify('本机服务未确认共享权限，请升级后重试', 'negative')
-      }
-      shareConfig.value = saved
-    }
-    const res = await peerSessionService.toggleLocalShareServe(
-      op,
-      op === 'start' ? localDevice.value?.vip : undefined,
-    )
-    experienceStore.invalidateSettings(liteKey('share'))
-    shareConfig.value = res
-    syncLocalShareStatusToCloud(res).catch(() => undefined)
-    notify(op === 'start' ? '已开启共享文件夹' : '已停止共享文件夹', 'positive')
+    acceptShareState(await peerSessionService.toggleLocalShareServe('stop'))
+    await syncLocalShareStatusToCloud(shareConfig.value)
+    notify('已停止共享文件夹', 'positive')
   } catch (err) {
-    const errInfo = parseShareErrorPayload(err)
-    notify(errInfo.message || displayError(err, feedback('share')), 'negative')
+    notify(parseShareErrorPayload(err).message || displayError(err, feedback('share')), 'negative')
   } finally {
     togglingShare.value = false
+  }
+}
+
+async function applyShareSelection() {
+  if (!sharePicker.value || togglingShare.value) return
+  const ips = [...new Set(selectedShareIPs.value)]
+  if (sharePicker.value === 'start' && !ips.length) return
+  const start = ips.length > 0 && (sharePicker.value === 'start' || shareConfig.value.running)
+  const vip = localDevice.value?.vip
+  if (start && !vip) return notify('请先连接本机组网', 'negative')
+  const allowed = new Set(pickerGroups.value.flatMap(g => g.items.map(d => d.ip)))
+  if (ips.some(ip => !allowed.has(ip))) return notify('设备地址已变化，请重新选择', 'negative')
+  togglingShare.value = true
+  try {
+    if (shareConfig.value.running) {
+      acceptShareState(await peerSessionService.toggleLocalShareServe('stop'))
+      if (shareConfig.value.running) throw new Error('未能停止旧共享')
+    }
+    const friends = pickerGroups.value.some(g => g.key.startsWith('friend:') && g.items.some(d => ips.includes(d.ip)))
+    const saved = await peerSessionService.updateLocalShareConfig({
+      writable: shareWritable.value, allowed_ips: ips, allow_friends: friends,
+    })
+    acceptShareState(saved)
+    if (saved.writable !== shareWritable.value || (saved.allowed_ips || []).join() !== ips.join()) {
+      throw new Error('本机服务未确认共享权限，请升级后重试')
+    }
+    if (start) {
+      acceptShareState(await peerSessionService.toggleLocalShareServe('start', vip))
+      if (!shareConfig.value.running) throw new Error(shareConfig.value.guidance || '未能开启共享')
+    }
+    sharePicker.value = null
+    notify(start ? '已应用共享授权' : '授权已保存，共享已关闭', 'positive')
+  } catch (err) {
+    const info = parseShareErrorPayload(err)
+    if (info.config) acceptShareState(info.config)
+    if (start && !shareConfig.value.running) sharePicker.value = 'start'
+    notify(info.message || displayError(err, feedback('share')), 'negative')
+  } finally {
+    togglingShare.value = false
+    syncLocalShareStatusToCloud(shareConfig.value).catch(() => undefined)
   }
 }
 
@@ -3483,6 +3570,7 @@ async function probeMcp() {
 // ======================== 键盘 ESC 关闭弹层 ========================
 function onKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
+  if (sharePicker.value) { closeSharePicker(); return }
   if (showAccountMenu.value) { showAccountMenu.value = false; return }
   if (dangerDialog.value && !dangerBusy.value) { dangerDialog.value = null; return }
   if (switchLocalTarget.value && !bindingLocal.value) { switchLocalTarget.value = null; return }

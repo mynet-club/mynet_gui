@@ -1207,3 +1207,30 @@ body.body--dark .ex-v2 .ex-seg button.on,
 .ex-v2 .ex-welcome p { color: var(--label-2); margin: 6px 0 0; line-height: 1.6; }
 .ex-v2 .ex-choice { display: flex; gap: 10px; flex-wrap: wrap; }
 .ex-v2 .ex-choice .ex-input { flex: 1 1 180px; min-width: 0; }
+
+.ex-v2 .ex-friend-filter {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  background: var(--fill);
+  border-radius: 12px;
+}
+.ex-v2 .ex-friend-filter button {
+  border: 0;
+  border-radius: 9px;
+  padding: 5px 9px;
+  font-weight: 600; line-height: 1.35;
+  font-size: 12px;
+  color: var(--label-2);
+  background: transparent;
+  cursor: pointer;
+}
+.ex-v2 .ex-friend-filter button[aria-pressed=true] { background: var(--accent-tint); color: var(--accent-strong); }
+.ex-v2 .ex-friend-filter .online[aria-pressed=true] { background: var(--green-tint); color: var(--green); }
+.ex-v2 .ex-friend-filter .offline[aria-pressed=true] { background: var(--fill-3); color: var(--label); }
+.ex-v2 .ex-share-group { font-size: 13px; font-weight: 650; color: var(--label-2); padding: 0 8px 4px; }
+.ex-v2 .ex-share-option { display: flex; align-items: center; gap: 10px; padding: 10px 8px; border-radius: 10px; cursor: pointer; overflow-wrap: anywhere; }
+.ex-v2 .ex-share-option:hover { background: var(--fill); }
+.ex-v2 .ex-share-option:has(input:checked) { background: var(--accent-tint); }
+.ex-v2 .ex-share-option input { accent-color: var(--accent); width: 16px; height: 16px; flex-shrink: 0; }
+.ex-v2 .ex-share-option .ex-mono { font-size: 12px; color: var(--label-2); }

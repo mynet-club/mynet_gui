@@ -13,6 +13,7 @@ export interface ExtremeDevice {
   bound?: boolean
   deviceName?: string
   ownerName?: string
+  ownerId?: string
   routeId?: string
   shareName?: string
   shareRunning?: boolean
