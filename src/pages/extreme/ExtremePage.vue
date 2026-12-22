@@ -2156,6 +2156,8 @@ const currentManualSteps = computed(() =>
     addTargetPlatform.value,
     addClaimToken.value || '<claim-token>',
     authStore.user?.email,
+    undefined,
+    addCreatedConfig.value?.id,
   ),
 )
 

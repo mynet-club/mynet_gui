@@ -31,7 +31,7 @@ describe('Lite 配置管理', () => {
 
   it.each(TARGET_PLATFORMS)('认领指引符合 $id 平台', ({ id }) => {
     const prompt = buildAgentPrompt(device, 'test-only', id)
-    const steps = manualStepsFor(id, 'test-only').join(' ')
+    const steps = manualStepsFor(id, 'test-only', undefined, undefined, device.id).join(' ')
     expect(prompt + steps).not.toContain('claim --gw')
     if (id === 'android' || id === 'iphone') {
       expect(prompt + steps).toContain('扫码')
@@ -40,6 +40,18 @@ describe('Lite 配置管理', () => {
       expect(prompt).toContain('mynet node claim --token test-only --node 456789')
       expect(prompt).toContain('MYNET_HOME')
       expect(prompt).not.toContain('--rebuild-keys')
+    }
+    if (id === 'linux') {
+      expect(prompt).toContain('https://ctl.mynet.club/d/install/linux.sh | sudo sh -s -- --skip-onboard')
+      expect(steps).toContain('https://ctl.mynet.club/d/install/linux.sh | sudo sh -s -- --skip-onboard')
+      expect(steps).toContain('mynet node claim --token test-only --node 456789')
+      expect(steps).toContain('systemctl restart mynetd')
+    }
+    if (id === 'openwrt') {
+      expect(prompt).toContain('https://ctl.mynet.club/d/install/openwrt.sh | sh')
+      expect(steps).toContain('https://ctl.mynet.club/d/install/openwrt.sh | sh')
+      expect(steps).toContain('mynet node claim --token test-only --node 456789')
+      expect(steps).toContain('/etc/init.d/mynetd restart')
     }
   })
 })

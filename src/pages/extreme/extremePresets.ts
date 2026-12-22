@@ -142,12 +142,25 @@ export function buildAgentPrompt(
   if (plat === 'iphone' || plat === 'android') {
     return `请指导我在${platMap[plat]}中扫码认领「${name}」，不要在电脑上执行认领命令。已有密钥时先向我确认。`
   }
+  const nodeFlag = cfg?.id ? ` --node ${cfg.id}` : ''
+  const installStep =
+    plat === 'linux'
+      ? '1. 若尚未安装，执行一键安装（跳过交互登录向导）：curl -fsSL https://ctl.mynet.club/d/install/linux.sh | sudo sh -s -- --skip-onboard；确认 MYNET_HOME（默认 /opt/mynet）；'
+      : plat === 'openwrt'
+        ? '1. 若尚未安装，执行一键安装：wget -qO- https://ctl.mynet.club/d/install/openwrt.sh | sh；确认 MYNET_HOME（默认 /etc/mynet）；'
+        : '1. 检查 MyNet 安装与 MYNET_HOME，确认使用目标设备的工作目录；'
+  const restartHint =
+    plat === 'linux'
+      ? 'sudo systemctl restart mynetd'
+      : plat === 'openwrt'
+        ? '/etc/init.d/mynetd restart'
+        : '重启 mynetd 服务'
   return [
     `请帮我将当前 ${platMap[plat]} 设备绑定到 MyNet 配置「${name}」（组网 IP：${ip}）：`,
-    '1. 检查 MyNet 安装与 MYNET_HOME，确认使用目标设备的工作目录；',
-    `2. 核对网关 ${gatewayHost}，执行认领：mynet node claim --token ${token}${cfg?.id ? ' --node ' + cfg.id : ''}`,
+    installStep,
+    `2. 核对网关 ${gatewayHost}，确保 mynetd 已运行后执行认领：mynet node claim --token ${token}${nodeFlag}`,
     '如提示已有密钥，先停止并向我确认，未经确认禁止重建密钥。',
-    `3. 启动服务并验证组网 IP ${ip} 在线。`,
+    `3. 认领成功后执行 ${restartHint} 自动拉取配置包，并验证组网 IP ${ip} 在线。`,
     '（此认领令牌 10 分钟内单次有效，绑定完成后立即失效）',
   ].join('\n')
 }
@@ -157,6 +170,7 @@ export function manualStepsFor(
   token: string,
   email?: string,
   gatewayHost = 'gw.mynet.club',
+  nodeId?: string,
 ): string[] {
   if (plat === 'iphone' || plat === 'android') {
     return [
@@ -165,11 +179,19 @@ export function manualStepsFor(
       '允许系统添加 VPN 配置，几秒后自动上线',
     ]
   }
-  if (plat === 'linux' || plat === 'openwrt') {
+  const nodeFlag = nodeId ? ` --node ${nodeId}` : ''
+  if (plat === 'linux') {
     return [
-      `在目标${plat === 'openwrt' ? ' OpenWrt 路由器' : ' Linux 主机'}终端下载并安装 MyNet Agent`,
-      `确认 MYNET_HOME 和网关 ${gatewayHost} 后执行：mynet node claim --token ${token}`,
-      '若提示已有密钥，请先确认旧设备已停用并了解换钥影响。启动服务后刷新查看状态',
+      '在目标 Linux 主机终端执行一键安装：curl -fsSL https://ctl.mynet.club/d/install/linux.sh | sudo sh -s -- --skip-onboard',
+      `确认 MYNET_HOME（默认 /opt/mynet）和网关 ${gatewayHost} 后执行认领：mynet node claim --token ${token}${nodeFlag}`,
+      '若提示已有密钥，请先确认旧设备已停用并了解换钥影响。认领后执行 sudo systemctl restart mynetd 并刷新查看状态',
+    ]
+  }
+  if (plat === 'openwrt') {
+    return [
+      '在目标 OpenWrt 路由器终端执行一键安装：wget -qO- https://ctl.mynet.club/d/install/openwrt.sh | sh',
+      `确认 MYNET_HOME（默认 /etc/mynet）和网关 ${gatewayHost} 后执行认领：mynet node claim --token ${token}${nodeFlag}`,
+      '若提示已有密钥，请先确认旧设备已停用并了解换钥影响。认领后执行 /etc/init.d/mynetd restart 并刷新查看状态',
     ]
   }
   return [
