@@ -8,12 +8,9 @@
       </div>
     </div>
     <div v-else class="text-center" role="status" aria-live="polite">
-      <q-spinner v-if="!match" color="primary" />
-      <template v-else>
-        <div class="text-caption">请在系统浏览器中输入以下六位数字</div>
-        <div class="text-h5 text-weight-medium">{{ match }}</div>
-        <q-btn flat dense color="primary" label="重新打开浏览器" @click="openBrowser" />
-      </template>
+      <q-spinner color="primary" />
+      <div class="text-caption">请在系统浏览器完成授权，登录后将自动更新。</div>
+      <q-btn v-if="ready" flat dense color="primary" label="重新打开浏览器" @click="openBrowser" />
       <q-btn flat dense label="取消" @click="cancel" />
     </div>
     <div v-if="error" class="text-caption text-negative q-mt-sm" role="alert">{{ error }}</div>
@@ -33,7 +30,7 @@ const props = defineProps<{ tenant: string; disabled: boolean }>()
 const emit = defineEmits<{ busy: [boolean]; success: [] }>()
 const available = ref<string[]>([])
 const busy = ref(false)
-const match = ref('')
+const ready = ref(false)
 const error = ref('')
 const auth = useAuthStore()
 let active: AbortController | undefined
@@ -43,7 +40,7 @@ function cancel() {
   active?.abort()
   active = undefined
   busy.value = false
-  match.value = ''
+  ready.value = false
   url = ''
   emit('busy', false)
 }
@@ -56,7 +53,7 @@ watch(() => props.tenant, async (tenant, _, cleanup) => {
   const request = new AbortController()
   cleanup(() => request.abort())
   try {
-    const res = await localHttp.post('/wizard/oauth/providers', { tenant_id: tenant }, { signal: request.signal })
+    const res = await localHttp.post('/wizard/oauth/loopback/providers', { tenant_id: tenant }, { signal: request.signal })
     if (!request.signal.aborted) {
       available.value = ['google', 'github'].filter(p => res.data?.data?.providers?.includes(p))
     }
@@ -87,8 +84,8 @@ async function start(provider: string) {
   busy.value = true
   emit('busy', true)
   try {
-    const state = await desktopLogin(props.tenant, provider, signal, (target, digits) => {
-      match.value = digits
+    const state = await desktopLogin(props.tenant, provider, signal, (target) => {
+      ready.value = true
       url = target
       openBrowser()
     })
