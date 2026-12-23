@@ -1805,7 +1805,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, toRaw, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, reactive, toRaw, unref, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { addresses, desktopTarget, deviceSummary, gatewayRole, reportDetails } from './nodeOverview'
 import { cloudKernel, deviceKind, deviceLabels } from './deviceKind'
@@ -2273,7 +2273,7 @@ function getDevicePresence(dev: ExtremeDevice): DevicePresence {
 
 function getConnectionPresence(dev: ExtremeDevice): ConnectionPresence {
   // 依赖 connectionVersion 以在快照刷新后触发响应式重算
-  void connectionVersion.value
+  unref(connectionVersion)
   return connectionStore.get(dev.id, dev.vip)
 }
 
@@ -2879,7 +2879,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
   if (ids.length) {
     const platforms = liteRead('platforms-' + ids.join(','), () => nodeService.getBatchNodeDeviceInfo(ids), force, runtimeInterval)
     // Update the in-flight map before display, or its reactive rows if the list is already visible.
-    void platforms.then(res => {
+    platforms.then(res => {
       if (disposed || scope !== liteKey('cloud') || toRaw(devicePresenceMap.value) !== nextPresence) return
       for (const info of res.data?.devices ?? []) {
         const id = String(info.node_id)
@@ -3853,7 +3853,7 @@ onMounted(() => {
       if (loading.value || document.hidden) return
       const seq = connectionStore.nextRequestSeq()
       if (selectedConfig.value?.isLocal) {
-        void tunnel.poll(ns => {
+        tunnel.poll(ns => {
           if (connectionStore.applyLocalNodeStatus(seq, ns ?? null)) {
             connectionVersion.value += 1
           }

@@ -374,7 +374,7 @@ function openHelpDocs() {
 }
 
 function onLoggedIn() {
-  void refreshView()
+  refreshView()
 }
 
 async function onRefresh() {
@@ -413,7 +413,7 @@ async function refreshView(force = false) {
 
 function backgroundRefresh() {
   if (document.hidden || store.applying || loginOpen.value || store.loading) return
-  if (showNode.value) void store.refreshNode(false)
+  if (showNode.value) store.refreshNode(false)
 }
 
 watch(() => route.path, backgroundRefresh)
@@ -428,7 +428,7 @@ function onAuthExpired() {
 }
 
 onMounted(() => {
-  void refreshView()
+  refreshView()
   refreshTimer = window.setInterval(backgroundRefresh, runtimeInterval)
   document.addEventListener('visibilitychange', backgroundRefresh)
   window.addEventListener('storage', onStorage)

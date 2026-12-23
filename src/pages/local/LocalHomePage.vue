@@ -551,7 +551,7 @@ function onFixRoutes() {
 }
 
 onMounted(() => {
-  void loadPersonalRelays()
+  loadPersonalRelays()
   refreshByokState()
   window.addEventListener(BYOK_UPDATED_EVENT, refreshByokState)
 })
