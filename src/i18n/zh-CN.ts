@@ -295,6 +295,8 @@ export default {
     name: '姓名',
     rememberMe: '记住我',
     forgotPassword: '忘记密码？',
+    oauthOr: '或',
+    oauthSignIn: '使用 {provider} 账号登录',
     loginButton: '登录',
     registerButton: '创建账户',
     sendResetLink: '发送重置链接',

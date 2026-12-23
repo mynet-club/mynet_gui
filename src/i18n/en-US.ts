@@ -290,6 +290,8 @@ export default {
     name: 'Name',
     rememberMe: 'Remember me',
     forgotPassword: 'Forgot password?',
+    oauthOr: 'or',
+    oauthSignIn: 'Sign in with {provider}',
     loginButton: 'Sign in to MyNet',
     registerButton: 'Create account',
     sendResetLink: 'Send Reset Link',
