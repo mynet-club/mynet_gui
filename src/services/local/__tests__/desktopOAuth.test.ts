@@ -1,52 +1,48 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { desktopLogin } from '../desktopOAuth'
 const post = vi.hoisted(() => vi.fn())
 vi.mock('../localApi', () => ({ localHttp: { post } }))
 
 const prompt = vi.fn()
-const url = 'https://example.org/api/v1/auth/desktop/authorize/test'
 const claim = { handle: 'client-handle' }
-const start = { data: { data: { ...claim, authorize_url: url, digits: '123456' } } }
-const pending = { data: { data: { status: 'pending' } } }
+const start = (url: string) => ({ data: { data: { ...claim, authorize_url: url } } })
+const google = 'https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=http://127.0.0.1:8096/oauth/google/callback'
+const github = 'https://github.com/login/oauth/authorize?redirect_uri=http://127.0.0.1:8096/oauth/github/callback'
+const prefix = '/wizard/oauth/loopback/'
 
-describe('Desktop OAuth', () => {
+describe('Desktop OAuth loopback', () => {
   beforeEach(() => {
-    vi.useFakeTimers()
-    post.mockReset().mockResolvedValue(pending).mockResolvedValueOnce(start)
+    post.mockReset().mockResolvedValue({})
     prompt.mockClear()
   })
-  afterEach(() => { vi.useRealTimers() })
-
-  it('opens the supplied URL, polls with a local handle and backs off on 429', async () => {
+  it.each([['google', google], ['github', github]] as const)('opens %s once and waits for one event', async (provider, url) => {
     const state = { logged_in: true, user_id: '1', tenant_id: '2' }
-    post.mockRejectedValueOnce({ isAxiosError: true, response: { status: 429, headers: { 'retry-after': 6 } } })
-      .mockResolvedValueOnce(pending).mockResolvedValueOnce({ data: { data: state } })
-    const result = desktopLogin('2', 'google', new AbortController().signal, prompt)
-    await vi.advanceTimersByTimeAsync(1999)
-    expect(prompt).toHaveBeenCalledWith(url, '123456')
-    expect(post).toHaveBeenCalledTimes(1)
-    await vi.advanceTimersByTimeAsync(6000)
+    post.mockResolvedValueOnce(start(url)).mockResolvedValueOnce({ data: { data: state } })
+    const { signal } = new AbortController()
+    expect(await desktopLogin('2', provider, signal, prompt)).toEqual(state)
+    expect(prompt).toHaveBeenCalledWith(url)
     expect(post).toHaveBeenCalledTimes(2)
-    await vi.advanceTimersByTimeAsync(2001)
-    expect(await result).toEqual(state)
-    expect(post).toHaveBeenCalledTimes(4)
-    expect(post).toHaveBeenLastCalledWith('/wizard/oauth/poll', claim, expect.anything())
+    expect(post).toHaveBeenLastCalledWith(prefix + 'wait', claim, { signal, timeout: 190000 })
   })
-
-  it('cancels even if the login window closes during start', async () => {
-    const controller = new AbortController()
-    const result = desktopLogin('2', 'github', controller.signal, prompt)
-    controller.abort()
-    await result
+  it.each([github, google.replace('8096', '8097'), google.replace('accounts.google.com', 'example.org')])('rejects unexpected destinations', async url => {
+    post.mockResolvedValueOnce(start(url))
+    await expect(desktopLogin('2', 'google', new AbortController().signal, prompt)).rejects.toThrow()
     expect(prompt).not.toHaveBeenCalled()
-    expect(post).toHaveBeenLastCalledWith('/wizard/oauth/cancel', claim)
+    expect(post).toHaveBeenLastCalledWith(prefix + 'cancel', claim)
   })
-
-  it('stops at 180 seconds', async () => {
-    const result = expect(desktopLogin('2', 'google', new AbortController().signal, prompt)).rejects.toThrow('超时')
-    await vi.advanceTimersByTimeAsync(180000)
-    await result
-    expect(post).toHaveBeenCalledTimes(91)
-    expect(post).toHaveBeenLastCalledWith('/wizard/oauth/cancel', claim)
+  it('cancels even if start is in flight', async () => {
+    post.mockResolvedValueOnce(start(google))
+    const controller = new AbortController()
+    const pending = desktopLogin('2', 'google', controller.signal, prompt)
+    controller.abort()
+    await pending
+    expect(prompt).not.toHaveBeenCalled()
+    expect(post).toHaveBeenLastCalledWith(prefix + 'cancel', claim)
+  })
+  it('does not retry on timeout', async () => {
+    post.mockResolvedValueOnce(start(google)).mockRejectedValueOnce(new Error('timeout'))
+    await expect(desktopLogin('2', 'google', new AbortController().signal, prompt)).rejects.toThrow('timeout')
+    expect(post).toHaveBeenCalledTimes(3)
+    expect(post).toHaveBeenLastCalledWith(prefix + 'cancel', claim)
   })
 })
