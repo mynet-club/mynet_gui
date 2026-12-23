@@ -361,7 +361,7 @@ export interface NodeDeviceInfo {
   firewall_type?: string              // 防火墙类型
   firewall_version?: string           // 防火墙版本
   firewall_enabled?: number           // 防火墙是否启用 (0/1)
-  ip_forwarding?: number              // IP转发是否启用 (0/1)
+  ip_forwarding?: number | boolean | null              // IP转发是否启用 (0/1)
 
   // 运行时版本信息
   mynetd_version?: string             // mynetd 版本号
@@ -392,6 +392,7 @@ export interface NodeDeviceInfoResponse {
 
 // 批量节点设备信息单项
 export interface BatchDeviceInfoItem {
+  network?: { is_gateway: boolean; lan_ips: string[]; public_ips: string[] }
   node_id: number | string            // 节点ID
   exists: boolean                     // 设备信息是否存在
   device_info: NodeDeviceInfo | null  // 设备信息 (不存在时为null)

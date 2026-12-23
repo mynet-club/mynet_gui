@@ -209,24 +209,17 @@
                 <ExtremeIcon :name="configGlyphKind(selectedConfig)" :size="26" />
               </span>
               <div class="ex-hero-id">
-                <div class="ex-hero-eyebrow">
+                <div v-if="selectedConfig.isLocal || !isConfigBound(selectedConfig)" class="ex-hero-eyebrow">
                   <span>{{ heroEyebrow(selectedConfig) }}</span>
                   <span v-if="selectedConfig.isLocal && localDriver">· {{ localDriver }}</span>
                 </div>
-                <h1 class="ex-hero-title">{{ selectedConfig.name }}</h1>
+                <div class="ex-heading">
+                  <h1 class="ex-hero-title">{{ selectedConfig.name }}</h1>
+                  <span v-if="selectedConfig.gateway !== undefined">{{ selectedConfig.gateway ? '网关' : '普通节点' }}</span>
+                </div>
+                <div v-if="isConfigBound(selectedConfig)" class="ex-spec">{{ deviceSummary(selectedConfig) }}</div>
                 <div class="ex-hero-meta">
-                  <button
-                    v-if="selectedConfig.vip"
-                    type="button"
-                    class="ex-ip-chip ex-mono"
-                    title="复制组网 IP"
-                    @click="copyText(selectedConfig.vip, '已复制组网 IP')"
-                  >
-                    {{ selectedConfig.vip }}
-                    <ExtremeIcon name="copy" :size="13" />
-                  </button>
-                  <span v-else class="ex-hint">等待分配组网 IP</span>
-
+                  <span v-if="!selectedConfig.vip" class="ex-hint">等待分配组网 IP</span>
                   <span
                     class="ex-status"
                     :class="`s-${configStatusKey(selectedConfig)}`"
@@ -245,14 +238,16 @@
                     <i />
                     连接 · {{ connectionStatusLabel(selectedConfig) }}
                   </span>
-                  <span v-if="isConfigBound(selectedConfig)" class="ex-hero-device">
-                    <b>{{ selectedConfig.deviceName || selectedConfig.name }}</b>
-                    <span v-if="selectedConfig.os">· {{ selectedConfig.os }}</span>
-                  </span>
+
                 </div>
               </div>
 
               <div v-if="!previewOnly" class="ex-hero-actions">
+                <button v-if="selectedConfig.gateway && !selectedConfig.isFriend && !cloudAuthMissing"
+                  type="button" class="ex-btn tonal"
+                  @click="router.push({ name: 'node-edit-network', params: { id: selectedConfig.id } })">
+                  <ExtremeIcon name="sliders" :size="16" />管理网关
+                </button>
                 <!-- 本机配置操作 -->
                 <template v-if="selectedConfig.isLocal && isLocalMode()">
                   <button v-if="phase === 'stopped' && selectedConfig.machineId"
@@ -333,15 +328,23 @@
                   </button>
                 </template>
 
-                <button
-                  type="button"
-                  class="ex-btn ghost icon"
-                  title="刷新状态"
-                  aria-label="刷新状态"
-                  :disabled="loading || busy"
-                  @click="refreshAll(true)"
-                >
-                  <ExtremeIcon name="refresh" :size="16" />
+              </div>
+              <div class="ex-addresses">
+                <div v-for="field in addresses(selectedConfig).filter(f => f.values.length)" :key="field.label">
+                  <span><ExtremeIcon :name="field.icon" :size="14" />{{ field.label }}</span>
+                  <button v-for="ip in field.values" :key="ip" class="ex-mono" type="button"
+                    :title="'复制' + field.label" @click="copyText(ip, '已复制地址')">
+                    {{ ip }} <ExtremeIcon name="copy" :size="13" />
+                  </button>
+                </div>
+              </div>
+              <div class="ex-info-footer">
+                <details v-if="reportDetails(selectedConfig)" :key="selectedConfig.id">
+                  <summary>设备详情</summary>
+                  {{ reportDetails(selectedConfig) }}
+                </details>
+                <button v-if="!previewOnly" type="button" :disabled="loading || busy" @click="refreshAll(true)">
+                  <ExtremeIcon name="refresh" :size="14" />刷新状态
                 </button>
               </div>
             </section>
@@ -452,6 +455,7 @@
                 <span class="ex-glyph k-bolt"><ExtremeIcon name="bolt" :size="18" /></span>
                 <div class="ex-row-main">
                   <h2 class="ex-row-title">AI 模型加速</h2>
+                  <div v-if="selectedConfig.isLocal" class="ex-spec">仅加速本机访问的指定域名，无需开启网关转发。</div>
                   <div class="ex-row-sub" :title="accelSummary">{{ accelSummary }}</div>
                 </div>
                 <button type="button" class="ex-switch" :class="{ on: accelOn }" role="switch"
@@ -1223,7 +1227,7 @@
         <div class="ex-dlg-head">
           <div class="ex-dlg-head-text">
             <div class="ex-dlg-title">AI 模型加速</div>
-            <div class="ex-dlg-sub">用于「{{ localDevice?.name }}」</div>
+            <div class="ex-dlg-sub">「{{ localDevice?.name }}」访问所选域名时使用加速出口，无需设为网关。</div>
           </div>
           <button type="button" class="ex-btn icon ex-sm ex-dlg-close" aria-label="关闭" @click="!applyingExit && (showAccelModal = false)">
             <ExtremeIcon name="x" :size="15" :stroke-width="2.4" />
@@ -1803,6 +1807,7 @@
 <script setup lang="ts">
 import { computed, reactive, toRaw, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { addresses, desktopTarget, deviceSummary, gatewayRole, reportDetails } from './nodeOverview'
 import { cloudKernel, deviceKind, deviceLabels } from './deviceKind'
 import NodeIndicators from './NodeIndicators.vue'
 import { changedPeers, type TrafficSample } from './indicatorActivity'
@@ -2131,7 +2136,7 @@ function exitDescription(d: ExtremeDevice) {
 }
 
 const accelSummary = computed(() => {
-  if (!selectedConfig.value?.isLocal) return '请在这台设备上管理加速'
+  if (!selectedConfig.value?.isLocal) return '请在该设备上设置域名加速。使用加速无需设为网关。'
   const acc = experienceStore.acceleration
   if (!acc) return '暂时无法读取加速设置'
   const ex = cardExit.value
@@ -2337,7 +2342,7 @@ function canAttemptPeerNetwork(dev: ExtremeDevice): boolean {
 }
 
 function canManagePeer(dev: ExtremeDevice): boolean {
-  return canUseManagementService(getDevicePresence(dev)).allowed
+  return desktopTarget(dev) && canUseManagementService(getDevicePresence(dev)).allowed
 }
 
 function heroEyebrow(dev: ExtremeDevice): string {
@@ -2781,6 +2786,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
       const shareInfo = peerShareById.get(id)
       map.set(id, {
         id,
+        gateway: gatewayRole(item.node_type),
         name: String(item.node_name ?? item.name ?? existing?.name ?? `配置 ${id}`),
         vip: existing?.vip || formatOverlayIp(item.virtual_ip ?? item.node_ip ?? item.vip ?? item.ip),
         os,
@@ -2871,16 +2877,22 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
 
   const ids = [...ownNodeIds].filter(id => map.has(id))
   if (ids.length) {
-    const platforms = liteRead('platforms-' + ids.join(','), () => nodeService.getBatchNodeDeviceInfo(ids), force)
+    const platforms = liteRead('platforms-' + ids.join(','), () => nodeService.getBatchNodeDeviceInfo(ids), force, runtimeInterval)
     // Update the in-flight map before display, or its reactive rows if the list is already visible.
     void platforms.then(res => {
       if (disposed || scope !== liteKey('cloud') || toRaw(devicePresenceMap.value) !== nextPresence) return
       for (const info of res.data?.devices ?? []) {
         const id = String(info.node_id)
         const row = map.get(id)
-        if (!row || row.isFriend || !info.exists || !info.device_info) continue
+        if (!row || row.isFriend) continue
         const dev = reactive(row)
+        if (info.network) {
+          dev.network = info.network
+          dev.gateway = info.network.is_gateway
+        }
+        if (!info.exists || !info.device_info) continue
         const data = info.device_info
+        dev.info = data
         if (data.os_name) dev.os = formatPlatform(data.os_name)
         dev.hardware = [dev.hardware, cloudKernel(data.kernel_version) && 'cloud host', data.virtualization, data.os_name].filter(Boolean).join(' ')
       }
@@ -3594,7 +3606,7 @@ async function pollOutgoingRemoteSession(sessionId: string) {
 }
 
 async function openPeerDesktop(target: ExtremeDevice) {
-  if (!target.vip) return
+  if (!target.vip || !canManagePeer(target)) return
   if (cloudAuthMissing.value || !localDevice.value?.id) {
     notify('请先登录云端账号后再发起远程桌面', 'info')
     return

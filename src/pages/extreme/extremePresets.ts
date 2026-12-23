@@ -1,6 +1,10 @@
+import type { BatchDeviceInfoItem, NodeDeviceInfo } from '../../types/node'
 import type { ExtremeIconName } from './ExtremeIcon.vue'
 
 export interface ExtremeDevice {
+  gateway?: boolean
+  network?: BatchDeviceInfoItem['network']
+  info?: NodeDeviceInfo
   id: string
   name: string
   vip: string

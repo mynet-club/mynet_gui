@@ -1294,3 +1294,29 @@ body.body--dark .ex-v2 .ex-seg button.on,
 .ex-v2 .ex-glyph.k-linux { --h: 192; }
 .ex-v2 .ex-glyph.device-offline { filter: grayscale(1); color: var(--label-3); background: var(--fill); }
 .ex-v2 .ex-row-item > .ex-row-trail:empty { display: none; }
+
+.ex-v2 .ex-heading, .ex-v2 .ex-info-footer, .ex-v2 .ex-addresses span,
+.ex-v2 .ex-addresses button, .ex-v2 .ex-info-footer button {
+  display: flex; align-items: center; gap: 7px;
+}
+.ex-v2 .ex-heading span {
+  flex: none; color: var(--accent); background: var(--accent-tint);
+  font-size: 12px; font-weight: 600; padding: 4px 8px; border-radius: 7px;
+}
+.ex-v2 .ex-spec { margin-top: 7px; font-size: 13px; color: var(--label-2); }
+@media (min-width: 901px) {
+  .ex-v2 .ex-hero-actions { flex-direction: column; align-items: stretch; }
+}
+.ex-v2 .ex-addresses, .ex-v2 .ex-info-footer {
+  flex: 1 1 100%; min-width: 0; color: var(--label-2); font-size: 12px;
+  border-top: 1px solid var(--fill-3); padding-top: 14px;
+}
+.ex-v2 .ex-addresses { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit,minmax(min(155px,100%),1fr)); }
+.ex-v2 .ex-addresses:empty { display: none; }
+.ex-v2 .ex-addresses button {
+  margin-top: 6px; max-width: 100%; color: var(--label); font-size: 14px; overflow-wrap: anywhere;
+}
+.ex-v2 .ex-addresses button svg { color: var(--label-3); flex: none; }
+.ex-v2 .ex-info-footer details { line-height: 1.7; overflow-wrap: anywhere; }
+.ex-v2 .ex-info-footer summary, .ex-v2 .ex-addresses button:hover { color: var(--accent); cursor: pointer; }
+.ex-v2 .ex-info-footer button { margin-left: auto; flex: none; }

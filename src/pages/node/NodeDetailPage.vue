@@ -268,7 +268,7 @@
                       </q-chip>
                     </div>
                   </div>
-                  <div class="col-6 col-sm-4">
+                  <div v-if="deviceInfo.ip_forwarding != null" class="col-6 col-sm-4">
                     <div class="text-caption text-grey-6">{{ $t('nodes.detail.ipForwarding') }}</div>
                     <div class="text-body2">
                       <q-chip 
