@@ -27,8 +27,15 @@ export async function desktopLogin(
     const url = new URL(flow.authorize_url)
     const expected = provider === 'google' ? 'https://accounts.google.com/o/oauth2/v2/auth'
       : provider === 'github' ? 'https://github.com/login/oauth/authorize' : ''
+    const requiredScope = provider === 'google' ? ['openid', 'email', 'profile'] : ['read:user', 'user:email']
+    const scope = new Set((url.searchParams.get('scope') ?? '').split(/\s+/).filter(Boolean))
     if (url.origin + url.pathname !== expected || url.username || url.password ||
-        url.searchParams.get('redirect_uri') !== `http://127.0.0.1:8096/oauth/${provider}/callback`) {
+        url.searchParams.get('redirect_uri') !== `http://127.0.0.1:8096/oauth/${provider}/callback` ||
+        url.searchParams.get('response_type') !== 'code' ||
+        url.searchParams.get('code_challenge_method') !== 'S256' ||
+        !url.searchParams.get('code_challenge') || !url.searchParams.get('client_id') ||
+        !/^[a-f0-9]{64}$/.test(url.searchParams.get('state') ?? '') ||
+        !requiredScope.every(s => scope.has(s))) {
       throw new Error('授权页面无效')
     }
     prompt(flow.authorize_url)
