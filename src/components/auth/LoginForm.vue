@@ -13,7 +13,7 @@
     </q-card-section>
 
     <q-card-section>
-      <q-form @submit="login" class="auth-form">
+      <q-form @submit="!oauthBusy && login()" class="auth-form">
         <!-- 错误提示区域 -->
         <q-banner
           v-if="loginError"
@@ -137,8 +137,16 @@
           :label="$t('auth.loginButton')"
           class="submit-btn"
           :loading="isLoading"
+          :disable="oauthBusy"
         />
       </q-form>
+      <DesktopOAuth
+        v-if="!showManualZoneInput && zoneContext?.resolved"
+        :tenant="String(zoneContext.tenant_id || '')"
+        :disabled="isLoading"
+        @busy="oauthBusy = $event"
+        @success="onOAuthSuccess"
+      />
     </q-card-section>
 
     <q-card-section class="auth-footer">
@@ -157,8 +165,16 @@
 </template>
 
 <script setup lang="ts">
+import { ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { resolveInternalRedirect } from '../../utils/callbackGuard'
+import DesktopOAuth from './DesktopOAuth.vue'
 import GatewayProxyGuide from 'src/components/mynet/GatewayProxyGuide.vue'
 // 图标跟着 publicPath 走 —— 收进 /gui/ 后写死 /icons/ 会 404
+const oauthBusy = ref(false)
+const router = useRouter()
+const route = useRoute()
+const onOAuthSuccess = () => router.push(resolveInternalRedirect(route.query.redirect) ?? '/cloud/nodes')
 const iconUrl = (import.meta.env.BASE_URL || '/') + 'icons/icon.png'
 import { useAuth } from '../../composables/useAuth'
 

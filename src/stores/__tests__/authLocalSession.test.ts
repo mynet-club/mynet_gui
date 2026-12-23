@@ -71,6 +71,19 @@ describe('useAuthStore unified local session', () => {
     storage.clear()
   })
 
+  it('accepts a completed desktop authorization without a password or a second login', async () => {
+    const auth = useAuthStore()
+    await auth.completeLocalLogin({ logged_in: true, user_id: '991122334455667799', user_email: 'demo@example.invalid', tenant_id: '9001' })
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.token).toBeNull()
+    expect(storage.has('auth_token')).toBe(false)
+    expect(localHttpPost).not.toHaveBeenCalled()
+    expect(apiLogin).not.toHaveBeenCalled()
+    expect(refreshAll).toHaveBeenCalledOnce()
+    mockLocalMode = false
+    await expect(auth.completeLocalLogin({ logged_in: true })).rejects.toThrow()
+  })
+
   it('issues a single login via /wizard/login in local mode without storing tokens in browser storage', async () => {
     localHttpPost.mockResolvedValue({
       data: {

@@ -56,17 +56,25 @@
           <q-input v-model="password" type="password" dense outlined autocomplete="current-password" @keyup.enter="onLogin" /><!-- GUARD-OK A1 误报：autocomplete 是表单属性，非凭据 -->
         </MynetFieldRow>
         <div v-if="error" class="text-caption text-negative q-mt-sm">{{ error }}</div>
+        <DesktopOAuth
+          v-if="modelValue && !editingGateway && proxyZone?.resolved"
+          :tenant="String(proxyZone.tenant_id || '')"
+          :disabled="busy || savingGateway"
+          @busy="oauthBusy = $event"
+          @success="finishLogin"
+        />
       </q-card-section>
 
       <q-card-actions align="right">
         <q-btn flat label="稍后" :disable="busy" @click="close" />
-        <q-btn color="primary" label="登录" :loading="busy" :disable="!email || !password" @click="onLogin" />
+        <q-btn color="primary" label="登录" :loading="busy" :disable="oauthBusy || !email || !password" @click="onLogin" />
       </q-card-actions>
     </q-card>
   </q-dialog>
 </template>
 
 <script setup lang="ts">
+import DesktopOAuth from '../auth/DesktopOAuth.vue'
 import GatewayProxyGuide from 'src/components/mynet/GatewayProxyGuide.vue'
 import { errorMessage as displayError } from 'src/utils/feedback'
 import { ref, watch } from 'vue'
@@ -85,6 +93,7 @@ const store = useExperienceStore()
 const email = ref('')
 const password = ref('')
 const busy = ref(false)
+const oauthBusy = ref(false)
 const error = ref('')
 const proxyZone = ref<ZoneContext | null>(null)
 const zoneLabel = ref('')
@@ -152,8 +161,15 @@ function close() {
   emit('update:modelValue', false)
 }
 
+function finishLogin() {
+  password.value = ''
+  store.error = null
+  emit('success')
+  emit('update:modelValue', false)
+}
+
 async function onLogin() {
-  if (!email.value || !password.value || busy.value) return
+  if (!email.value || !password.value || oauthBusy.value || busy.value) return
   busy.value = true
   error.value = ''
   const trimmedEmail = email.value.trim()
@@ -161,10 +177,7 @@ async function onLogin() {
   try {
     const { useAuthStore } = await import('../../stores/auth')
     await useAuthStore().login({ email: trimmedEmail, password: rawPassword })
-    password.value = ''
-    store.error = null
-    emit('success')
-    emit('update:modelValue', false)
+    finishLogin()
   } catch (e) {
     error.value = displayError(e)
   } finally {

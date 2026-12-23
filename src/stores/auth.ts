@@ -134,6 +134,30 @@ export const useAuthStore = defineStore('auth', () => {
     return tokenExpiry.value <= Date.now()
   })
   
+  const completeLocalLogin = async (state: Parameters<typeof syncFromLocalSession>[0], skipLocalSync = false) => {
+    if (!isLocalMode() || !state?.logged_in) throw new Error('未建立本机登录会话')
+    syncFromLocalSession(state)
+    try {
+      await refreshUserData()
+    } catch (profileErr) {
+      debug.warn('🔧 [AUTH] Profile refresh skipped after local login:', profileErr)
+    }
+    try {
+      await restoreCurrentTenant()
+    } catch (tenantError) {
+      debug.warn('🔧 [AUTH] Tenant context unavailable after local login:', tenantError)
+    }
+    if (!skipLocalSync) {
+      try {
+        const { useExperienceStore } = await import('./experience')
+        useExperienceStore().resetSession()
+        await useExperienceStore().refreshAll()
+      } catch (expError) {
+        debug.warn('🔧 [AUTH] Experience refresh skipped after local login:', expError)
+      }
+    }
+  }
+
   const login = async (
     credentials: { email: string; password: string; zone?: string; gatewayHost?: string },
     options?: { skipLocalSync?: boolean }
@@ -172,32 +196,13 @@ export const useAuthStore = defineStore('auth', () => {
         if (body?.success === false) {
           throw new Error(body.message || '登录失败')
         }
-        syncFromLocalSession({
+        await completeLocalLogin({
           logged_in: true,
           user_email: body?.data?.user_email || credentials.email.trim(),
           user_name: body?.data?.user_name,
           user_id: body?.data?.user_id,
           tenant_id: body?.data?.tenant_id
-        })
-        try {
-          await refreshUserData()
-        } catch (profileErr) {
-          debug.warn('🔧 [AUTH] Profile refresh skipped after local login:', profileErr)
-        }
-        try {
-          await restoreCurrentTenant()
-        } catch (tenantError) {
-          debug.warn('🔧 [AUTH] Tenant context unavailable after local login:', tenantError)
-        }
-        if (!options?.skipLocalSync) {
-          try {
-            const { useExperienceStore } = await import('./experience')
-            useExperienceStore().resetSession()
-            await useExperienceStore().refreshAll()
-          } catch (expError) {
-            debug.warn('🔧 [AUTH] Experience refresh skipped after local login:', expError)
-          }
-        }
+        }, options?.skipLocalSync)
         return {
           auth_token: '',
           refresh_token: '',
@@ -567,6 +572,7 @@ export const useAuthStore = defineStore('auth', () => {
     isAuthenticated,
     isTokenExpired,
     syncFromLocalSession,
+    completeLocalLogin,
     login,
     logout,
     switchTenant,
