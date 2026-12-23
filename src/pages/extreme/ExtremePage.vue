@@ -1820,7 +1820,6 @@ import {
   resolveDevicePresence,
   type ConnectionPresence,
   type DevicePresence,
-  type DeviceStatus,
 } from '../../utils/nodePresence'
 import { notifyError } from 'src/composables/useNotify'
 import { accountLabelFor, errorMessage as displayError, feedback } from 'src/utils/feedback'
@@ -1942,7 +1941,7 @@ const selectedShareIPs = ref<string[]>([])
 const sharePicker = ref<'start' | 'edit' | null>(null)
 const friendFilter = ref<FriendFilter>('all')
 const friendPageNo = ref(1)
-const friendFilters = [{ id: 'all', label: '全部' }, { id: 'online', label: '在线' }, { id: 'offline', label: '离线' }] as const
+const friendFilters = [{ id: 'all', label: '全部' }, { id: 'online', label: '在线' }, { id: 'offline', label: '离线' }, { id: 'unmanaged', label: '未托管' }, { id: 'unknown', label: '未知' }] as const
 const editingSharePath = ref(false)
 const openingShareDir = ref(false)
 const savingShareConfig = ref(false)
@@ -2070,7 +2069,7 @@ const displayedFriends = computed(() => {
   return selectedConfig.value.isLocal ? friendConfigs.value : []
 })
 
-const friendView = computed(() => friendPage(displayedFriends.value, friendFilter.value, friendPageNo.value, d => configStatusKey(d) === 'online'))
+const friendView = computed(() => friendPage(displayedFriends.value, friendFilter.value, friendPageNo.value, d => getDevicePresence(d).deviceStatus))
 watch(() => friendView.value.pages, pages => { friendPageNo.value = Math.min(friendPageNo.value, pages) })
 const pickerGroups = computed(() => shareGroups([...myConfigs.value, ...friendConfigs.value], localDevice.value?.vip || '', shareConfig.value.allowed_ips || []))
 
@@ -2257,18 +2256,9 @@ function configGlyphKind(dev: ExtremeDevice): ExtremeIconName {
 function getDevicePresence(dev: ExtremeDevice): DevicePresence {
   const stored = devicePresenceMap.value[dev.id]
   if (stored) return stored
-  if (dev.isLocal && isLocalMode()) {
-    const ds: DeviceStatus =
-      phase.value === 'running'
-        ? 'online'
-        : phase.value === 'stopped' || phase.value === 'failed'
-          ? 'offline'
-          : 'unknown'
-    return { nodeId: dev.id, deviceStatus: ds, lastHeartbeatAt: null, managementSupported: true }
-  }
   return {
     nodeId: dev.id,
-    deviceStatus: dev.online ? 'online' : 'unknown',
+    deviceStatus: !dev.isLocal && dev.online ? 'online' : 'unknown',
     lastHeartbeatAt: null,
     managementSupported: null,
   }
@@ -2500,9 +2490,6 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
     localMachineId.value = ns.machine_id || ''
     const id = String(ns.node_id || localNodeId.value || '')
     if (id) {
-      if (localNodeId.value && localNodeId.value !== id) {
-        connectionStore.switchObserver(id)
-      }
       localNodeId.value = id
     }
     const hasGnbPeers = (ns.peers || []).some((p) => 'link' in p || 'connection_status' in p)
@@ -2523,7 +2510,7 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
       })
     }
 
-    if (connectionStore.applyLocalNodeStatus(seq, ns as unknown as Record<string, unknown>)) {
+    if (connectionStore.applyLocalNodeStatus(seq, local && experienceStore.nodeStale ? null : ns)) {
       connectionVersion.value += 1
     }
     const peers = (ns.peers || []).filter((p) => !p.is_self && p.node_id)
@@ -2633,6 +2620,7 @@ function switchShareTab(tab: 'mine' | 'sharedWithMe') {
 async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) {
   if (!authStore.isAuthenticated && !tokenManager.getAccessToken()) {
     cloudAuthMissing.value = true
+    devicePresenceMap.value = {}
     availablePeerShares.value = []
     return
   }
@@ -2658,6 +2646,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
   ])
   if (disposed || scope !== liteKey('cloud')) return
 
+  const nextPresence: Record<string, DevicePresence> = {}
   const peerShareById = new Map<string, AvailablePeerShare>()
   if (sharesRes.status === 'fulfilled') {
     availablePeerShares.value = sharesRes.value
@@ -2707,7 +2696,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
       if (cachedLocal && !isLocal) localNodeId.value = ''
       const dp = resolveDevicePresence(item)
       const deviceName = String(item.device_name ?? item.hostname ?? item.machine_name ?? '').trim()
-      devicePresenceMap.value[id] = dp
+      nextPresence[id] = dp
       const shareInfo = peerShareById.get(id)
       map.set(id, {
         id,
@@ -2750,8 +2739,8 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
       const rawId = r.id !== undefined && r.id !== null ? String(r.id).trim() : ''
       const routeId = rawRouteId && (!rawId || rawId === rawRouteId) ? rawRouteId : ''
       const dp = resolveDevicePresence(r)
-      if (!devicePresenceMap.value[peerId]) {
-        devicePresenceMap.value[peerId] = dp
+      if (!nextPresence[peerId]) {
+        nextPresence[peerId] = dp
       }
       const shareInfo = peerShareById.get(peerId)
       map.set(peerId, {
@@ -2759,7 +2748,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
         name: String(r.peer_node_name ?? r.target_node_name ?? existing?.name ?? `配置 ${peerId}`),
         vip: existing?.vip || String(r.peer_virtual_ip ?? r.target_virtual_ip ?? r.virtual_ip ?? ''),
         os,
-        online: dp.deviceStatus === 'online' || !!existing?.online,
+        online: nextPresence[peerId]?.deviceStatus === 'online',
         bound: true,
         isLocal: false,
         isFriend: isCrossUser,
@@ -2781,7 +2770,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
         const peer = map.get(id)
         const share = peerShareById.get(id)
         const dp = resolveDevicePresence(node as unknown as Record<string, unknown>)
-        devicePresenceMap.value[id] = dp
+        nextPresence[id] = dp
         const online = dp.deviceStatus === 'online'
         map.set(id, {
           ...peer, id, online, isFriend: true, isLocal: false, unverified: false, bound: true,
@@ -2797,6 +2786,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
     }
   }
 
+  devicePresenceMap.value = nextPresence
   if (reqRes.status === 'fulfilled') {
     incomingRequests.value = (reqRes.value.incoming || []).filter((r) => r.status === 'pending')
   }
@@ -3746,12 +3736,17 @@ onMounted(() => {
   if (isLocalMode()) {
     tunnelTimer = setInterval(() => {
       if (loading.value || document.hidden) return
-      if (selectedConfig.value?.isLocal) tunnel.poll()
-      else {
-        const seq = connectionStore.nextRequestSeq()
+      const seq = connectionStore.nextRequestSeq()
+      if (selectedConfig.value?.isLocal) {
+        void tunnel.poll(ns => {
+          if (connectionStore.applyLocalNodeStatus(seq, ns ?? null)) {
+            connectionVersion.value += 1
+          }
+        })
+      } else {
         experienceStore.refreshNode(false).then(() => {
-          const ns = experienceStore.nodeStatus
-          if (connectionStore.applyLocalNodeStatus(seq, ns as unknown as Record<string, unknown>)) {
+          const ns = experienceStore.nodeStale ? null : experienceStore.nodeStatus
+          if (connectionStore.applyLocalNodeStatus(seq, ns)) {
             connectionVersion.value += 1
           }
         }).catch(() => {

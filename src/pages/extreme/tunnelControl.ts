@@ -53,13 +53,16 @@ export function createTunnelControl(api: Gateway, currentId: () => string) {
     snapshot.value = ns
   }
 
-  async function poll() {
+  async function poll(onSnapshot?: (ns: LocalNodeStatus | undefined) => void) {
     if (disposed || busy.value || checking || !currentId()) return
     checking = true
     const token = generation
     try {
       const ns = await api.getNodeStatus().catch(() => undefined)
-      if (token === generation) sync(ns)
+      if (token === generation && !disposed && !busy.value) {
+        sync(ns)
+        onSnapshot?.(ns)
+      }
     } finally {
       checking = false
     }

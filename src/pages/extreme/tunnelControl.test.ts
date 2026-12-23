@@ -76,3 +76,13 @@ describe('local tunnel control', () => {
     } finally { vi.useRealTimers() }
   })
 })
+
+it('shares the local poll with peer status and invalidates it on failure', async () => {
+  const { control, api } = setup()
+  const receive = vi.fn()
+  await control.poll(receive)
+  expect(receive).toHaveBeenCalledWith(running)
+  api.getNodeStatus.mockRejectedValueOnce(new Error('unavailable'))
+  await control.poll(receive)
+  expect(receive).toHaveBeenLastCalledWith(undefined)
+})

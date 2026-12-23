@@ -1254,6 +1254,7 @@ body.body--dark .ex-v2 .ex-seg button.on,
 
 .ex-v2 .ex-friend-filter {
   display: flex;
+  flex-wrap: wrap;
   gap: 3px;
   padding: 3px;
   background: var(--fill);

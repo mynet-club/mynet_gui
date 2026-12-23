@@ -9,5 +9,6 @@ it('requires recent link evidence independently of control status', () => {
   expect(snapshotLink({ ...row, online: false }, now)).toBe('未连接')
   expect(snapshotLink({ ...row, conn_type: 'InDirect' }, now)).toBe('未连接')
   expect(peerLink('dual_stack')).toBe('直连')
-  expect(peerLink('unknown')).toBe('未连接')
+  expect(peerLink('unknown')).toBe('未知')
+  expect(snapshotLink(null, now)).toBe('未知')
 })

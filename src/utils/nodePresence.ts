@@ -1,3 +1,5 @@
+import type { LocalPeer } from '../types/local'
+
 /**
  * MyNet 节点双状态统一模型（前端唯一权威解析与能力门禁）
  *
@@ -161,7 +163,7 @@ export function normalizeConnectionStatus(raw: unknown): ConnectionStatus {
   if (value === 'connecting') {
     return 'connecting'
   }
-  if (value === 'offline' || value === 'disconnected') {
+  if (value === 'offline' || value === 'disconnected' || value === 'indirect') {
     return 'disconnected'
   }
   return 'unknown'
@@ -267,12 +269,7 @@ export function resolveDevicePresence(
 
   // 无任何托管证据时，只有在明确具备纯 GNB 组网配置证据时才判定 unmanaged
   const hasVirtualIp = Boolean(raw.node_ip || raw.virtual_ip || raw.vpn_ip || raw.vip)
-  const explicitUnbound =
-    raw.machine_bound === false || raw.machine_id === null || raw.legacy_binding === true
-  const isMeshConfigured =
-    explicitUnbound &&
-    hasVirtualIp &&
-    ((nodeStatusNum !== null && nodeStatusNum >= 1) || raw.legacy_binding === true)
+  const isMeshConfigured = hasVirtualIp && (explicitMgmt === false || raw.legacy_binding === true)
 
   if (isMeshConfigured) {
     return {
@@ -312,7 +309,7 @@ export interface ResolveConnectionContext {
  * 4. 延迟缺失/为 0 但直连有效时，仍保持 direct 且 latencyMs=null。
  */
 export function resolveConnectionPresence(
-  peer: Record<string, unknown> | null | undefined,
+  peer: LocalPeer | Record<string, unknown> | null | undefined,
   context: ResolveConnectionContext
 ): ConnectionPresence {
   const localNodeId = String(peer?.local_node_id ?? context.localNodeId ?? '')
@@ -407,7 +404,8 @@ export function resolveSnapshotConnectionPresence(
     return {
       localNodeId,
       remoteNodeId,
-      connectionStatus: 'disconnected',
+      connectionStatus: row?.online === false || (row?.online === true && Number.isFinite(seenMs) && seenMs < nowMs)
+        ? 'disconnected' : 'unknown',
       latencyMs: null,
       lastConfirmedAt: null,
       observedAt: Math.floor(nowMs / 1000),
@@ -472,13 +470,14 @@ export class ConnectionPresenceStore {
   applyLocalNodeStatus(
     seq: number,
     status: {
+      active_node_id?: string | null
       node_id?: string | null
       state?: string | null
       process_up?: boolean
       tun_up?: boolean
       observed_at?: number | null
       link_freshness_sec?: number | null
-      peers?: Array<Record<string, unknown>>
+      peers?: Array<LocalPeer | Record<string, unknown>>
     } | null,
     nowSec?: number
   ): boolean {
@@ -491,10 +490,15 @@ export class ConnectionPresenceStore {
       return true
     }
 
-    this.localApiHealthy = true
     const localNodeId = String(status.node_id ?? '')
+    const active = String(status.active_node_id ?? '')
+    if (active && active !== localNodeId) return this.markLocalApiFailure(seq)
+    this.localApiHealthy = true
     this.currentLocalNodeId = localNodeId
     const stateUpper = String(status.state ?? '').toUpperCase()
+    if (stateUpper === 'UNAVAILABLE' || (!stateUpper && status.process_up == null && status.tun_up == null)) {
+      return this.markLocalApiFailure(seq)
+    }
     const localRunning =
       typeof status.process_up === 'boolean' && typeof status.tun_up === 'boolean'
         ? status.process_up && status.tun_up
@@ -508,8 +512,9 @@ export class ConnectionPresenceStore {
         ? status.link_freshness_sec
         : DEFAULT_LINK_FRESHNESS_SEC
 
+    const ambiguous = new Set<string>()
     for (const peer of status.peers ?? []) {
-      if (peer.is_self) continue
+      if (peer.is_self || (peer.local_node_id && String(peer.local_node_id) !== localNodeId)) continue
       const presence = resolveConnectionPresence(peer, {
         localNodeId,
         localRunning,
@@ -521,8 +526,13 @@ export class ConnectionPresenceStore {
         nodeMap.set(presence.remoteNodeId, presence)
       }
       const overlay = String(peer.overlay ?? '').trim()
-      if (overlay) {
-        ipMap.set(overlay, presence)
+      if (overlay && !ambiguous.has(overlay)) {
+        if (ipMap.has(overlay)) {
+          ambiguous.add(overlay)
+          ipMap.delete(overlay)
+        } else {
+          ipMap.set(overlay, presence)
+        }
       }
     }
 
@@ -547,6 +557,7 @@ export class ConnectionPresenceStore {
    * 切换本机节点身份：立即切换当前观察者上下文，不污染其他观察者缓存。
    */
   switchObserver(localNodeId: string): void {
+    if (localNodeId !== this.currentLocalNodeId) this.latestSeq++
     this.currentLocalNodeId = String(localNodeId ?? '')
   }
 
@@ -576,8 +587,9 @@ export class ConnectionPresenceStore {
 
     const ipMap = this.ipIndexByObserver.get(localNodeId)
     const ip = String(remoteOverlayIp ?? '').trim()
-    if (ipMap && ip && ipMap.has(ip)) {
-      return ipMap.get(ip)!
+    const candidate = ipMap?.get(ip)
+    if (candidate && (!targetId || !candidate.remoteNodeId)) {
+      return candidate
     }
 
     return {

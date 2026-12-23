@@ -19,13 +19,20 @@ it('groups verified peers, deduplicates IPs, and keeps unavailable grants remova
 
 it('filters before pagination and clamps after device counts change', () => {
   const devices = Array.from({ length: 23 }, (_, i) => device(i + 2, '好友'))
-  const online = (d: ExtremeDevice) => d.online
+  const online = (d: ExtremeDevice) => d.online ? 'online' as const : 'offline' as const
   expect(friendPage(devices, 'all', 1, online).items).toHaveLength(10)
   expect(friendPage(devices, 'all', 3, online).items).toHaveLength(3)
   const last = friendPage(devices, 'online', 3, online)
-  expect(last.counts).toEqual({ all: 23, online: 12, offline: 11 })
+  expect(last.counts).toEqual({ all: 23, online: 12, offline: 11, unknown: 0, unmanaged: 0 })
   expect(last.current).toBe(2)
   expect(last.items).toHaveLength(2)
   expect(friendPage(devices, 'offline', 2, online).items.map(d => d.id)).toEqual(['23'])
   expect(friendPage([], 'all', 1, online).items).toEqual([])
+})
+
+it('excludes unmanaged and unknown devices from offline counts', () => {
+  const states = ['offline', 'unmanaged', 'unknown'] as const
+  const result = friendPage([...states], 'offline', 1, state => state)
+  expect(result.items).toEqual(['offline'])
+  expect(result.counts).toEqual({ all: 3, online: 0, offline: 1, unmanaged: 1, unknown: 1 })
 })

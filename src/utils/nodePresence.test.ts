@@ -427,3 +427,26 @@ describe('nodePresence dual-status architecture (all 19 required regression scen
     expect(routedOnly.routed).toBe(true)
   })
 })
+
+it('isolates observer and target identities even when addresses are reused', () => {
+  const store = new ConnectionPresenceStore()
+  const peer = { node_id: 'old', overlay: '10.0.0.2', link: 'direct', latency_ms: 42, routed: true }
+  const status = { node_id: 'A', state: 'RUNNING', peers: [peer] }
+  store.applyLocalNodeStatus(store.nextRequestSeq(), status)
+  expect(store.get('old')).toMatchObject({ connectionStatus: 'direct', latencyMs: 42, routed: true })
+  expect(store.get('new', peer.overlay).connectionStatus).toBe('unknown')
+  expect(store.get('', peer.overlay).connectionStatus).toBe('direct')
+  store.applyLocalNodeStatus(store.nextRequestSeq(), { ...status, peers: [peer, { ...peer, node_id: 'new' }] })
+  expect(store.get('', peer.overlay).connectionStatus).toBe('unknown')
+  store.applyLocalNodeStatus(store.nextRequestSeq(), { ...status, peers: [{ ...peer, local_node_id: 'B' }] })
+  expect(store.get('old').connectionStatus).toBe('unknown')
+  const pending = store.nextRequestSeq()
+  store.switchObserver('B')
+  expect(store.applyLocalNodeStatus(pending, status)).toBe(false)
+  store.applyLocalNodeStatus(store.nextRequestSeq(), { ...status, active_node_id: 'B' })
+  expect(store.get('old').connectionStatus).toBe('unknown')
+})
+
+it('does not interpret missing machine identity and an allocated IP as unmanaged', () => {
+  expect(resolveDevicePresence({ machine_id: null, node_ip: '10.0.0.2', node_status: 2 }).deviceStatus).toBe('unknown')
+})

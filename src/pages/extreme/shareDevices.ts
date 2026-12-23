@@ -1,3 +1,4 @@
+import type { DeviceStatus } from '../../utils/nodePresence'
 import type { ExtremeDevice } from './extremePresets'
 
 export function shareGroups(devices: ExtremeDevice[], localIP: string, saved: string[]) {
@@ -24,14 +25,18 @@ export function shareGroups(devices: ExtremeDevice[], localIP: string, saved: st
   return result
 }
 
-export type FriendFilter = 'all' | 'online' | 'offline'
-export function friendPage<T>(items: T[], filter: FriendFilter, page: number, online: (item: T) => boolean) {
-  const active = items.filter(online)
-  const filtered = filter === 'all' ? items : filter === 'online' ? active : items.filter(d => !online(d))
+export type FriendFilter = 'all' | DeviceStatus
+export function friendPage<T>(items: T[], filter: FriendFilter, page: number, status: (item: T) => DeviceStatus) {
+  const counts = { all: items.length, online: 0, offline: 0, unmanaged: 0, unknown: 0 }
+  const filtered = items.filter(item => {
+    const state = status(item)
+    counts[state]++
+    return filter === 'all' || filter === state
+  })
   const pages = Math.max(1, Math.ceil(filtered.length / 10))
   const current = Math.max(1, Math.min(page, pages))
   return {
-    counts: { all: items.length, online: active.length, offline: items.length - active.length },
+    counts,
     items: filtered.slice((current - 1) * 10, current * 10), pages, current, total: filtered.length,
   }
 }

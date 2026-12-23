@@ -43,7 +43,7 @@ import { computed } from 'vue'
 import { peerDisplayName } from '../../utils/nodeDisplay'
 import {
   CONNECTION_STATUS_META,
-  resolveSnapshotConnectionPresence
+  ConnectionPresenceStore
 } from '../../utils/nodePresence'
 import type { UiState } from '../../types/local'
 import MynetAsyncState from '../../components/mynet/MynetAsyncState.vue'
@@ -60,9 +60,8 @@ const uiState = computed<UiState>(() => {
 })
 
 const rows = computed(() => {
-  const localNodeId = String(status.value.node_id || '')
-  const snapObservedAt = typeof status.value.observed_at === 'number' ? status.value.observed_at : null
-  const freshnessSec = typeof status.value.link_freshness_sec === 'number' ? status.value.link_freshness_sec : undefined
+  const connections = new ConnectionPresenceStore()
+  connections.applyLocalNodeStatus(connections.nextRequestSeq(), store.nodeStale ? null : status.value)
 
   return (status.value.peers || []).map((p, idx) => {
     const rawId = String(p.node_id || '')
@@ -83,14 +82,7 @@ const rows = computed(() => {
       }
     }
 
-    const cp = resolveSnapshotConnectionPresence({
-      localNodeId,
-      localState: status.value.state,
-      localProcessUp: status.value.process_up,
-      peer: p,
-      snapshotObservedAt: snapObservedAt,
-      freshnessSec
-    })
+    const cp = connections.get(rawId, p.overlay)
     const meta = CONNECTION_STATUS_META[cp.connectionStatus]
     const colorMap: Record<typeof meta.color, string> = {
       green: 'positive',
