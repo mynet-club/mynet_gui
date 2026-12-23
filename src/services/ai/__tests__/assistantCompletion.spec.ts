@@ -27,6 +27,22 @@ import {
   runQuickAction,
 } from '../quickActions'
 
+// Keep the HTTP fixtures at the transport boundary so Axios serialization is exercised.
+const originalAdapter = localHttp.defaults.adapter
+beforeEach(() => {
+  localHttp.defaults.adapter = async config => {
+    const response = await globalThis.fetch(localHttp.getUri(config), {
+      method: config.method ?? 'get',
+      body: config.data,
+    })
+    return { config, data: await response.text(), status: response.status, statusText: response.statusText, headers: {} }
+  }
+})
+afterEach(() => {
+  if (originalAdapter === undefined) delete localHttp.defaults.adapter
+  else localHttp.defaults.adapter = originalAdapter
+})
+
 describe('AS05 trustedExecution', () => {
   const originalFetch = globalThis.fetch
   const store = new Map<string, string>()

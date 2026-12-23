@@ -1,3 +1,5 @@
+import { localHttp } from '../local/localApi'
+
 /**
  * 统一可信确认与执行通道（AS05 / AS11 / AS15 / AS16）。
  *
@@ -93,11 +95,6 @@ export function isTauriDesktopRuntime(): boolean {
   return Boolean(win.__TAURI_INTERNALS__ || win.__TAURI__)
 }
 
-function localApiBase(): string {
-  const raw = (import.meta.env.VITE_LOCAL_API_BASE as string | undefined)?.trim() ?? ''
-  return raw.replace(/\/+$/, '')
-}
-
 /** 递归剔除敏感凭据字段，确保不进入 UI、消息历史或日志。 */
 export function sanitizeSensitiveOutput<T>(value: T): T {
   if (Array.isArray(value)) {
@@ -114,13 +111,8 @@ export function sanitizeSensitiveOutput<T>(value: T): T {
   return value
 }
 
-async function parseJsonSafe(response: Response): Promise<Record<string, unknown>> {
-  try {
-    const data = await response.json()
-    return data && typeof data === 'object' ? (data as Record<string, unknown>) : {}
-  } catch {
-    return {}
-  }
+function safeBody(data: unknown): Record<string, unknown> {
+  return data && typeof data === 'object' ? sanitizeSensitiveOutput(data as Record<string, unknown>) : {}
 }
 
 // Opaque per-scope history selector, not an authorization credential.
@@ -144,22 +136,20 @@ export async function previewTrustedOperation(
   params: Record<string, unknown>,
   options: { scope?: string | undefined; targetDeviceId?: string; signal?: AbortSignal } = {},
 ): Promise<TrustedPreviewResponse> {
-  const response = await fetch(`${localApiBase()}/api/v1/assistant/operations/preview`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    signal: options.signal ?? null,
-    body: JSON.stringify({
-      name: action,
-      session_id: operationSession(options.scope),
-      arguments: params,
-      ...(options.targetDeviceId ? { target_device_id: options.targetDeviceId } : {}),
-    }),
+  const response = await localHttp.post('/assistant/operations/preview', {
+    name: action,
+    session_id: operationSession(options.scope),
+    arguments: params,
+    ...(options.targetDeviceId ? { target_device_id: options.targetDeviceId } : {}),
+  }, {
+    withCredentials: true,
+    validateStatus: () => true,
+    ...(options.signal ? { signal: options.signal } : {}),
   })
 
-  const body = sanitizeSensitiveOutput(await parseJsonSafe(response))
+  const body = safeBody(response.data)
   const data = (body.preview ?? {}) as TrustedPreviewResponse & Record<string, unknown>
-  if (!response.ok || body.success !== true || (!data.operation_id && data.requires_confirmation !== false)) {
+  if (response.status < 200 || response.status >= 300 || body.success !== true || (!data.operation_id && data.requires_confirmation !== false)) {
     throw new Error(String(data.error || body.error || body.message || '未收到有效操作预览'))
   }
   if (data.operation_id) {
@@ -338,15 +328,13 @@ export async function confirmAndExecuteTrustedOperation(options: {
 }
 
 export async function listTrustedOperationHistory(limit = 20, scope = ''): Promise<AssistantHistoryEntry[]> {
-  const response = await fetch(
-    `${localApiBase()}/api/v1/assistant/operations/history?session_id=${encodeURIComponent(operationSession(scope))}&limit=${encodeURIComponent(String(limit))}`,
-    {
-      method: 'GET',
-      credentials: 'include',
-    },
-  )
-  if (!response.ok) return []
-  const body = sanitizeSensitiveOutput(await parseJsonSafe(response))
+  const response = await localHttp.get('/assistant/operations/history', {
+    params: { session_id: operationSession(scope), limit },
+    withCredentials: true,
+    validateStatus: () => true,
+  })
+  if (response.status < 200 || response.status >= 300) return []
+  const body = safeBody(response.data)
   const data = (body.data && typeof body.data === 'object' ? body.data : body) as Record<string, unknown>
   const items = Array.isArray(data.items) ? data.items : Array.isArray(body.items) ? body.items : []
   return items.map(row => ({
