@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { deviceKind, latencyTone } from './deviceKind'
+import { cloudKernel, deviceKind, latencyTone } from './deviceKind'
 
 it.each([
   ['macOS', '馒头Macmini', 'macMini'], ['Darwin', 'Mac 笔记本', 'laptop'],
@@ -16,4 +16,12 @@ it.each([
 it('uses measured latency boundaries and preserves unavailable data', () => {
   expect([null, -1, NaN, 0, 150, 151, 400, 401].map(latencyTone))
     .toEqual(['none', 'none', 'none', 'good', 'good', 'fair', 'fair', 'slow'])
+})
+
+it('uses explicit cloud kernel flavours without assuming all Debian servers are cloud instances', () => {
+  expect(cloudKernel('6.12.63+deb13-cloud-amd64')).toBe(true)
+  expect(cloudKernel('6.8.0-1009-aws')).toBe(true)
+  expect(cloudKernel('6.12.63+deb13-amd64')).toBe(false)
+  expect(cloudKernel()).toBe(false)
+  expect(deviceKind({ os: 'Debian GNU/Linux', hardware: 'cloud host Debian GNU/Linux', name: 'host' })).toBe('cloudHost')
 })

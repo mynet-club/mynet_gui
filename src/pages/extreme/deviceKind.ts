@@ -10,6 +10,11 @@ export const deviceLabels = {
 
 export type DeviceKind = keyof typeof deviceLabels
 
+// Cloud kernel flavours are a display hint, never a capability or trust signal.
+export function cloudKernel(version?: string): boolean {
+  return /-(?:cloud(?:-[a-z0-9]+)?|aws|azure|gcp|oracle-cloud|aliyun)(?:[-.+]|$)/i.test(version ?? '')
+}
+
 function classify(text: string): DeviceKind | undefined {
   if (/openwrt|immortalwrt|istoreos|lede\b|router|路由器/i.test(text)) return 'router'
   if (/mac[ _-]*mini|Mac14,(?:3|12)\b|Mac16,(?:10|11)\b/i.test(text)) return 'macMini'

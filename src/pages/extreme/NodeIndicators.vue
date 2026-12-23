@@ -35,7 +35,7 @@ watch(() => props.traffic, value => {
 
 <template>
   <span class="node-leds" role="img" :aria-label="details">
-    <q-tooltip anchor="center left" self="center right" :offset="[8, 0]" :delay="100">
+    <q-tooltip anchor="center right" self="center left" :offset="[8, 0]" :delay="100">
       {{ details }}
     </q-tooltip>
     <span :class="device.deviceStatus">

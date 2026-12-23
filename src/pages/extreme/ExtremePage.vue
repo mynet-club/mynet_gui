@@ -1803,7 +1803,7 @@
 <script setup lang="ts">
 import { computed, reactive, toRaw, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { deviceKind, deviceLabels } from './deviceKind'
+import { cloudKernel, deviceKind, deviceLabels } from './deviceKind'
 import NodeIndicators from './NodeIndicators.vue'
 import { changedPeers, type TrafficSample } from './indicatorActivity'
 import { useQuasar } from 'quasar'
@@ -2882,7 +2882,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
         const dev = reactive(row)
         const data = info.device_info
         if (data.os_name) dev.os = formatPlatform(data.os_name)
-        dev.hardware = [dev.hardware, data.os_name, data.virtualization].filter(Boolean).join(' ')
+        dev.hardware = [dev.hardware, cloudKernel(data.kernel_version) && 'cloud host', data.virtualization, data.os_name].filter(Boolean).join(' ')
       }
     }).catch(() => { /* 设备平台缺失时保留名称和已有平台信息 */ })
   }
