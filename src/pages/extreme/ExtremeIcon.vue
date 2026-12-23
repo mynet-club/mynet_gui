@@ -25,6 +25,7 @@ export type ExtremeIconName =
   | 'copy'
   | 'check'
   | 'x'
+  | 'windows' | 'android' | 'cloudHost'
   | 'laptop'
   | 'desktop'
   | 'phone'
@@ -71,6 +72,9 @@ const ICON_PATHS: Record<ExtremeIconName, string> = {
   copy: '<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  windows: '<path stroke="none" fill="currentColor" d="M2 4l9-1.3V11H2zm11-1.6L22 1v10h-9zM2 13h9v8.3L2 20zm11 0h9v10l-9-1.4z"/>',
+  android: '<path d="M3 16a9 9 0 0 1 18 0H3ZM7.5 8 5 4m11.5 4L19 4M8 12h.2m7.6 0h.2"/>',
+  cloudHost: '<path d="M6 15a4 4 0 0 1 0-8 6 6 0 0 1 11.5 1A4 4 0 0 1 19 15M5 15h14v6H5zM8 18h1"/>',
   laptop: '<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 19h20"/>',
   desktop: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
   phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.6"/><path d="M11 18.5h2"/>',

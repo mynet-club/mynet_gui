@@ -55,7 +55,9 @@
                 <template v-if="!isConfigBound(cfg)"> · {{ waitingExit === cfg.id ? '等待安装' : '未绑定设备' }}</template>
               </span>
             </span>
-            <span v-if="!cfg.isLocal && isLocalMode() && isConnectionActive(getConnectionPresence(cfg).connectionStatus)" class="ex-conn ex-conn-compact" :class="`c-${getConnectionPresence(cfg).connectionStatus}`" :title="sidebarStatusTooltip(cfg)"><i />{{ connectionStatusLabel(cfg) }}</span>
+            <NodeIndicators v-if="isLocalMode() && !cfg.isLocal" :key="liteKey(cfg.id)"
+              :device="getDevicePresence(cfg)" :link="getConnectionPresence(cfg)"
+              :traffic="traffic[cfg.id]" :title="sidebarStatusTooltip(cfg)" />
             <span v-else class="ex-sdot" :class="`s-${configStatusKey(cfg)}`" :title="sidebarStatusTooltip(cfg)" />
           </button>
 
@@ -614,23 +616,19 @@
                         </div>
                         <div class="ex-row-sub">
                           <span
-                            class="ex-sdot"
+                            v-if="!isLocalMode()" class="ex-sdot"
                             :class="`s-${configStatusKey(peer)}`"
                             :title="sidebarStatusTooltip(peer)"
                             style="width: 6px; height: 6px; margin-right: 6px; vertical-align: middle; box-shadow: none"
                           />
                           <template v-if="peer.isFriend">{{ peer.name }} · </template>
                           <span class="ex-mono">{{ buildShareAddress(peer.vip, peer.shareName) }}</span>
-                          <span
-                            v-if="isLocalMode()"
-                            class="ex-conn ex-conn-compact"
-                            :class="`c-${getConnectionPresence(peer).connectionStatus}`"
-                            :title="connectionStatusTooltip(peer)"
-                            style="margin-left: 8px"
-                          ><i />{{ connectionStatusLabel(peer) }}</span>
                         </div>
                       </div>
-                      <div class="ex-row-trail">
+                      <NodeIndicators v-if="isLocalMode() && !peer.isLocal" :key="liteKey(peer.id)"
+              :device="getDevicePresence(peer)" :link="getConnectionPresence(peer)"
+              :traffic="traffic[peer.id]" :title="sidebarStatusTooltip(peer)" />
+                  <div class="ex-row-trail">
                         <button
                           type="button"
                           class="ex-btn ghost icon ex-sm only-wide"
@@ -761,22 +759,18 @@
                     </div>
                     <div class="ex-row-sub">
                       <span
-                        class="ex-sdot"
+                        v-if="!isLocalMode()" class="ex-sdot"
                         :class="`s-${configStatusKey(fr)}`"
                         :title="sidebarStatusTooltip(fr)"
                         style="width: 6px; height: 6px; margin-right: 6px; vertical-align: middle; box-shadow: none"
                       />
                       <span class="ex-mono">{{ fr.vip || '等待分配 IP' }}</span>
                       <template v-if="fr.os"> · {{ fr.os }}</template>
-                      <span
-                        v-if="isLocalMode()"
-                        class="ex-conn ex-conn-compact"
-                        :class="`c-${getConnectionPresence(fr).connectionStatus}`"
-                        :title="connectionStatusTooltip(fr)"
-                        style="margin-left: 8px"
-                      ><i />{{ connectionStatusLabel(fr) }}</span>
                     </div>
                   </div>
+                  <NodeIndicators v-if="isLocalMode() && !fr.isLocal" :key="liteKey(fr.id)"
+              :device="getDevicePresence(fr)" :link="getConnectionPresence(fr)"
+              :traffic="traffic[fr.id]" :title="sidebarStatusTooltip(fr)" />
                   <div class="ex-row-trail">
                     <button
                       v-if="fr.shareRunning"
@@ -1702,7 +1696,9 @@
                 <template v-if="!isConfigBound(cfg)"> · {{ waitingExit === cfg.id ? '等待安装' : '未绑定设备' }}</template>
               </span>
             </span>
-            <span v-if="!cfg.isLocal && isLocalMode() && isConnectionActive(getConnectionPresence(cfg).connectionStatus)" class="ex-conn ex-conn-compact" :class="`c-${getConnectionPresence(cfg).connectionStatus}`" :title="sidebarStatusTooltip(cfg)"><i />{{ connectionStatusLabel(cfg) }}</span>
+            <NodeIndicators v-if="isLocalMode() && !cfg.isLocal" :key="liteKey(cfg.id)"
+              :device="getDevicePresence(cfg)" :link="getConnectionPresence(cfg)"
+              :traffic="traffic[cfg.id]" :title="sidebarStatusTooltip(cfg)" />
             <span v-else class="ex-sdot" :class="`s-${configStatusKey(cfg)}`" :title="sidebarStatusTooltip(cfg)" />
           </button>
         </div>
@@ -1807,6 +1803,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import NodeIndicators from './NodeIndicators.vue'
+import { changedPeers, type TrafficSample } from './indicatorActivity'
 import { useQuasar } from 'quasar'
 import {
   CONNECTION_STATUS_META,
@@ -2617,6 +2615,102 @@ function switchShareTab(tab: 'mine' | 'sharedWithMe') {
   }
 }
 
+function nodeRows(response: unknown) {
+    const raw = response as unknown as {
+      data?: { nodes?: unknown[] | { data?: unknown[] }; data?: unknown[] } | unknown[]
+    }
+    const rawData = raw.data
+    const rawNodes = rawData && !Array.isArray(rawData) ? rawData.nodes : undefined
+    const arr = Array.isArray(rawData)
+      ? rawData
+      : Array.isArray(rawNodes)
+        ? rawNodes
+        : rawNodes && typeof rawNodes === 'object' && Array.isArray((rawNodes as { data?: unknown[] }).data)
+          ? (rawNodes as { data: unknown[] }).data
+          : rawData && !Array.isArray(rawData) && Array.isArray(rawData.data)
+            ? rawData.data
+            : []
+
+    return arr as Record<string, unknown>[]
+}
+
+async function fetchFriends() {
+      const res = await socialService.getAllFriendNodes()
+      const groups = res?.data?.friends_nodes ?? res?.data?.data?.friends_nodes ?? res?.friends_nodes
+      if (!Array.isArray(groups) || res?.success === false) throw new Error('好友设备获取失败')
+      return groups
+}
+
+const traffic = ref<Record<string, number>>({})
+let previousSample: TrafficSample | undefined
+let activityTimer: ReturnType<typeof setInterval> | undefined
+let heartbeatTimer: ReturnType<typeof setInterval> | undefined
+let sampling = false
+let readingHeartbeats = false
+let activityEpoch = 0
+
+function resetActivity() {
+  activityEpoch++
+  previousSample = undefined
+  traffic.value = {}
+}
+
+watch(() => liteKey('activity'), resetActivity)
+
+async function sampleActivity() {
+  if (sampling || document.hidden || !localNodeId.value || !connectionStore.isLocalApiHealthy() ||
+      !connectionStore.isLocalRunning()) return
+  const epoch = activityEpoch
+  sampling = true
+  try {
+    const { data } = await localHttp.get('/node-status?activity=1', { timeout: 3000 })
+    if (disposed || epoch !== activityEpoch || document.hidden) return
+    const sample = data?.data as TrafficSample
+    for (const id of changedPeers(previousSample, sample, localNodeId.value)) {
+      traffic.value[id] = (traffic.value[id] || 0) + 1
+    }
+    previousSample = sample
+  } catch {
+    previousSample = undefined
+  } finally {
+    sampling = false
+  }
+}
+
+async function refreshHeartbeats() {
+  if (document.hidden || loading.value || readingHeartbeats || cloudAuthMissing.value) return
+  readingHeartbeats = true
+  const current = devicePresenceMap.value
+  const epoch = activityEpoch
+  try {
+    const [own, friends] = await Promise.allSettled([
+      nodeService.getNodes({ per_page: 100 }, true),
+      devices.value.some(d => d.isFriend) ? fetchFriends() : Promise.resolve([])
+    ])
+    if (disposed || document.hidden || epoch !== activityEpoch || current !== devicePresenceMap.value) return
+    const rows = own.status === 'fulfilled' ? nodeRows(own.value) : []
+    const groups = friends.status === 'fulfilled' ? friends.value : []
+    const updates = new Map<string, DevicePresence>()
+    for (const row of rows) updates.set(String(row.node_id ?? row.id), resolveDevicePresence(row))
+    for (const group of groups) {
+      if (!Array.isArray(group.nodes)) continue
+      for (const row of group.nodes) {
+        const id = String(row.id ?? row.node_id)
+        if (!updates.has(id)) updates.set(id, resolveDevicePresence(row))
+      }
+    }
+    for (const d of devices.value) {
+      const dp = updates.get(d.id)
+      if (!dp || !current[d.id]) continue
+      if ((dp.lastHeartbeatAt ?? 0) < (current[d.id]?.lastHeartbeatAt ?? 0)) continue
+      current[d.id] = dp
+      if (!d.isLocal) d.online = dp.deviceStatus === 'online'
+    }
+  } finally {
+    readingHeartbeats = false
+  }
+}
+
 async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) {
   if (!authStore.isAuthenticated && !tokenManager.getAccessToken()) {
     cloudAuthMissing.value = true
@@ -2637,12 +2731,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
       force,
       runtimeInterval,
     ),
-    liteRead('friends', async () => {
-      const res = await socialService.getAllFriendNodes()
-      const groups = res?.data?.friends_nodes ?? res?.data?.data?.friends_nodes ?? res?.friends_nodes
-      if (!Array.isArray(groups) || res?.success === false) throw new Error('好友设备获取失败')
-      return groups
-    }, force),
+    liteRead('friends', fetchFriends, force),
   ])
   if (disposed || scope !== liteKey('cloud')) return
 
@@ -2666,21 +2755,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
   if (localNodeId.value) ownNodeIds.add(localNodeId.value)
 
   if (nodesRes.status === 'fulfilled') {
-    const raw = nodesRes.value as unknown as {
-      data?: { nodes?: unknown[] | { data?: unknown[] }; data?: unknown[] } | unknown[]
-    }
-    const rawData = raw.data
-    const rawNodes = rawData && !Array.isArray(rawData) ? rawData.nodes : undefined
-    const arr = Array.isArray(rawData)
-      ? rawData
-      : Array.isArray(rawNodes)
-        ? rawNodes
-        : rawNodes && typeof rawNodes === 'object' && Array.isArray((rawNodes as { data?: unknown[] }).data)
-          ? (rawNodes as { data: unknown[] }).data
-          : rawData && !Array.isArray(rawData) && Array.isArray(rawData.data)
-            ? rawData.data
-            : []
-
+    const arr = nodeRows(nodesRes.value)
     for (const item of arr as Record<string, unknown>[]) {
       const id = String(item.node_id ?? item.id ?? '')
       if (!id) continue
@@ -2786,6 +2861,17 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
     }
   }
 
+  const ids = [...ownNodeIds].filter(id => map.has(id) && !map.get(id)?.os)
+  if (ids.length) {
+    void liteRead('platforms-' + ids.join(','), () => nodeService.getBatchNodeDeviceInfo(ids), force)
+      .then(res => {
+        if (disposed || scope !== liteKey('cloud')) return
+        for (const info of res.data?.devices ?? []) {
+          const dev = devices.value.find(d => d.id === String(info.node_id) && !d.isFriend)
+          if (dev && info.exists && info.device_info?.os_name) dev.os = formatPlatform(info.device_info.os_name)
+        }
+      }).catch(() => { /* 设备平台缺失时保留未知图标 */ })
+  }
   devicePresenceMap.value = nextPresence
   if (reqRes.status === 'fulfilled') {
     incomingRequests.value = (reqRes.value.incoming || []).filter((r) => r.status === 'pending')
@@ -3734,6 +3820,9 @@ onMounted(() => {
   window.addEventListener('keydown', onKeydown)
   refreshAll(false)
   if (isLocalMode()) {
+    document.addEventListener('visibilitychange', resetActivity)
+    activityTimer = setInterval(sampleActivity, 2000)
+    heartbeatTimer = setInterval(refreshHeartbeats, 30000)
     tunnelTimer = setInterval(() => {
       if (loading.value || document.hidden) return
       const seq = connectionStore.nextRequestSeq()
@@ -3769,6 +3858,9 @@ onBeforeUnmount(() => {
   clearTimeout(expiryTimer)
   window.removeEventListener('keydown', onKeydown)
   tunnel.dispose()
+  document.removeEventListener('visibilitychange', resetActivity)
+  clearInterval(activityTimer)
+  clearInterval(heartbeatTimer)
   clearInterval(tunnelTimer)
   if (countdownTimer) clearInterval(countdownTimer)
   if (incomingRemoteTimer) clearInterval(incomingRemoteTimer)

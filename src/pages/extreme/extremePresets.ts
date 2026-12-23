@@ -75,10 +75,12 @@ export function isLinuxOrRouter(osText: string): boolean {
 export function osKind(os: string, bound = true): ExtremeIconName {
   if (!bound) return 'unknown'
   const o = (os || '').toLowerCase()
-  if (!o) return 'laptop'
+  if (!o) return 'unknown'
   if (o.includes('mac') || o.includes('darwin')) return 'laptop'
-  if (o.includes('win')) return 'desktop'
-  if (o === 'ios' || o.includes('iphone') || o.includes('android')) return 'phone'
+  if (o.includes('win')) return 'windows'
+  if (o.includes('android')) return 'android'
+  if (o.includes('vps') || o.includes('cloud')) return 'cloudHost'
+  if (o === 'ios' || o.includes('iphone') || o.includes('ipad')) return 'phone'
   if (o.includes('openwrt') || o.includes('router')) return 'router'
   if (o.includes('linux') || o.includes('server') || o.includes('ubuntu') || o.includes('debian')) return 'server'
   return 'laptop'
