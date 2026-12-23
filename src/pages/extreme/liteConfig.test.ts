@@ -37,9 +37,18 @@ describe('Lite 配置管理', () => {
       expect(prompt + steps).toContain('扫码')
       expect(prompt).not.toContain('test-only')
     } else {
-      expect(prompt).toContain('mynet node claim --token test-only --node 456789')
+      expect(prompt).toContain('node claim --token test-only --node 456789')
       expect(prompt).toContain('MYNET_HOME')
       expect(prompt).not.toContain('--rebuild-keys')
+      expect(prompt).not.toContain('brew')
+    }
+    if (id === 'macos') {
+      expect(prompt).toContain('club.mynet.mynetd')
+      expect(prompt).toContain('/opt/mynet/bin/mynet')
+    }
+    if (id === 'windows') {
+      expect(prompt).toContain('C:\\ProgramData\\MyNet')
+      expect(prompt).toContain('Restart-Service mynetd')
     }
     if (id === 'linux') {
       expect(prompt).toContain('https://ctl.mynet.club/d/install/linux.sh | sudo sh -s -- --skip-onboard')

@@ -128,12 +128,12 @@ export function buildAgentPrompt(
   const name = cfg?.name || '新配置'
   const ip = cfg?.vip || '自动分配'
   const platMap: Record<TargetPlatformId, string> = {
-    windows: 'Windows（安装 MyNet Desktop / Agent 并以管理员权限运行）',
-    macos: 'macOS（安装 MyNet Desktop 或 brew / 二进制 mynet-agent）',
+    windows: 'Windows（安装 MyNet Desktop 安装包并以管理员权限运行）',
+    macos: 'macOS（安装 MyNet Desktop 桌面端安装包）',
     iphone: 'iPhone（打开 MyNet iOS 客户端扫描认领二维码或输入认领口令）',
     android: 'Android（打开 MyNet Android 客户端扫描认领二维码或输入认领口令）',
-    linux: 'Linux 服务器（安装 mynet-agent 并注册 systemd 服务）',
-    openwrt: 'OpenWrt 路由器（安装 mynet-agent + luci-app-mynet）',
+    linux: 'Linux 服务器（通过一键脚本安装 mynet-cli 并注册 systemd 服务）',
+    openwrt: 'OpenWrt 路由器（通过一键脚本安装 mynet-cli + luci-app-mynet）',
   }
   if (plat === 'iphone' || plat === 'android') {
     return `请指导我在${platMap[plat]}中扫码认领「${name}」，不要在电脑上执行认领命令。已有密钥时先向我确认。`
@@ -141,20 +141,32 @@ export function buildAgentPrompt(
   const nodeFlag = cfg?.id ? ` --node ${cfg.id}` : ''
   const installStep =
     plat === 'linux'
-      ? '1. 若尚未安装，执行一键安装（跳过交互登录向导）：curl -fsSL https://ctl.mynet.club/d/install/linux.sh | sudo sh -s -- --skip-onboard；确认 MYNET_HOME（默认 /opt/mynet）；'
+      ? '1. 若尚未安装，执行一键安装（跳过交互登录向导）：curl -fsSL https://ctl.mynet.club/d/install/linux.sh | sudo sh -s -- --skip-onboard；确认 MYNET_HOME（默认 /opt/mynet，CLI 路径 /opt/mynet/bin/mynet）；'
       : plat === 'openwrt'
-        ? '1. 若尚未安装，执行一键安装：wget -qO- https://ctl.mynet.club/d/install/openwrt.sh | sh；确认 MYNET_HOME（默认 /etc/mynet）；'
-        : '1. 检查 MyNet 安装与 MYNET_HOME，确认使用目标设备的工作目录；'
+        ? '1. 若尚未安装，执行一键安装（自动按 25.12+ 走 apk / 23.05–24.10 走 opkg 安装 mynet-cli 与 luci-app-mynet）：wget -qO- https://ctl.mynet.club/d/install/openwrt.sh | sh；确认 MYNET_HOME（默认 /etc/mynet，CLI 路径 /usr/sbin/mynet）；'
+        : plat === 'macos'
+          ? '1. 安装 MyNet Desktop macOS 安装包并完成初始化，确认 MYNET_HOME（默认 /opt/mynet，CLI 路径 /opt/mynet/bin/mynet）；'
+          : '1. 安装 MyNet Desktop Windows 安装包并完成初始化，确认 MYNET_HOME（默认 C:\\ProgramData\\MyNet，CLI 路径 C:\\Program Files\\MyNet\\bin\\mynet.exe）；'
   const restartHint =
     plat === 'linux'
       ? 'sudo systemctl restart mynetd'
       : plat === 'openwrt'
         ? '/etc/init.d/mynetd restart'
-        : '重启 mynetd 服务'
+        : plat === 'macos'
+          ? 'sudo launchctl kickstart -k system/club.mynet.mynetd'
+          : 'Restart-Service mynetd'
+  const cliCmd =
+    plat === 'linux'
+      ? 'sudo /opt/mynet/bin/mynet'
+      : plat === 'openwrt'
+        ? '/usr/sbin/mynet'
+        : plat === 'macos'
+          ? 'sudo /opt/mynet/bin/mynet'
+          : '& "C:\\Program Files\\MyNet\\bin\\mynet.exe"'
   return [
     `请帮我将当前 ${platMap[plat]} 设备绑定到 MyNet 配置「${name}」（组网 IP：${ip}）：`,
     installStep,
-    `2. 核对网关 ${gatewayHost}，确保 mynetd 已运行后执行认领：mynet node claim --token ${token}${nodeFlag}`,
+    `2. 核对网关 ${gatewayHost}，确保 mynetd 已运行后执行认领：${cliCmd} node claim --token ${token}${nodeFlag}`,
     '如提示已有密钥，先停止并向我确认，未经确认禁止重建密钥。',
     `3. 认领成功后执行 ${restartHint} 自动拉取配置包，并验证组网 IP ${ip} 在线。`,
     '（此认领令牌 10 分钟内单次有效，绑定完成后立即失效）',
