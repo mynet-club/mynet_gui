@@ -26,6 +26,7 @@ export type ExtremeIconName =
   | 'check'
   | 'x'
   | 'windows' | 'android' | 'cloudHost'
+  | 'macMini' | 'mac' | 'imac' | 'tablet' | 'linux' | 'nas' | 'mobile'
   | 'laptop'
   | 'desktop'
   | 'phone'
@@ -73,14 +74,21 @@ const ICON_PATHS: Record<ExtremeIconName, string> = {
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
   windows: '<path stroke="none" fill="currentColor" d="M2 4l9-1.3V11H2zm11-1.6L22 1v10h-9zM2 13h9v8.3L2 20zm11 0h9v10l-9-1.4z"/>',
-  android: '<path d="M3 16a9 9 0 0 1 18 0H3ZM7.5 8 5 4m11.5 4L19 4M8 12h.2m7.6 0h.2"/>',
-  cloudHost: '<path d="M6 15a4 4 0 0 1 0-8 6 6 0 0 1 11.5 1A4 4 0 0 1 19 15M5 15h14v6H5zM8 18h1"/>',
-  laptop: '<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 19h20"/>',
+  android: '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M1.5 17A10.5 10.5 0 0 1 22.5 17ZM7 11a1.2 1.2 0 1 0 .01 0Zm10 0a1.2 1.2 0 1 0 .01 0Z"/><path d="m7 8-2.5-4M17 8l2.5-4"/>',
+  cloudHost: '<path d="M4.5 14a4 4 0 0 1 1-7.8A6 6 0 0 1 17 7a4.3 4.3 0 0 1 2.5 7.8" fill="currentColor" fill-opacity=".12"/><rect x="5" y="13.5" width="14" height="7" rx="2"/><path d="M8 17h.2m3 0h4.8"/>',
+  macMini: '<path fill="currentColor" fill-opacity=".12" d="M3.5 6.8Q4.1 5 6 5h12q1.9 0 2.5 1.8L22 13H2Z"/><rect x="2" y="13" width="20" height="6" rx="2"/><path d="M5.7 16h1m2 0h1m8.3 0h.1M11 9h2"/>',
+  laptop: '<rect x="3.5" y="4.5" width="17" height="12.5" rx="1.9" fill="currentColor" fill-opacity=".09"/><path d="M10.8 5.4h2.4M1.5 17h21l-1.7 2H3.2z"/><path stroke-width="1.1" d="m6.5 13 3.5-3.5"/>',
+  mac: '<path fill="currentColor" stroke="none" d="M17.1 12.7c0-2 1.1-3.5 2.7-4.4C18.5 6.6 17 6 15.4 6c-1.4 0-2.7.9-3.5.9-.9 0-2.1-.8-3.3-.8C5.4 6.1 3 8.8 3 12.4c0 2.7 1.3 5.6 2.8 7.5 1.1 1.4 2 2.1 3.1 2.1 1.2 0 2-.8 3.5-.8s2.1.8 3.5.8c1.3 0 2.3-1.2 3.1-2.4.7-1 1.3-2.1 1.6-3.2-2.1-.9-3.5-2.1-3.5-3.7ZM16 1c-2.7.3-4.6 2.1-4.6 4.7C14 5.8 16 3.6 16 1Z"/>',
+  imac: '<rect x="2" y="3" width="20" height="14.5" rx="2"/><path d="M2 14h20M11 18l-1 3h4l-1-3M8 21h8"/>',
+  tablet: '<rect x="4" y="2" width="16" height="20" rx="2.8"/><path d="M10 19.2h4"/>',
+  mobile: '<rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 19h2"/>',
+  nas: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 7v10m4-10v10m5-9h1m-1 4h1"/>',
+  linux: '<rect x="2" y="3.5" width="20" height="17" rx="3" fill="currentColor" fill-opacity=".08"/><path d="m6 9 3 3-3 3m6 0h5"/>',
   desktop: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
-  phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.6"/><path d="M11 18.5h2"/>',
+  phone: '<rect x="6" y="1.8" width="12" height="20.4" rx="3.2" fill="currentColor" fill-opacity=".08"/><path d="M11 4.5h2m-3 15h4"/>',
   server: '<rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 7.5h.01M8 16.5h.01"/>',
-  router: '<rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 16.5h.01M11 16.5h.01M12 13V9.5M8.8 7.2a4.5 4.5 0 0 1 6.4 0M6.3 4.8a8 8 0 0 1 11.4 0"/>',
-  unknown: '<circle cx="12" cy="12" r="8" stroke-dasharray="3 3"/><path d="M12 9v6M9 12h6"/>',
+  router: '<path d="M4 14V6m16 8V6M8 6a6 6 0 0 1 8 0m-6 3a3 3 0 0 1 4 0"/><rect x="2" y="14" width="20" height="6" rx="2"/><path d="M6 17h.1m3 0h.1m5 0H18"/>',
+  unknown: '<rect x="3" y="4" width="18" height="14" rx="3"/><path d="M9 21h6M10 9a2.1 2.1 0 1 1 3.4 1.65Q12 11.5 12 12m0 2.5h.01"/>',
   folder: '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6 6 0 0 1 3.5 5.8"/>',
   userPlus: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M19 8v6M16 11h6"/>',

@@ -42,12 +42,12 @@
             :aria-current="selectedConfig?.id === cfg.id ? 'true' : 'false'"
             @click="selectConfig(cfg.id)"
           >
-            <span class="ex-glyph" :class="`k-${configGlyphKind(cfg)}`">
-              <ExtremeIcon :name="configGlyphKind(cfg)" :size="18" />
+            <span class="ex-glyph" :class="deviceIconClass(cfg)" :title="deviceLabels[deviceKind(cfg)]">
+              <ExtremeIcon :name="configGlyphKind(cfg)" :size="21" :stroke-width="1.65" />
             </span>
             <span class="ex-nav-text">
               <span class="ex-nav-title">
-                <span>{{ cfg.name }}</span>
+                <span :title="cfg.name">{{ cfg.name }}</span>
                 <span v-if="cfg.isLocal" class="ex-tag accent">本机</span>
               </span>
               <span class="ex-nav-sub">
@@ -57,7 +57,7 @@
             </span>
             <NodeIndicators v-if="isLocalMode() && !cfg.isLocal" :key="liteKey(cfg.id)"
               :device="getDevicePresence(cfg)" :link="getConnectionPresence(cfg)"
-              :traffic="traffic[cfg.id]" :title="sidebarStatusTooltip(cfg)" />
+              :traffic="traffic[cfg.id]" />
             <span v-else class="ex-sdot" :class="`s-${configStatusKey(cfg)}`" :title="sidebarStatusTooltip(cfg)" />
           </button>
 
@@ -101,7 +101,7 @@
           >
             <span
               class="ex-glyph ex-sm"
-              :class="`k-${selectedConfig ? configGlyphKind(selectedConfig) : 'unknown'}`"
+              :class="selectedConfig ? deviceIconClass(selectedConfig) : 'k-unknown'"
             >
               <ExtremeIcon :name="selectedConfig ? configGlyphKind(selectedConfig) : 'unknown'" :size="15" />
             </span>
@@ -205,7 +205,7 @@
           <template v-if="!daemonUnavailable">
             <!-- Hero 配置概览卡 -->
             <section v-if="selectedConfig" class="ex-hero ex-card" aria-label="配置概览">
-              <span class="ex-glyph ex-lg" :class="`k-${configGlyphKind(selectedConfig)}`">
+              <span class="ex-glyph ex-lg" :class="deviceIconClass(selectedConfig)" :title="deviceLabels[deviceKind(selectedConfig)]">
                 <ExtremeIcon :name="configGlyphKind(selectedConfig)" :size="26" />
               </span>
               <div class="ex-hero-id">
@@ -625,10 +625,7 @@
                           <span class="ex-mono">{{ buildShareAddress(peer.vip, peer.shareName) }}</span>
                         </div>
                       </div>
-                      <NodeIndicators v-if="isLocalMode() && !peer.isLocal" :key="liteKey(peer.id)"
-              :device="getDevicePresence(peer)" :link="getConnectionPresence(peer)"
-              :traffic="traffic[peer.id]" :title="sidebarStatusTooltip(peer)" />
-                  <div class="ex-row-trail">
+                      <div class="ex-row-trail">
                         <button
                           type="button"
                           class="ex-btn ghost icon ex-sm only-wide"
@@ -648,6 +645,9 @@
                           {{ openingSharePeerId === peer.id ? '挂载中…' : '挂载并打开' }}
                         </button>
                       </div>
+                      <NodeIndicators v-if="isLocalMode() && !peer.isLocal" :key="liteKey(peer.id)"
+                        :device="getDevicePresence(peer)" :link="getConnectionPresence(peer)"
+                        :traffic="traffic[peer.id]" />
                     </div>
                   </div>
                   <div v-if="sharedWithMeTotalPages > 1" class="ex-section-foot">
@@ -747,10 +747,10 @@
               </div>
 
               <div v-else class="ex-card ex-rows">
-                <div v-if="!friendView.total" class="ex-empty inline">暂无{{ friendFilter === 'online' ? '在线' : '离线' }}设备</div>
+                <div v-if="!friendView.total" class="ex-empty inline">暂无{{ friendFilters.find(opt => opt.id === friendFilter)?.label }}设备</div>
                 <div v-for="fr in friendView.items" :key="fr.id" class="ex-row-item hoverable">
-                  <span class="ex-avatar" :style="avatarStyle(fr.ownerName || fr.name)">
-                    {{ avatarInitial(fr.ownerName || fr.name) }}
+                  <span class="ex-glyph" :class="deviceIconClass(fr)" :title="deviceLabels[deviceKind(fr)]">
+                    <ExtremeIcon :name="configGlyphKind(fr)" :size="21" :stroke-width="1.65" />
                   </span>
                   <div class="ex-row-main">
                     <div class="ex-row-title">
@@ -768,9 +768,6 @@
                       <template v-if="fr.os"> · {{ fr.os }}</template>
                     </div>
                   </div>
-                  <NodeIndicators v-if="isLocalMode() && !fr.isLocal" :key="liteKey(fr.id)"
-              :device="getDevicePresence(fr)" :link="getConnectionPresence(fr)"
-              :traffic="traffic[fr.id]" :title="sidebarStatusTooltip(fr)" />
                   <div class="ex-row-trail">
                     <button
                       v-if="fr.shareRunning"
@@ -794,6 +791,9 @@
                       <ExtremeIcon name="unlink" :size="16" />
                     </button>
                   </div>
+                  <NodeIndicators v-if="isLocalMode() && !fr.isLocal" :key="liteKey(fr.id)"
+                    :device="getDevicePresence(fr)" :link="getConnectionPresence(fr)"
+                    :traffic="traffic[fr.id]" />
                 </div>
                 <div v-if="friendView.pages > 1" class="ex-section-foot">
                   <span>共 {{ friendView.total }} 台</span>
@@ -1683,12 +1683,12 @@
             :class="{ on: selectedConfig?.id === cfg.id }"
             @click="selectConfigFromPicker(cfg.id)"
           >
-            <span class="ex-glyph" :class="`k-${configGlyphKind(cfg)}`">
-              <ExtremeIcon :name="configGlyphKind(cfg)" :size="18" />
+            <span class="ex-glyph" :class="deviceIconClass(cfg)" :title="deviceLabels[deviceKind(cfg)]">
+              <ExtremeIcon :name="configGlyphKind(cfg)" :size="21" :stroke-width="1.65" />
             </span>
             <span class="ex-nav-text">
               <span class="ex-nav-title">
-                <span>{{ cfg.name }}</span>
+                <span :title="cfg.name">{{ cfg.name }}</span>
                 <span v-if="cfg.isLocal" class="ex-tag accent">本机</span>
               </span>
               <span class="ex-nav-sub">
@@ -1698,7 +1698,7 @@
             </span>
             <NodeIndicators v-if="isLocalMode() && !cfg.isLocal" :key="liteKey(cfg.id)"
               :device="getDevicePresence(cfg)" :link="getConnectionPresence(cfg)"
-              :traffic="traffic[cfg.id]" :title="sidebarStatusTooltip(cfg)" />
+              :traffic="traffic[cfg.id]" />
             <span v-else class="ex-sdot" :class="`s-${configStatusKey(cfg)}`" :title="sidebarStatusTooltip(cfg)" />
           </button>
         </div>
@@ -1801,8 +1801,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, reactive, toRaw, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { deviceKind, deviceLabels } from './deviceKind'
 import NodeIndicators from './NodeIndicators.vue'
 import { changedPeers, type TrafficSample } from './indicatorActivity'
 import { useQuasar } from 'quasar'
@@ -1864,7 +1865,6 @@ import {
   hashHue,
   isLinuxOrRouter,
   manualStepsFor,
-  osKind,
   type ExtremeDevice,
   type TargetPlatformId,
 } from './extremePresets'
@@ -2247,8 +2247,12 @@ function isConfigBound(dev: ExtremeDevice): boolean {
   return dev.bound === true || dev.legacyBinding === true
 }
 
+function deviceIconClass(dev: ExtremeDevice) {
+  return ['k-' + deviceKind(dev), { 'device-offline': getDevicePresence(dev).deviceStatus === 'offline' }]
+}
+
 function configGlyphKind(dev: ExtremeDevice): ExtremeIconName {
-  return osKind(dev.os, isConfigBound(dev))
+  return deviceKind(dev)
 }
 
 function getDevicePresence(dev: ExtremeDevice): DevicePresence {
@@ -2447,8 +2451,10 @@ function isExitCapableNode(item: Record<string, unknown>, os: string): boolean {
 
 function formatPlatform(raw: string): string {
   const s = (raw || '').toLowerCase()
+  if (s.includes('ipad')) return 'iPadOS'
   if (s.includes('darwin') || s.includes('mac')) return 'macOS'
   if (s.includes('win')) return 'Windows'
+  if (s.includes('immortalwrt')) return 'ImmortalWrt'
   if (s.includes('openwrt')) return 'OpenWrt'
   if (s.includes('ios') || s.includes('iphone')) return 'iOS'
   if (s.includes('android')) return 'Android'
@@ -2783,6 +2789,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
         legacyBinding: (item.legacy_binding === true || dp.deviceStatus === 'unmanaged') && !machineBound(item),
         machineId: String(item.machine_id ?? '').trim() || null,
         cloudLabel: ({ '-1': '未完成配置', '0': '已禁用', '1': '已启用', '99': '维护中' } as Record<string, string>)[String(item.node_status)] || '',
+        hardware: [item.hardware_model, item.device_model, item.device_type, item.cloud_provider && 'cloud host', item.os_name].filter(Boolean).join(' '),
         ...(deviceName ? { deviceName } : {}),
         isLocal,
         isFriend: false,
@@ -2853,7 +2860,8 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
           ownerName: String(node.friend_alias || group.friend_alias || node.owner_name || group.friend_name || '好友'),
           name: String(node.name || node.node_name || peer?.name || '设备'),
           vip: formatOverlayIp(node.vpn_ip) || peer?.vip || '',
-          os: peer?.os || '',
+          os: formatPlatform(node.os_name || node.platform || node.os || peer?.os || ''),
+          hardware: [node.hardware_model, node.device_model, node.device_type, node.cloud_provider && 'cloud host'].filter(Boolean).join(' '),
           isExitCandidate: peer?.isExitCandidate ?? false,
           ...(share?.share_name ? { shareName: share.share_name, shareRunning: true } : {}),
         })
@@ -2861,16 +2869,22 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
     }
   }
 
-  const ids = [...ownNodeIds].filter(id => map.has(id) && !map.get(id)?.os)
+  const ids = [...ownNodeIds].filter(id => map.has(id))
   if (ids.length) {
-    void liteRead('platforms-' + ids.join(','), () => nodeService.getBatchNodeDeviceInfo(ids), force)
-      .then(res => {
-        if (disposed || scope !== liteKey('cloud')) return
-        for (const info of res.data?.devices ?? []) {
-          const dev = devices.value.find(d => d.id === String(info.node_id) && !d.isFriend)
-          if (dev && info.exists && info.device_info?.os_name) dev.os = formatPlatform(info.device_info.os_name)
-        }
-      }).catch(() => { /* 设备平台缺失时保留未知图标 */ })
+    const platforms = liteRead('platforms-' + ids.join(','), () => nodeService.getBatchNodeDeviceInfo(ids), force)
+    // Update the in-flight map before display, or its reactive rows if the list is already visible.
+    void platforms.then(res => {
+      if (disposed || scope !== liteKey('cloud') || toRaw(devicePresenceMap.value) !== nextPresence) return
+      for (const info of res.data?.devices ?? []) {
+        const id = String(info.node_id)
+        const row = map.get(id)
+        if (!row || row.isFriend || !info.exists || !info.device_info) continue
+        const dev = reactive(row)
+        const data = info.device_info
+        if (data.os_name) dev.os = formatPlatform(data.os_name)
+        dev.hardware = [dev.hardware, data.os_name, data.virtualization].filter(Boolean).join(' ')
+      }
+    }).catch(() => { /* 设备平台缺失时保留名称和已有平台信息 */ })
   }
   devicePresenceMap.value = nextPresence
   if (reqRes.status === 'fulfilled') {

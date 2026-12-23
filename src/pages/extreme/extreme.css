@@ -1280,10 +1280,17 @@ body.body--dark .ex-v2 .ex-seg button.on,
 .ex-v2 .ex-share-option input { accent-color: var(--accent); width: 16px; height: 16px; flex-shrink: 0; }
 .ex-v2 .ex-share-option .ex-mono { font-size: 12px; color: var(--label-2); }
 
-.ex-v2 .ex-nav-item:has(.node-leds) { gap: 7px; padding-inline: 7px; }
+.ex-v2 .ex-nav-item { gap: 10px; padding-inline: 9px; }
 .ex-v2 .ex-nav-item .ex-nav-title, .ex-v2 .ex-nav-item .ex-nav-sub { line-height: 18px; }
 .ex-v2 .ex-nav-item .ex-nav-text { gap: 2px; }
 @container exapp (max-width: 919px) {
   .ex-v2 .ex-nav-item .ex-glyph { --s: 28px; }
   .ex-v2 .ex-nav-item .ex-nav-sub { font-size: 10.5px; }
 }
+.ex-v2 .ex-glyph:is(.k-mac,.k-macMini,.k-imac,.k-laptop) { --h: 215; }
+.ex-v2 .ex-glyph.k-windows { --h: 207; }
+.ex-v2 .ex-glyph.k-android { --h: 149; }
+.ex-v2 .ex-glyph.k-cloudHost { --h: 248; }
+.ex-v2 .ex-glyph.k-linux { --h: 192; }
+.ex-v2 .ex-glyph.device-offline { filter: grayscale(1); color: var(--label-3); background: var(--fill); }
+.ex-v2 .ex-row-item > .ex-row-trail:empty { display: none; }
