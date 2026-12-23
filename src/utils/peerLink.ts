@@ -1,12 +1,21 @@
-export function peerLink(raw: unknown) {
-  const value = String(raw ?? '').trim().toLowerCase()
-  if (['direct', 'direct_ipv4', 'direct_ipv6', 'dual_stack', 'p2p'].includes(value)) return '直连'
-  if (value === 'relay' || value === 'derp') return '中继'
-  return '未连接'
+import {
+  CONNECTION_STATUS_META,
+  normalizeConnectionStatus,
+  resolveSnapshotConnectionPresence,
+} from './nodePresence'
+
+export function peerLink(raw: unknown): string {
+  const status = normalizeConnectionStatus(raw)
+  if (status === 'direct') return CONNECTION_STATUS_META.direct.label
+  if (status === 'relay') return CONNECTION_STATUS_META.relay.label
+  if (status === 'connecting') return CONNECTION_STATUS_META.connecting.label
+  return CONNECTION_STATUS_META.disconnected.label
 }
 
-export function snapshotLink(row: Record<string, unknown> | null, now = Date.now()) {
-  if (row?.online !== true) return '未连接'
-  const age = now - Date.parse(String(row.seen_at || ''))
-  return age >= 0 && age <= 75000 ? peerLink(row.conn_type) : '未连接'
+export function snapshotLink(row: Record<string, unknown> | null, now = Date.now()): string {
+  const presence = resolveSnapshotConnectionPresence(row, { nowMs: now })
+  if (presence.connectionStatus === 'unknown') {
+    return CONNECTION_STATUS_META.disconnected.label
+  }
+  return CONNECTION_STATUS_META[presence.connectionStatus].label
 }

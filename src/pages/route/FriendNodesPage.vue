@@ -237,8 +237,9 @@
           <span
             class="status-pill"
             :class="node.online ? 'status-pill--ok' : 'status-pill--muted'"
+            :title="DEVICE_STATUS_META[node.deviceStatus].tooltip"
           >
-            {{ node.online ? '在线' : '已启用(离线)' }}
+            {{ DEVICE_STATUS_META[node.deviceStatus].label }}
           </span>
         </div>
 
@@ -384,6 +385,7 @@ import { useRouter } from 'vue-router'
 import AppPageHeader from '../../components/ui/AppPageHeader.vue'
 import MynetErrorPanel from '../../components/mynet/MynetErrorPanel.vue'
 import { socialService } from '../../services/social/socialService'
+import { DEVICE_STATUS_META, resolveDevicePresence, type DeviceStatus } from '../../utils/nodePresence'
 
 interface FriendNodeItem {
   id: string
@@ -391,6 +393,7 @@ interface FriendNodeItem {
   description: string
   location: string
   online: boolean
+  deviceStatus: DeviceStatus
   drivers: string[]
   currentConnections: number
   maxConnections: number
@@ -567,12 +570,14 @@ async function loadFriendNodes(): Promise<void> {
         const atCapacity = maxConnections > 0 && currentConnections >= maxConnections
         const ownerId = String(raw.owner_id ?? groupFriendId)
         const ownerDisplay = String(raw.friend_alias || raw.owner_name || groupDisplay)
+        const dp = resolveDevicePresence(raw)
         list.push({
           id,
           name: String(raw.name || raw.node_name || `设备 #${id}`),
           description: String(raw.description || ''),
           location: String(raw.location || ''),
-          online: String(raw.status || '').toLowerCase() === 'online',
+          online: dp.deviceStatus === 'online',
+          deviceStatus: dp.deviceStatus,
           drivers: parseDrivers(raw.vpn_type),
           currentConnections,
           maxConnections,

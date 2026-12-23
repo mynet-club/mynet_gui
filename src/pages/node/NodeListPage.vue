@@ -309,6 +309,7 @@ import { useAuthStore } from '../../stores/auth'
 import { Node, NODE_STATUS, NodeDeviceInfo } from '../../types/node'
 import { nodeService } from '../../services/node/nodeService'
 import { NodeStatusManager, normalizeNodeStatus } from '../../utils/nodeStatus'
+import { resolveDevicePresence } from '../../utils/nodePresence'
 
 const router = useRouter()
 const route = useRoute()
@@ -424,7 +425,7 @@ function getNumericStatus(node: Node): number | string {
 }
 
 function isOnline(node: Node): boolean {
-  return getNumericStatus(node) === NODE_STATUS.ONLINE
+  return resolveDevicePresence(node as unknown as Record<string, unknown>).deviceStatus === 'online'
 }
 
 function isUnconfigured(node: Node): boolean {

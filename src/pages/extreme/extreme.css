@@ -226,8 +226,43 @@ body.body--dark .ex-v2,
 .ex-v2 .ex-status.s-waiting { color: var(--orange); }
 .ex-v2 .ex-status.s-waiting i,
 .ex-v2 .ex-sdot.s-waiting { background: var(--orange-dot); box-shadow: 0 0 0 3px var(--orange-tint); }
+.ex-v2 .ex-status.s-offline { color: var(--label-2); }
+.ex-v2 .ex-status.s-unmanaged,
+.ex-v2 .ex-status.s-unknown { color: var(--label-3); }
+.ex-v2 .ex-status.s-unmanaged i,
+.ex-v2 .ex-sdot.s-unmanaged,
+.ex-v2 .ex-status.s-unknown i,
+.ex-v2 .ex-sdot.s-unknown,
 .ex-v2 .ex-status.s-unbound i,
 .ex-v2 .ex-sdot.s-unbound { background: transparent; box-shadow: inset 0 0 0 1.5px var(--label-3); }
+
+.ex-v2 .ex-conn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--label-2);
+  white-space: nowrap;
+}
+.ex-v2 .ex-conn i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--label-3);
+  flex-shrink: 0;
+  display: inline-block;
+}
+.ex-v2 .ex-conn.c-direct { color: var(--green); }
+.ex-v2 .ex-conn.c-direct i { background: var(--green-dot); box-shadow: 0 0 0 3px var(--green-tint); }
+.ex-v2 .ex-conn.c-relay { color: var(--accent); }
+.ex-v2 .ex-conn.c-relay i { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+.ex-v2 .ex-conn.c-connecting { color: var(--orange); }
+.ex-v2 .ex-conn.c-connecting i { background: var(--orange-dot); box-shadow: 0 0 0 3px var(--orange-tint); }
+.ex-v2 .ex-conn.c-disconnected { color: var(--label-2); }
+.ex-v2 .ex-conn.c-unknown { color: var(--label-3); }
+.ex-v2 .ex-conn.c-unknown i { background: transparent; box-shadow: inset 0 0 0 1.5px var(--label-3); }
+.ex-v2 .ex-conn.ex-conn-compact { font-size: 11px; font-weight: 500; }
 
 .ex-v2 .ex-badge {
   min-width: 18px;

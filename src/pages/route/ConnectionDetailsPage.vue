@@ -211,6 +211,7 @@
 
 <script setup lang="ts">
 import { snapshotLink } from '../../utils/peerLink'
+import { DEVICE_STATUS_META, resolveDevicePresence } from '../../utils/nodePresence'
 import { notifyError } from 'src/composables/useNotify'
 import { feedback } from 'src/utils/feedback'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -331,13 +332,13 @@ const extractNodesArray = (res: any): any[] => {
 
 const mapRawNode = (raw: any, isOwn: boolean): LinkNodeInfo => {
   const id = String(raw.node_id ?? raw.id ?? '')
-  const status = Number(normalizeNodeStatus(raw.node_status, raw.status))
+  const dp = resolveDevicePresence(raw)
   return {
     id,
     name: raw.node_name || raw.name || `设备 #${id}`,
     ip: formatVirtualIp(raw.vpn_ip ?? raw.virtual_ip ?? raw.node_ip),
-    online: status === NODE_STATUS.ONLINE && raw.recently_online !== false,
-    statusLabel: status === NODE_STATUS.ONLINE && raw.recently_online === false ? '离线' : formatStatusLabel(status),
+    online: dp.deviceStatus === 'online',
+    statusLabel: DEVICE_STATUS_META[dp.deviceStatus].label,
     drivers: parseDrivers(raw.vpn_type ?? raw.driver_type),
     isOwn
   }

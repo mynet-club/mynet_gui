@@ -184,7 +184,11 @@ export interface LocalPeer {
   node_name?: string
   overlay?: string
   link?: string
+  local_node_id?: string
+  connection_status?: 'direct' | 'relay' | 'connecting' | 'disconnected' | 'unknown' | string
   latency_ms?: number | null
+  last_confirmed_at?: number | null
+  observed_at?: number | null
   routed?: boolean
   is_self?: boolean
   route_ok?: boolean
@@ -213,6 +217,8 @@ export interface LocalNodeStatus {
   proxy_enabled?: boolean
   rx_bytes?: number
   tx_bytes?: number
+  observed_at?: number
+  link_freshness_sec?: number
   peers?: LocalPeer[]
   index_nodes?: LocalIndexNode[]
   peers_total?: number

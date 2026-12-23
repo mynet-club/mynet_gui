@@ -55,7 +55,8 @@
                 <template v-if="!isConfigBound(cfg)"> · {{ waitingExit === cfg.id ? '等待安装' : '未绑定设备' }}</template>
               </span>
             </span>
-            <span class="ex-sdot" :class="`s-${configStatusKey(cfg)}`" :title="configStatusLabel(cfg)" />
+            <span v-if="!cfg.isLocal && isLocalMode() && isConnectionActive(getConnectionPresence(cfg).connectionStatus)" class="ex-conn ex-conn-compact" :class="`c-${getConnectionPresence(cfg).connectionStatus}`" :title="sidebarStatusTooltip(cfg)"><i />{{ connectionStatusLabel(cfg) }}</span>
+            <span v-else class="ex-sdot" :class="`s-${configStatusKey(cfg)}`" :title="sidebarStatusTooltip(cfg)" />
           </button>
 
           <div v-if="!loading && myConfigs.length === 0" class="ex-hint" style="padding: 12px 10px">
@@ -224,13 +225,23 @@
                   </button>
                   <span v-else class="ex-hint">等待分配组网 IP</span>
 
-                  <span class="ex-status" :class="`s-${configStatusKey(selectedConfig)}`">
+                  <span
+                    class="ex-status"
+                    :class="`s-${configStatusKey(selectedConfig)}`"
+                    :title="deviceStatusTooltip(selectedConfig)"
+                  >
                     <i />
-                    {{ configStatusLabel(selectedConfig) }}
+                    {{ selectedConfig.isLocal || !isConfigBound(selectedConfig) ? configStatusLabel(selectedConfig) : `设备 · ${configStatusLabel(selectedConfig)}` }}
                   </span>
 
-                  <span v-if="!selectedConfig.isLocal && localDriver === 'OpenGNB'" class="ex-hint">
-                    本机链路 · {{ peerLinks[selectedConfig.id] || '未连接' }}
+                  <span
+                    v-if="!selectedConfig.isLocal && isLocalMode()"
+                    class="ex-conn"
+                    :class="`c-${getConnectionPresence(selectedConfig).connectionStatus}`"
+                    :title="connectionStatusTooltip(selectedConfig)"
+                  >
+                    <i />
+                    连接 · {{ connectionStatusLabel(selectedConfig) }}
                   </span>
                   <span v-if="isConfigBound(selectedConfig)" class="ex-hero-device">
                     <b>{{ selectedConfig.deviceName || selectedConfig.name }}</b>
@@ -278,7 +289,7 @@
                     更换设备
                   </button>
                   <button
-                    v-if="configStatusKey(selectedConfig) === 'online' && !activeOutgoingForSelected"
+                    v-if="canManagePeer(selectedConfig) && !activeOutgoingForSelected"
                     type="button"
                     class="ex-btn tonal"
                     :disabled="!selectedConfig.vip || requestingRemote"
@@ -605,10 +616,18 @@
                           <span
                             class="ex-sdot"
                             :class="`s-${configStatusKey(peer)}`"
+                            :title="sidebarStatusTooltip(peer)"
                             style="width: 6px; height: 6px; margin-right: 6px; vertical-align: middle; box-shadow: none"
                           />
                           <template v-if="peer.isFriend">{{ peer.name }} · </template>
                           <span class="ex-mono">{{ buildShareAddress(peer.vip, peer.shareName) }}</span>
+                          <span
+                            v-if="isLocalMode()"
+                            class="ex-conn ex-conn-compact"
+                            :class="`c-${getConnectionPresence(peer).connectionStatus}`"
+                            :title="connectionStatusTooltip(peer)"
+                            style="margin-left: 8px"
+                          ><i />{{ connectionStatusLabel(peer) }}</span>
                         </div>
                       </div>
                       <div class="ex-row-trail">
@@ -625,7 +644,7 @@
                         <button
                           type="button"
                           class="ex-btn tonal ex-sm"
-                          :disabled="!peer.vip || configStatusKey(peer) !== 'online' || openingSharePeerId === peer.id"
+                          :disabled="!canAttemptPeerNetwork(peer) || openingSharePeerId === peer.id"
                           @click="openPeerShareForDevice(peer)"
                         >
                           {{ openingSharePeerId === peer.id ? '挂载中…' : '挂载并打开' }}
@@ -679,7 +698,7 @@
                       <button
                         type="button"
                         class="ex-btn tonal ex-sm"
-                        :disabled="!selectedConfig.vip || configStatusKey(selectedConfig) !== 'online' || openingShare"
+                        :disabled="!canAttemptPeerNetwork(selectedConfig) || openingShare"
                         @click="openPeerShareForDevice(selectedConfig)"
                       >
                         {{ openingShare ? '挂载中…' : '挂载并打开' }}
@@ -744,10 +763,18 @@
                       <span
                         class="ex-sdot"
                         :class="`s-${configStatusKey(fr)}`"
+                        :title="sidebarStatusTooltip(fr)"
                         style="width: 6px; height: 6px; margin-right: 6px; vertical-align: middle; box-shadow: none"
                       />
                       <span class="ex-mono">{{ fr.vip || '等待分配 IP' }}</span>
                       <template v-if="fr.os"> · {{ fr.os }}</template>
+                      <span
+                        v-if="isLocalMode()"
+                        class="ex-conn ex-conn-compact"
+                        :class="`c-${getConnectionPresence(fr).connectionStatus}`"
+                        :title="connectionStatusTooltip(fr)"
+                        style="margin-left: 8px"
+                      ><i />{{ connectionStatusLabel(fr) }}</span>
                     </div>
                   </div>
                   <div class="ex-row-trail">
@@ -755,7 +782,7 @@
                       v-if="fr.shareRunning"
                       type="button"
                       class="ex-btn tonal ex-sm"
-                      :disabled="!fr.vip || configStatusKey(fr) !== 'online' || openingSharePeerId === fr.id"
+                      :disabled="!canAttemptPeerNetwork(fr) || openingSharePeerId === fr.id"
                       @click="openPeerShareForDevice(fr)"
                     >
                       <ExtremeIcon name="folder" :size="15" />
@@ -1675,7 +1702,8 @@
                 <template v-if="!isConfigBound(cfg)"> · {{ waitingExit === cfg.id ? '等待安装' : '未绑定设备' }}</template>
               </span>
             </span>
-            <span class="ex-sdot" :class="`s-${configStatusKey(cfg)}`" />
+            <span v-if="!cfg.isLocal && isLocalMode() && isConnectionActive(getConnectionPresence(cfg).connectionStatus)" class="ex-conn ex-conn-compact" :class="`c-${getConnectionPresence(cfg).connectionStatus}`" :title="sidebarStatusTooltip(cfg)"><i />{{ connectionStatusLabel(cfg) }}</span>
+            <span v-else class="ex-sdot" :class="`s-${configStatusKey(cfg)}`" :title="sidebarStatusTooltip(cfg)" />
           </button>
         </div>
         <div class="ex-dlg-foot">
@@ -1780,7 +1808,20 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
-import { peerLink } from '../../utils/peerLink'
+import {
+  CONNECTION_STATUS_META,
+  ConnectionPresenceStore,
+  DEVICE_STATUS_META,
+  canAttemptNetworkAccess,
+  canUseManagementService,
+  compareByDualStatus,
+  getCombinedStatusTooltip,
+  isConnectionActive,
+  resolveDevicePresence,
+  type ConnectionPresence,
+  type DevicePresence,
+  type DeviceStatus,
+} from '../../utils/nodePresence'
 import { notifyError } from 'src/composables/useNotify'
 import { accountLabelFor, errorMessage as displayError, feedback } from 'src/utils/feedback'
 import UpdateEntry from '../../components/mynet/UpdateEntry.vue'
@@ -1845,8 +1886,9 @@ const refreshingLocal = ref(false)
 let disposed = false
 const cloudAuthMissing = ref(false)
 const devices = ref<ExtremeDevice[]>([])
-const peerLinks = ref<Record<string, string>>({})
-const deviceStatusMap = ref<Record<string, 'online' | 'waiting' | 'offline'>>({})
+const connectionStore = new ConnectionPresenceStore()
+const connectionVersion = ref(0)
+const devicePresenceMap = ref<Record<string, DevicePresence>>({})
 const selectedId = ref('')
 const localNodeId = ref('')
 const localMachineId = ref('')
@@ -1991,21 +2033,30 @@ const accountSubtext = computed(() => {
 
 // 自有配置列表（左栏）与好友配置列表（好友分区）
 const myConfigs = computed(() => {
-  const rank = (d: ExtremeDevice) => {
-    if (d.isLocal) return 0
-    const st = configStatusKey(d)
-    if (st === 'online') return 1
-    if (st === 'waiting') return 2
-    if (st === 'offline') return 3
-    return 4
-  }
-  return devices.value.filter(isOwned).sort((a, b) => rank(a) - rank(b))
+  return devices.value.filter(isOwned).sort((a, b) => {
+    if (a.isLocal !== b.isLocal) return a.isLocal ? -1 : 1
+    const boundA = isConfigBound(a)
+    const boundB = isConfigBound(b)
+    if (boundA !== boundB) return boundA ? -1 : 1
+    const ca = getConnectionPresence(a)
+    const cb = getConnectionPresence(b)
+    return compareByDualStatus(
+      { deviceStatus: getDevicePresence(a).deviceStatus, connectionStatus: ca.connectionStatus, latencyMs: ca.latencyMs },
+      { deviceStatus: getDevicePresence(b).deviceStatus, connectionStatus: cb.connectionStatus, latencyMs: cb.latencyMs },
+    )
+  })
 })
 
 const unverifiedPeers = computed(() => devices.value.filter(d => d.unverified))
 const friendConfigs = computed(() => {
-  const rank = (d: ExtremeDevice) => (configStatusKey(d) === 'online' ? 0 : 1)
-  return devices.value.filter((d) => d.isFriend).sort((a, b) => rank(a) - rank(b))
+  return devices.value.filter((d) => d.isFriend).sort((a, b) => {
+    const ca = getConnectionPresence(a)
+    const cb = getConnectionPresence(b)
+    return compareByDualStatus(
+      { deviceStatus: getDevicePresence(a).deviceStatus, connectionStatus: ca.connectionStatus, latencyMs: ca.latencyMs },
+      { deviceStatus: getDevicePresence(b).deviceStatus, connectionStatus: cb.connectionStatus, latencyMs: cb.latencyMs },
+    )
+  })
 })
 
 const localDevice = computed(() => myConfigs.value.find((d) => d.isLocal) || null)
@@ -2203,28 +2254,98 @@ function configGlyphKind(dev: ExtremeDevice): ExtremeIconName {
   return osKind(dev.os, isConfigBound(dev))
 }
 
-function configStatusKey(dev: ExtremeDevice): 'online' | 'waiting' | 'offline' | 'unbound' {
+function getDevicePresence(dev: ExtremeDevice): DevicePresence {
+  const stored = devicePresenceMap.value[dev.id]
+  if (stored) return stored
+  if (dev.isLocal && isLocalMode()) {
+    const ds: DeviceStatus =
+      phase.value === 'running'
+        ? 'online'
+        : phase.value === 'stopped' || phase.value === 'failed'
+          ? 'offline'
+          : 'unknown'
+    return { nodeId: dev.id, deviceStatus: ds, lastHeartbeatAt: null, managementSupported: true }
+  }
+  return {
+    nodeId: dev.id,
+    deviceStatus: dev.online ? 'online' : 'unknown',
+    lastHeartbeatAt: null,
+    managementSupported: null,
+  }
+}
+
+function getConnectionPresence(dev: ExtremeDevice): ConnectionPresence {
+  // 依赖 connectionVersion 以在快照刷新后触发响应式重算
+  void connectionVersion.value
+  return connectionStore.get(dev.id, dev.vip)
+}
+
+function configStatusKey(dev: ExtremeDevice): 'online' | 'waiting' | 'offline' | 'unmanaged' | 'unknown' | 'unbound' {
   if (!isConfigBound(dev)) return 'unbound'
   if (dev.isLocal && isLocalMode()) {
     if (phase.value === 'running') return 'online'
     if (phase.value === 'stopped' || phase.value === 'failed') return 'offline'
     return 'waiting'
   }
-  if (dev.isLocal) return dev.online ? 'online' : 'offline'
-  const st = deviceStatusMap.value[dev.id]
-  if (st) return st
-  return dev.online ? 'online' : 'offline'
+  return getDevicePresence(dev).deviceStatus
 }
 
 function configStatusLabel(dev: ExtremeDevice): string {
-  if (dev.legacyBinding) return '旧配置 · 待核对绑定'
-  if (dev.cloudLabel && dev.cloudLabel !== '已启用') return dev.cloudLabel
   const key = configStatusKey(dev)
   if (key === 'unbound') return dev.id === waitingExit.value ? '等待安装' : '未绑定'
   if (dev.isLocal && isLocalMode()) return tunnel.label.value
-  if (key === 'online') return '在线'
-  if (key === 'waiting') return dev.cloudLabel || '待连接'
-  return '离线'
+  if (key === 'online' || key === 'offline' || key === 'unmanaged' || key === 'unknown') {
+    return DEVICE_STATUS_META[key].label
+  }
+  return dev.cloudLabel || '待连接'
+}
+
+function connectionStatusLabel(dev: ExtremeDevice): string {
+  const cp = getConnectionPresence(dev)
+  const meta = CONNECTION_STATUS_META[cp.connectionStatus]
+  if (cp.connectionStatus === 'direct' && cp.latencyMs != null) {
+    return `${meta.label} ${cp.latencyMs}ms`
+  }
+  return meta.label
+}
+
+function deviceStatusTooltip(dev: ExtremeDevice): string {
+  const ds = getDevicePresence(dev).deviceStatus
+  if (!dev.isLocal && isLocalMode()) {
+    return getCombinedStatusTooltip(ds, getConnectionPresence(dev).connectionStatus)
+  }
+  return DEVICE_STATUS_META[ds].tooltip
+}
+
+function connectionStatusTooltip(dev: ExtremeDevice): string {
+  const ds = getDevicePresence(dev).deviceStatus
+  const cs = getConnectionPresence(dev).connectionStatus
+  if (ds === 'offline' && isConnectionActive(cs)) {
+    return '设备管理服务当前离线，网络连接仍然可用。'
+  }
+  return CONNECTION_STATUS_META[cs].tooltip
+}
+
+function sidebarStatusTooltip(dev: ExtremeDevice): string {
+  if (!dev.isLocal && isLocalMode()) {
+    return `设备状态：${configStatusLabel(dev)} · 连接状态：${connectionStatusLabel(dev)}（${deviceStatusTooltip(dev)}）`
+  }
+  return `设备状态：${configStatusLabel(dev)}`
+}
+
+function canAttemptPeerNetwork(dev: ExtremeDevice): boolean {
+  const dp = getDevicePresence(dev)
+  const cp = getConnectionPresence(dev)
+  return canAttemptNetworkAccess({
+    hasVirtualIp: Boolean(dev.vip),
+    authorized: true,
+    deviceStatus: dp.deviceStatus,
+    connectionStatus: cp.connectionStatus,
+  }).allowed
+}
+
+function canManagePeer(dev: ExtremeDevice): boolean {
+  return canUseManagementService(getDevicePresence(dev)).allowed
 }
 
 function heroEyebrow(dev: ExtremeDevice): string {
@@ -2312,17 +2433,7 @@ function startCountdown(seconds: number) {
   }, 1000)
 }
 
-function resolveCloudStatusState(item: Record<string, unknown>): 'online' | 'waiting' | 'offline' {
-  if (typeof item.recently_online === 'boolean' && Number(item.node_status) === 2) return item.recently_online ? 'online' : 'offline'
-  const ns = item.node_status ?? item.status
-  if (ns === 2 || ns === '2' || ns === 'online' || item.is_online === true || item.online === true) {
-    return 'online'
-  }
-  if (ns === 1 || ns === '1' || ns === 'active' || ns === 'enabled') {
-    return 'waiting'
-  }
-  return 'offline'
-}
+
 
 function formatOverlayIp(raw: unknown): string {
   if (raw === null || raw === undefined) return ''
@@ -2361,6 +2472,7 @@ function formatPlatform(raw: string): string {
 async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
   const map = new Map<string, ExtremeDevice>()
   const local = isLocalMode()
+  const seq = connectionStore.nextRequestSeq()
   const [nodeStatusRes, identityRes, capRes, accRes] = await Promise.allSettled([
     local ? experienceStore.nodeStatus : localGatewayApi.getNodeStatus(),
     local ? { data: { data: experienceStore.identityInfo } } : localHttp.get('/config/identity'),
@@ -2382,14 +2494,19 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
     localPlatform = formatPlatform(capRes.value.platform || '')
   }
 
-  peerLinks.value = {}
   tunnel.sync(nodeStatusRes.status === 'fulfilled' ? nodeStatusRes.value : undefined)
   if (nodeStatusRes.status === 'fulfilled') {
     const ns = nodeStatusRes.value
     localMachineId.value = ns.machine_id || ''
     const id = String(ns.node_id || localNodeId.value || '')
-    if (id) localNodeId.value = id
-    localDriver.value = ns.driver === 'wireguard' ? 'WireGuard' : ns.driver ? 'OpenGNB' : ''
+    if (id) {
+      if (localNodeId.value && localNodeId.value !== id) {
+        connectionStore.switchObserver(id)
+      }
+      localNodeId.value = id
+    }
+    const hasGnbPeers = (ns.peers || []).some((p) => 'link' in p || 'connection_status' in p)
+    localDriver.value = ns.driver === 'wireguard' ? 'WireGuard' : ns.driver || hasGnbPeers ? 'OpenGNB' : ''
     const online = ns.state === 'RUNNING' || ns.tun_up === true || ns.process_up === true
     if (id || ns.overlay_ip) {
       const devId = id || 'local-config'
@@ -2406,10 +2523,10 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
       })
     }
 
-    const peers = (ns.peers || []).filter((p) => !p.is_self && p.node_id)
-    if (online && ns.driver === 'gnb') {
-      for (const peer of peers) peerLinks.value[String(peer.node_id)] = peerLink(peer.link)
+    if (connectionStore.applyLocalNodeStatus(seq, ns as unknown as Record<string, unknown>)) {
+      connectionVersion.value += 1
     }
+    const peers = (ns.peers || []).filter((p) => !p.is_self && p.node_id)
     if (peers.length > 0) {
       let peerNames: Record<string, string> = {}
       try {
@@ -2437,6 +2554,10 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
           isExitCandidate: false,
         })
       }
+    }
+  } else {
+    if (connectionStore.markLocalApiFailure(seq)) {
+      connectionVersion.value += 1
     }
   }
 
@@ -2584,18 +2705,18 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
       const isLocal = cachedLocal && machineBound(item) &&
         (!localMachineId.value || !('machine_id' in item) || item.machine_id === localMachineId.value)
       if (cachedLocal && !isLocal) localNodeId.value = ''
-      const st = resolveCloudStatusState(item)
+      const dp = resolveDevicePresence(item)
       const deviceName = String(item.device_name ?? item.hostname ?? item.machine_name ?? '').trim()
-      deviceStatusMap.value[id] = isLocal && existing?.online ? 'online' : st
+      devicePresenceMap.value[id] = dp
       const shareInfo = peerShareById.get(id)
       map.set(id, {
         id,
         name: String(item.node_name ?? item.name ?? existing?.name ?? `配置 ${id}`),
         vip: existing?.vip || formatOverlayIp(item.virtual_ip ?? item.node_ip ?? item.vip ?? item.ip),
         os,
-        online: isLocal && existing ? existing.online : st === 'online',
+        online: isLocal && existing ? existing.online : dp.deviceStatus === 'online',
         bound: machineBound(item),
-        legacyBinding: item.legacy_binding === true && !machineBound(item),
+        legacyBinding: (item.legacy_binding === true || dp.deviceStatus === 'unmanaged') && !machineBound(item),
         machineId: String(item.machine_id ?? '').trim() || null,
         cloudLabel: ({ '-1': '未完成配置', '0': '已禁用', '1': '已启用', '99': '维护中' } as Record<string, string>)[String(item.node_status)] || '',
         ...(deviceName ? { deviceName } : {}),
@@ -2628,9 +2749,9 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
       const rawRouteId = r.route_id !== undefined && r.route_id !== null ? String(r.route_id).trim() : ''
       const rawId = r.id !== undefined && r.id !== null ? String(r.id).trim() : ''
       const routeId = rawRouteId && (!rawId || rawId === rawRouteId) ? rawRouteId : ''
-      const st = resolveCloudStatusState(r)
-      if (!deviceStatusMap.value[peerId]) {
-        deviceStatusMap.value[peerId] = st
+      const dp = resolveDevicePresence(r)
+      if (!devicePresenceMap.value[peerId]) {
+        devicePresenceMap.value[peerId] = dp
       }
       const shareInfo = peerShareById.get(peerId)
       map.set(peerId, {
@@ -2638,7 +2759,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
         name: String(r.peer_node_name ?? r.target_node_name ?? existing?.name ?? `配置 ${peerId}`),
         vip: existing?.vip || String(r.peer_virtual_ip ?? r.target_virtual_ip ?? r.virtual_ip ?? ''),
         os,
-        online: st === 'online' || !!existing?.online,
+        online: dp.deviceStatus === 'online' || !!existing?.online,
         bound: true,
         isLocal: false,
         isFriend: isCrossUser,
@@ -2659,8 +2780,9 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
         if (!id || ownNodeIds.has(id)) continue
         const peer = map.get(id)
         const share = peerShareById.get(id)
-        const online = Boolean(peer?.online || node.status === 'online')
-        deviceStatusMap.value[id] = online ? 'online' : 'offline'
+        const dp = resolveDevicePresence(node as unknown as Record<string, unknown>)
+        devicePresenceMap.value[id] = dp
+        const online = dp.deviceStatus === 'online'
         map.set(id, {
           ...peer, id, online, isFriend: true, isLocal: false, unverified: false, bound: true,
           ownerId: String(group.friend_id || node.owner_id || ''),
@@ -2809,7 +2931,7 @@ async function issueClaimTokenFor(configId: string) {
       const detail = await nodeService.getNode(configId, true)
       if (gen !== claimGeneration || disposed) return
       if (!detail.success || String(detail.data?.node_id) !== configId) throw new Error('无法核实设备状态，请刷新后重试')
-      if (resolveCloudStatusState({ ...detail.data }) === 'online') throw new Error('设备仍在线，请先在原设备断开连接')
+      if (resolveDevicePresence({ ...detail.data }).deviceStatus === 'online') throw new Error('设备仍在线，请先在原设备断开连接')
     }
     const res = await nodeService.issueNodeClaimToken(configId)
     if (disposed || gen !== claimGeneration) return
@@ -3625,15 +3747,18 @@ onMounted(() => {
     tunnelTimer = setInterval(() => {
       if (loading.value || document.hidden) return
       if (selectedConfig.value?.isLocal) tunnel.poll()
-      else if (localDriver.value === 'OpenGNB') {
+      else {
+        const seq = connectionStore.nextRequestSeq()
         experienceStore.refreshNode(false).then(() => {
           const ns = experienceStore.nodeStatus
-          peerLinks.value = {}
-          if (ns.driver !== 'gnb' || !ns.process_up || !ns.tun_up) return
-          for (const p of ns.peers || []) {
-            if (!p.is_self && p.node_id) peerLinks.value[String(p.node_id)] = peerLink(p.link)
+          if (connectionStore.applyLocalNodeStatus(seq, ns as unknown as Record<string, unknown>)) {
+            connectionVersion.value += 1
           }
-        }).catch(() => { peerLinks.value = {} })
+        }).catch(() => {
+          if (connectionStore.markLocalApiFailure(seq)) {
+            connectionVersion.value += 1
+          }
+        })
       }
     }, runtimeInterval)
   }

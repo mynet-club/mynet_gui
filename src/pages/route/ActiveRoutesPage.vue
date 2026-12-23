@@ -258,9 +258,9 @@
                 <span class="dialog-role">{{ peerDetailDialog.peer.user_name || '对端设备' }}</span>
                 <span
                   class="dialog-pill"
-                  :class="peerDetailDialog.peer.node_status === 2 ? 'dialog-pill--ok' : 'dialog-pill--muted'"
+                  :class="resolveDevicePresence(peerDetailDialog.peer as unknown as Record<string, unknown>).deviceStatus === 'online' ? 'dialog-pill--ok' : 'dialog-pill--muted'"
                 >
-                  {{ peerDetailDialog.peer.node_status === 2 ? '在线' : '离线' }}
+                  {{ DEVICE_STATUS_META[resolveDevicePresence(peerDetailDialog.peer as unknown as Record<string, unknown>).deviceStatus].label }}
                 </span>
               </div>
               <div class="dialog-ep-box__name">{{ peerDetailDialog.peer.node_name }}</div>
@@ -334,6 +334,7 @@
 
 <script setup lang="ts">
 import { getTopologyLinkStatusLabel, isTopologyLinkOnline } from '../../components/route/topologyHelpers'
+import { DEVICE_STATUS_META, resolveDevicePresence } from '../../utils/nodePresence'
 import { notifyError } from 'src/composables/useNotify'
 import { errorMessage as displayError, feedback } from 'src/utils/feedback'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -561,11 +562,11 @@ const loadMyNodes = async () => {
       .map((raw: any) => {
         const id = String(raw.node_id ?? raw.id ?? '')
         const nodeStatus = Number(normalizeNodeStatus(raw.node_status, raw.status))
-        const online = nodeStatus === NODE_STATUS.ONLINE && raw.recently_online !== false
+        const dp = resolveDevicePresence(raw)
         return {
           id,
           name: raw.node_name || raw.name || `设备 #${id}`,
-          online,
+          online: dp.deviceStatus === 'online',
           nodeStatus,
           ip: formatVirtualIp(raw.vpn_ip ?? raw.virtual_ip ?? raw.node_ip)
         }
