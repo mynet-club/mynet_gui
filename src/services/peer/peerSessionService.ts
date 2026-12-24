@@ -11,6 +11,7 @@ export interface ShareSessionResponse {
   protocol: string
   share_name: string
   username: string
+  auth_mode?: string
   is_same_owner: boolean
   expires_at: string
   expires_in: number
@@ -28,6 +29,7 @@ export interface AvailablePeerShare {
   protocol: string
   port: number
   username: string
+  auth_mode?: string
   running: boolean
   allow_friends: boolean
   updated_at?: string | null
@@ -94,6 +96,23 @@ export interface LocalShareMountResult {
   vip?: string
   share_name?: string
   url?: string
+  backend?: string
+  error_code?: string
+  guidance?: string
+}
+
+export interface LocalShareMountEntry {
+  vip: string
+  share_name: string
+  path: string
+  backend?: string
+}
+
+export interface LocalShareUnmountResult {
+  unmounted: boolean
+  path?: string
+  vip?: string
+  share_name?: string
   error_code?: string
   guidance?: string
 }
@@ -216,6 +235,45 @@ export function parseLocalShareMountResult(raw: unknown): LocalShareMountResult 
     ...(typeof obj.vip === 'string' && obj.vip ? { vip: obj.vip } : {}),
     ...(typeof obj.share_name === 'string' && obj.share_name ? { share_name: obj.share_name } : {}),
     ...(typeof obj.url === 'string' && obj.url ? { url: obj.url } : {}),
+    ...(typeof obj.backend === 'string' && obj.backend ? { backend: obj.backend } : {}),
+    ...(typeof obj.error_code === 'string' && obj.error_code ? { error_code: obj.error_code } : {}),
+    ...(typeof obj.guidance === 'string' && obj.guidance ? { guidance: obj.guidance } : {}),
+  }
+}
+
+export function parseLocalShareMountsResult(raw: unknown): LocalShareMountEntry[] | undefined {
+  let list: unknown
+  if (Array.isArray(raw)) {
+    list = raw
+  } else {
+    const obj = unwrapShareObject(raw)
+    if (!obj || !Array.isArray(obj.mounts)) return undefined
+    list = obj.mounts
+  }
+  const entries: LocalShareMountEntry[] = []
+  for (const item of list as unknown[]) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const rec = item as Record<string, unknown>
+    if (typeof rec.vip !== 'string' || !rec.vip.trim()) continue
+    if (typeof rec.path !== 'string' || !rec.path.trim()) continue
+    entries.push({
+      vip: rec.vip,
+      share_name: typeof rec.share_name === 'string' && rec.share_name.trim() ? rec.share_name : 'MyNetShare',
+      path: rec.path,
+      ...(typeof rec.backend === 'string' && rec.backend ? { backend: rec.backend } : {}),
+    })
+  }
+  return entries
+}
+
+export function parseLocalShareUnmountResult(raw: unknown): LocalShareUnmountResult | undefined {
+  const obj = unwrapShareObject(raw)
+  if (!obj || typeof obj.unmounted !== 'boolean') return undefined
+  return {
+    unmounted: obj.unmounted,
+    ...(typeof obj.path === 'string' && obj.path ? { path: obj.path } : {}),
+    ...(typeof obj.vip === 'string' && obj.vip ? { vip: obj.vip } : {}),
+    ...(typeof obj.share_name === 'string' && obj.share_name ? { share_name: obj.share_name } : {}),
     ...(typeof obj.error_code === 'string' && obj.error_code ? { error_code: obj.error_code } : {}),
     ...(typeof obj.guidance === 'string' && obj.guidance ? { guidance: obj.guidance } : {}),
   }
@@ -352,10 +410,32 @@ export const peerSessionService = {
     username?: string
     password?: string
   }): Promise<LocalShareMountResult> {
-    const res = await localHttp.post('/share/mount', payload, { timeout: 60000 })
+    const res = await localHttp.post('/share/mount', payload, { timeout: 120000 })
     const parsed = parseLocalShareMountResult(shareResponseData(res.data))
     if (!parsed) {
       throw new Error('挂载共享目录返回格式异常')
+    }
+    return parsed
+  },
+
+  async listMountedPeerShares(): Promise<LocalShareMountEntry[]> {
+    const res = await localHttp.get('/share/mounts')
+    const parsed = parseLocalShareMountsResult(shareResponseData(res.data))
+    if (!parsed) {
+      throw new Error('获取已挂载共享列表返回格式异常')
+    }
+    return parsed
+  },
+
+  async unmountPeerShare(payload: {
+    vip?: string
+    share_name?: string
+    path?: string
+  }): Promise<LocalShareUnmountResult> {
+    const res = await localHttp.post('/share/unmount', payload, { timeout: 30000 })
+    const parsed = parseLocalShareUnmountResult(shareResponseData(res.data))
+    if (!parsed) {
+      throw new Error('推出共享目录返回格式异常')
     }
     return parsed
   },

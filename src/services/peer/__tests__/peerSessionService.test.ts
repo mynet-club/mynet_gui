@@ -6,6 +6,8 @@ import {
   parseLocalShareConfig,
   parseLocalShareOpenResult,
   parseLocalShareMountResult,
+  parseLocalShareMountsResult,
+  parseLocalShareUnmountResult,
   parseShareErrorPayload,
 } from '../peerSessionService'
 
@@ -202,6 +204,63 @@ it('preserves the share policy and verified mount directory', () => {
   expect(parseLocalShareConfig(cfg)?.writable).toBe(false)
   expect(parseLocalShareConfig({ ...cfg, writable: true, allowed_ips: ['10.0.0.2'] }))
     .toMatchObject({ writable: true, allowed_ips: ['10.0.0.2'] })
-  const mount = { mounted: true, path: '/Documents/MyNet/10.0.0.2' }
+  const mount = { mounted: true, path: '/Documents/MyNet/10.0.0.2/MyNetShare', backend: 'netfs_smb' }
   expect(parseLocalShareMountResult(mount)).toEqual(mount)
+  expect(parseLocalShareMountsResult({ mounts: [{ vip: '10.0.0.2', share_name: 'MyNetShare', path: '/Documents/MyNet/10.0.0.2/MyNetShare', backend: 'netfs_smb' }] }))
+    .toEqual([{ vip: '10.0.0.2', share_name: 'MyNetShare', path: '/Documents/MyNet/10.0.0.2/MyNetShare', backend: 'netfs_smb' }])
+  expect(parseLocalShareUnmountResult({ unmounted: true, vip: '10.0.0.2', share_name: 'MyNetShare', path: '/Documents/MyNet/10.0.0.2/MyNetShare' }))
+    .toEqual({ unmounted: true, vip: '10.0.0.2', share_name: 'MyNetShare', path: '/Documents/MyNet/10.0.0.2/MyNetShare' })
+})
+
+it('calls mount/mounts/unmount endpoints with expected timeouts and parses backend', async () => {
+  const original = localHttp.defaults.adapter
+  const seen: Array<{ url: string | undefined; timeout: number | undefined }> = []
+  localHttp.defaults.adapter = async config => {
+    seen.push({ url: config.url, timeout: config.timeout })
+    if (config.url === '/share/mount') {
+      return {
+        config,
+        data: { success: true, data: { mounted: true, vip: '10.244.0.10', share_name: 'Docs', path: '/Documents/MyNet/10.244.0.10/Docs', backend: 'windows_smb' } },
+        headers: {},
+        status: 200,
+        statusText: 'OK',
+      }
+    }
+    if (config.url === '/share/mounts') {
+      return {
+        config,
+        data: { success: true, data: { mounts: [{ vip: '10.244.0.10', share_name: 'Docs', path: '/Documents/MyNet/10.244.0.10/Docs', backend: 'windows_smb' }] } },
+        headers: {},
+        status: 200,
+        statusText: 'OK',
+      }
+    }
+    if (config.url === '/share/unmount') {
+      return {
+        config,
+        data: { success: true, data: { unmounted: true, vip: '10.244.0.10', share_name: 'Docs', path: '/Documents/MyNet/10.244.0.10/Docs' } },
+        headers: {},
+        status: 200,
+        statusText: 'OK',
+      }
+    }
+    throw new Error(`unexpected url ${config.url}`)
+  }
+  try {
+    const m = await peerSessionService.mountPeerShare({ vip: '10.244.0.10', share_name: 'Docs' })
+    expect(m.backend).toBe('windows_smb')
+    const list = await peerSessionService.listMountedPeerShares()
+    expect(list).toHaveLength(1)
+    expect(list[0]?.share_name).toBe('Docs')
+    const u = await peerSessionService.unmountPeerShare({ vip: '10.244.0.10', share_name: 'Docs' })
+    expect(u.unmounted).toBe(true)
+    expect(seen).toEqual([
+      { url: '/share/mount', timeout: 120000 },
+      { url: '/share/mounts', timeout: localHttp.defaults.timeout },
+      { url: '/share/unmount', timeout: 30000 },
+    ])
+  } finally {
+    if (original === undefined) delete localHttp.defaults.adapter
+    else localHttp.defaults.adapter = original
+  }
 })

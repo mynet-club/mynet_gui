@@ -617,6 +617,7 @@
                           <span class="ex-tag" :class="{ accent: peer.isFriend }">
                             {{ peer.isFriend ? (peer.ownerName || '好友') : `我的 · ${peer.name}` }}
                           </span>
+                          <span v-if="findMountedShare(peer)" class="ex-tag green">已挂载</span>
                         </div>
                         <div class="ex-row-sub">
                           <span
@@ -646,7 +647,16 @@
                           :disabled="!canAttemptPeerNetwork(peer) || openingSharePeerId === peer.id"
                           @click="openPeerShareForDevice(peer)"
                         >
-                          {{ openingSharePeerId === peer.id ? '挂载中…' : '挂载并打开' }}
+                          {{ openingSharePeerId === peer.id ? '挂载中…' : findMountedShare(peer) ? '打开' : '挂载并打开' }}
+                        </button>
+                        <button
+                          v-if="findMountedShare(peer)"
+                          type="button"
+                          class="ex-btn ghost ex-sm"
+                          :disabled="unmountingShareKey === shareMountKey(peer.vip, findMountedShare(peer)?.share_name || peer.shareName)"
+                          @click="unmountPeerShareForDevice(peer)"
+                        >
+                          {{ unmountingShareKey === shareMountKey(peer.vip, findMountedShare(peer)?.share_name || peer.shareName) ? '推出中…' : '推出' }}
                         </button>
                       </div>
                       <NodeIndicators v-if="isLocalMode() && !peer.isLocal" :key="liteKey(peer.id)"
@@ -691,6 +701,7 @@
                     <div class="ex-row-main">
                       <div class="ex-row-title">
                         <span>{{ selectedConfig.shareName || `${selectedConfig.name} 的共享目录` }}</span>
+                        <span v-if="findMountedShare(selectedConfig)" class="ex-tag green">已挂载</span>
                       </div>
                       <div class="ex-row-sub">
                         <span class="ex-mono">{{ shareAddress }}</span>
@@ -703,7 +714,16 @@
                         :disabled="!canAttemptPeerNetwork(selectedConfig) || openingShare"
                         @click="openPeerShareForDevice(selectedConfig)"
                       >
-                        {{ openingShare ? '挂载中…' : '挂载并打开' }}
+                        {{ openingShare ? '挂载中…' : findMountedShare(selectedConfig) ? '打开' : '挂载并打开' }}
+                      </button>
+                      <button
+                        v-if="findMountedShare(selectedConfig)"
+                        type="button"
+                        class="ex-btn ghost ex-sm"
+                        :disabled="unmountingShareKey === shareMountKey(selectedConfig.vip, findMountedShare(selectedConfig)?.share_name || selectedConfig.shareName)"
+                        @click="unmountPeerShareForDevice(selectedConfig)"
+                      >
+                        {{ unmountingShareKey === shareMountKey(selectedConfig.vip, findMountedShare(selectedConfig)?.share_name || selectedConfig.shareName) ? '推出中…' : '推出' }}
                       </button>
                     </div>
                   </div>
@@ -781,7 +801,16 @@
                       @click="openPeerShareForDevice(fr)"
                     >
                       <ExtremeIcon name="folder" :size="15" />
-                      <span class="only-wide">{{ openingSharePeerId === fr.id ? '挂载中…' : '打开共享' }}</span>
+                      <span class="only-wide">{{ openingSharePeerId === fr.id ? '挂载中…' : findMountedShare(fr) ? '打开' : '打开共享' }}</span>
+                    </button>
+                    <button
+                      v-if="fr.shareRunning && findMountedShare(fr)"
+                      type="button"
+                      class="ex-btn ghost ex-sm"
+                      :disabled="unmountingShareKey === shareMountKey(fr.vip, findMountedShare(fr)?.share_name || fr.shareName)"
+                      @click="unmountPeerShareForDevice(fr)"
+                    >
+                      {{ unmountingShareKey === shareMountKey(fr.vip, findMountedShare(fr)?.share_name || fr.shareName) ? '推出中…' : '推出' }}
                     </button>
                     <button
                       v-if="fr.routeId"
@@ -1664,6 +1693,55 @@
       </div>
     </div>
 
+    <!-- ==================== 弹层 9b：共享目录 SMB 凭据输入 ==================== -->
+    <div v-if="shareCredModal" class="ex-overlay" role="dialog" aria-modal="true" aria-label="输入共享凭据">
+      <div class="ex-scrim" @click="closeShareCredModal" />
+      <div class="ex-dialog ex-sm">
+        <div class="ex-grabber" />
+        <div class="ex-dlg-head">
+          <div class="ex-dlg-head-text">
+            <div class="ex-dlg-title">输入共享凭据</div>
+            <div class="ex-dlg-sub">{{ shareCredModal.target.name }} · {{ shareCredModal.vip }}/{{ shareCredModal.shareName }}</div>
+          </div>
+          <button type="button" class="ex-btn icon ex-sm" aria-label="关闭" :disabled="submittingShareCreds" @click="closeShareCredModal">
+            <ExtremeIcon name="x" :size="15" :stroke-width="2.4" />
+          </button>
+        </div>
+        <div class="ex-dlg-body">
+          <div v-if="shareCredModal.message" class="ex-empty-sub" style="margin-bottom: 12px;">{{ shareCredModal.message }}</div>
+          <div class="ex-field">
+            <label>系统用户名</label>
+            <input
+              v-model="shareCredUsername"
+              class="ex-input"
+              type="text"
+              autocomplete="username"
+              placeholder="目标设备的登录用户名"
+              :disabled="submittingShareCreds"
+            />
+          </div>
+          <div class="ex-field">
+            <label>密码</label>
+            <input
+              v-model="shareCredPassword"
+              class="ex-input"
+              type="password"
+              autocomplete="current-password"
+              placeholder="目标设备的登录密码"
+              :disabled="submittingShareCreds"
+              @keyup.enter="submitShareCredentials"
+            />
+          </div>
+        </div>
+        <div class="ex-dlg-foot">
+          <button class="ex-btn ghost" type="button" :disabled="submittingShareCreds" @click="closeShareCredModal">取消</button>
+          <button class="ex-btn primary" type="button" :disabled="submittingShareCreds" @click="submitShareCredentials">
+            {{ submittingShareCreds ? '挂载中…' : '连接并挂载' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- ==================== 弹层 10：手机端配置选择器 ==================== -->
     <div v-if="showConfigPicker" class="ex-overlay" role="dialog" aria-modal="true" aria-label="我的配置">
       <div class="ex-scrim" @click="showConfigPicker = false" />
@@ -1847,6 +1925,7 @@ import {
   peerSessionService,
   type AvailablePeerShare,
   type LocalShareConfig,
+  type LocalShareMountEntry,
   type RemoteDesktopSession,
 } from '../../services/peer/peerSessionService'
 import { localApi, localGatewayApi, localHttp } from '../../services/local/localApi'
@@ -1951,6 +2030,12 @@ const savingShareConfig = ref(false)
 const togglingShare = ref(false)
 const openingShare = ref(false)
 const openingSharePeerId = ref('')
+const mountedShares = ref<LocalShareMountEntry[]>([])
+const unmountingShareKey = ref('')
+const shareCredModal = ref<{ target: ExtremeDevice; vip: string; shareName: string; message: string } | null>(null)
+const shareCredUsername = ref('')
+const shareCredPassword = ref('')
+const submittingShareCreds = ref(false)
 
 // 远程桌面状态
 const requestingRemote = ref(false)
@@ -2600,6 +2685,16 @@ async function loadDetails(force: boolean) {
     shareConfig.value = shareRes.value
     sharePathInput.value = shareRes.value.path || DEFAULT_SHARE_PATH
   }
+  refreshMountedShares().catch(() => undefined)
+}
+
+async function refreshMountedShares() {
+  if (!isLocalMode()) return
+  try {
+    mountedShares.value = await peerSessionService.listMountedPeerShares()
+  } catch {
+    /* 兼容旧版 mynetd（尚未提供 /share/mounts） */
+  }
 }
 
 async function refreshAvailablePeerShares() {
@@ -2623,6 +2718,7 @@ function switchShareTab(tab: 'mine' | 'sharedWithMe') {
   shareTab.value = tab
   if (tab === 'sharedWithMe') {
     refreshAvailablePeerShares().catch(() => undefined)
+    refreshMountedShares().catch(() => undefined)
   }
 }
 
@@ -3499,14 +3595,83 @@ async function applyShareSelection() {
   }
 }
 
-async function openPeerShareForDevice(target: ExtremeDevice) {
+function shareMountKey(vip?: string, shareName?: string): string {
+  return `${(vip || '').trim()}/${(shareName || 'MyNetShare').trim().toLowerCase()}`
+}
+
+function findMountedShare(dev?: ExtremeDevice | null): LocalShareMountEntry | undefined {
+  if (!dev?.vip) return undefined
+  const vip = dev.vip.trim()
+  const targetShare = (dev.shareName || 'MyNetShare').trim().toLowerCase()
+  return mountedShares.value.find(
+    m => m.vip.trim() === vip && (m.share_name || 'MyNetShare').trim().toLowerCase() === targetShare,
+  ) || mountedShares.value.find(m => m.vip.trim() === vip)
+}
+
+function closeShareCredModal() {
+  if (submittingShareCreds.value) return
+  shareCredModal.value = null
+  shareCredPassword.value = ''
+}
+
+async function submitShareCredentials() {
+  const modal = shareCredModal.value
+  if (!modal || submittingShareCreds.value) return
+  const username = shareCredUsername.value.trim()
+  const password = shareCredPassword.value
+  if (!username) {
+    notify('请输入目标设备的系统用户名', 'info')
+    return
+  }
+  submittingShareCreds.value = true
+  try {
+    const ok = await openPeerShareForDevice(modal.target, { username, password })
+    if (ok) {
+      shareCredModal.value = null
+      shareCredPassword.value = ''
+    }
+  } finally {
+    submittingShareCreds.value = false
+  }
+}
+
+async function unmountPeerShareForDevice(target: ExtremeDevice) {
   if (!target.vip) return
+  const mounted = findMountedShare(target)
+  const key = shareMountKey(target.vip, mounted?.share_name || target.shareName)
+  unmountingShareKey.value = key
+  try {
+    const res = await peerSessionService.unmountPeerShare({
+      vip: target.vip,
+      share_name: mounted?.share_name || target.shareName || 'MyNetShare',
+      ...(mounted?.path ? { path: mounted.path } : {}),
+    })
+    if (res.unmounted) {
+      notify(res.guidance || '已推出共享目录', 'positive')
+    } else {
+      notify(res.guidance || '推出共享目录未完成，请稍后重试', 'negative')
+    }
+    await refreshMountedShares()
+  } catch (err) {
+    const errInfo = parseShareErrorPayload(err)
+    notify(errInfo.message || '推出共享目录失败', 'negative')
+  } finally {
+    if (unmountingShareKey.value === key) unmountingShareKey.value = ''
+  }
+}
+
+async function openPeerShareForDevice(
+  target: ExtremeDevice,
+  creds?: { username: string; password: string },
+): Promise<boolean> {
+  if (!target.vip) return false
   openingSharePeerId.value = target.id
   if (selectedConfig.value?.id === target.id) openingShare.value = true
+  let vip = target.vip
+  let shareName = target.shareName || 'MyNetShare'
   try {
-    let vip = target.vip
-    let shareName = target.shareName || 'MyNetShare'
-    let username = 'mynetshare'
+    let username = creds?.username?.trim() || ''
+    const password = creds?.password ?? ''
 
     if (!cloudAuthMissing.value && localDevice.value?.id && target.id !== localDevice.value.id) {
       const session = await peerSessionService.openShare({
@@ -3516,22 +3681,41 @@ async function openPeerShareForDevice(target: ExtremeDevice) {
       })
       vip = session.vip || vip
       shareName = session.share_name || shareName
-      username = session.username || username
+      if (!username && session.username && session.username !== 'mynetshare') {
+        username = session.username
+      }
     }
 
     const mountRes = await peerSessionService.mountPeerShare({
       vip,
       share_name: shareName,
-      username,
+      ...(username ? { username } : {}),
+      ...(password ? { password } : {}),
     })
     if (mountRes.mounted && mountRes.path) {
       notify(mountRes.guidance || `已挂载到 ${mountRes.path}`, 'positive')
-    } else {
-      notify(mountRes.guidance || '未确认挂载位置，请检查本机服务版本', 'negative')
+      refreshMountedShares().catch(() => undefined)
+      return true
     }
+    notify(mountRes.guidance || '未确认挂载位置，请检查本机服务版本', 'negative')
+    return false
   } catch (err) {
     const errInfo = parseShareErrorPayload(err)
+    if (errInfo.error_code === 'SHARE_AUTH_REQUIRED' || errInfo.error_code === 'SHARE_AUTH_DENIED') {
+      shareCredPassword.value = ''
+      shareCredModal.value = {
+        target,
+        vip,
+        shareName,
+        message: errInfo.message || '请输入目标设备的系统账号密码以挂载共享目录',
+      }
+      return false
+    }
+    if (errInfo.error_code === 'SHARE_SESSION_CONFLICT') {
+      refreshMountedShares().catch(() => undefined)
+    }
     notify(errInfo.message || '挂载失败，请检查共享权限和系统 SMB 凭据', 'negative')
+    return false
   } finally {
     if (openingSharePeerId.value === target.id) openingSharePeerId.value = ''
     openingShare.value = false
@@ -3829,6 +4013,7 @@ async function probeMcp() {
 // ======================== 键盘 ESC 关闭弹层 ========================
 function onKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
+  if (shareCredModal.value) { closeShareCredModal(); return }
   if (sharePicker.value) { closeSharePicker(); return }
   if (showAccountMenu.value) { showAccountMenu.value = false; return }
   if (dangerDialog.value && !dangerBusy.value) { dangerDialog.value = null; return }
