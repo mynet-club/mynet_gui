@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { LocalApiError } from '../../services/local/localApi'
-import { isNodeStatusOnline, resolveOnboardingState } from '../onboardingState'
+import { resolveOnboardingState } from '../onboardingState'
 
 describe('resolveOnboardingState', () => {
   it('shows onboarding for returning user on new machine even when cloud has remote devices', () => {
@@ -115,17 +115,5 @@ describe('resolveOnboardingState', () => {
     })
     expect(res.phase).toBe('needs_device_setup')
     expect(res.needsOnboarding).toBe(true)
-  })
-
-  it('requires the running deployment target and rejects stale status', () => {
-    const running = { state: 'RUNNING', node_id: '2' }
-    expect(isNodeStatusOnline(running, '2')).toBe(true)
-    expect(isNodeStatusOnline(running, '1')).toBe(false)
-    expect(isNodeStatusOnline({ state: 'RUNNING' }, '2')).toBe(false)
-    expect(isNodeStatusOnline({ ...running, active_node_id: '1' }, '2')).toBe(false)
-    expect(isNodeStatusOnline({ ...running, online: false }, '2')).toBe(false)
-    expect(isNodeStatusOnline({ node_id: 2, online: true }, '2')).toBe(true)
-    expect(isNodeStatusOnline({ ...running, state: 'STOPPED', online: true }, '2')).toBe(false)
-    expect(isNodeStatusOnline(null, '2')).toBe(false)
   })
 })

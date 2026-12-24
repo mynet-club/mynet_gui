@@ -7,12 +7,12 @@ vi.mock('../localApi', () => ({ localHttp: api, readLocalTenantId: api.tenant })
 describe('设备部署', () => {
   beforeEach(() => { vi.resetAllMocks() })
   it('使用绑定结果的网络区，connect 负责准备密钥，验证目标在线才算完成', async () => {
-    api.post.mockResolvedValueOnce({ data: { success: true, data: { tenant_id: '123', node: { node_id: 45 } } } })
-      .mockResolvedValue({ data: { success: true } })
-    api.get.mockResolvedValue({ data: { data: { state: 'RUNNING', node_id: '45' } } })
+    api.post.mockResolvedValue({ data: { success: true } })
+    api.get.mockResolvedValue({ data: { target_running: true } })
     expect(await bindAndConnect('45', () => false)).toBe(true)
-    expect(api.post.mock.calls.map(c => c[0])).toEqual(['/wizard/bind-machine', '/config/active', '/config/connect'])
-    expect(api.post.mock.calls[1]?.[1]).toEqual({ tenant: '123', node: '45', setup_only: true })
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(api.post).toHaveBeenCalledWith('/wizard/bind-connect', { node_id: '45' }, { timeout: 300000 })
+    expect(api.get).toHaveBeenCalledWith('/node-status', { params: { expected_node_id: '45' }, timeout: 8000 })
     expect(api.tenant).not.toHaveBeenCalled()
   })
   it('绑定冲突或返回其他设备时不继续激活', async () => {

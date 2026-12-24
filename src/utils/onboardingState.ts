@@ -1,4 +1,4 @@
-import type { ExperienceStatePayload, LocalNodeStatus } from '../types/local'
+import type { ExperienceStatePayload } from '../types/local'
 import type { LocalApiError } from '../services/local/localApi'
 
 /**
@@ -139,14 +139,4 @@ export function resolveOnboardingState(input: OnboardingStateInput): OnboardingR
     needsLogin: false,
     daemonUnavailable: false
   }
-}
-
-export function isNodeStatusOnline(status: LocalNodeStatus | Record<string, unknown> | null | undefined, expectedNodeId: string): boolean {
-  if (!status || typeof status !== 'object') return false
-  const rec = status as Record<string, unknown>
-  const state = String(rec.state ?? '').toUpperCase()
-  if (!expectedNodeId || String(rec.node_id ?? '') !== expectedNodeId) return false
-  if (rec.active_node_id && String(rec.active_node_id) !== expectedNodeId) return false
-  if (rec.online === false) return false
-  return state === 'RUNNING' || (!state && rec.online === true)
 }

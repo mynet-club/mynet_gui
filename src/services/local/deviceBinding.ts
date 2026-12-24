@@ -1,5 +1,4 @@
 import { localHttp, readLocalTenantId } from './localApi'
-import { isNodeStatusOnline } from '../../utils/onboardingState'
 
 export async function bindDevice(nodeId: string, separateFrom?: string) {
   const { data } = await localHttp.post('/wizard/bind-machine', {
@@ -21,18 +20,15 @@ export async function activateDevice(node: string, tenantOverride?: string) {
 
 export async function checkDeviceOnline(id: string) {
   try {
-    const { data } = await localHttp.get('/node-status', { timeout: 8000 })
-    return isNodeStatusOnline(data?.data ?? data, id)
+    const { data } = await localHttp.get('/node-status', { params: { expected_node_id: id }, timeout: 8000 })
+    return data?.target_running === true
   } catch {
     return false
   }
 }
 
 export async function bindAndConnect(id: string, cancelled: () => boolean) {
-  const tenant = await bindDevice(id)
-  await activateDevice(id, tenant)
-  // connect performs keys ensure/sync before starting the service.
-  const { data } = await localHttp.post('/config/connect', {}, { timeout: 180000 })
+  const { data } = await localHttp.post('/wizard/bind-connect', { node_id: id }, { timeout: 300000 })
   if (data?.success !== true) throw new Error(data?.message || '启动连接失败')
   for (let attempt = 0; attempt < 10 && !cancelled(); attempt++) {
     if (await checkDeviceOnline(id)) return true
