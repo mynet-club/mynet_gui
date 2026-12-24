@@ -144,6 +144,11 @@ export const useExperienceStore = defineStore('experience', () => {
     return localApi.getExperienceState()
   }, value => {
     experience.value = value
+    const info = value.wizard?.identity
+    if (info) {
+      const { node_id, node_name, tenant_name, user_email, driver } = info
+      identity.prime({ node_id, node_name, tenant_name, user_email, driver })
+    }
     // /experience/state 内含同一次 node-status --json 输出，首屏与操作后无需再执行一次。
     if (value.node?.state && value.node.state !== 'UNAVAILABLE') node.prime({ value: value.node, aggregate: value }, stateStarted)
     else {
@@ -179,7 +184,17 @@ export const useExperienceStore = defineStore('experience', () => {
 
   async function refreshAll(force = true) {
     if (force) invalidateSettings()
-    await Promise.all([refreshExperience(force), caps.read(force), accel.read(force), identity.read(force), names.read()])
+    const session = sessionEpoch
+    // /peers/names may refill an expired cache from the cloud.
+    void names.read()
+    await Promise.all([refreshExperience(force), caps.read(force), accel.read(force)])
+    if (session === sessionEpoch && !experience.value?.wizard?.identity) await identity.read(force)
+  }
+
+  function refreshRuntime() {
+    node.invalidate()
+    invalidateSettings()
+    return Promise.all([refreshExperience(), refreshAcceleration()])
   }
 
   function resetSession() {
@@ -220,7 +235,7 @@ export const useExperienceStore = defineStore('experience', () => {
 
   return {
     readSetting, invalidateSettings, identityInfo, nodeNames, refreshNames, syncNames,
-    nodeStatus, nodeReady, nodeError, nodeStale, identityName, refreshNode, resetSession,
+    nodeStatus, nodeReady, nodeError, nodeStale, identityName, refreshNode, refreshRuntime, resetSession,
     loading,
     applying,
     error,

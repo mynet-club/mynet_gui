@@ -28,28 +28,50 @@ export default boot(async ({ router }) => {
     throw error
   }
 
-  // 本机模式：会话权威在 mynetd（credential.json），启动时以 /wizard/state 同步，
+  // 本机模式：会话权威在 mynetd（credential.json），启动时以 /experience/state 同步，
   // 浏览器不保留长效 token，避免云端状态与本机状态分裂。
   if (isLocalMode()) {
     try {
       const { localHttp } = await import('../services/local/localApi')
-      const res = await localHttp.get('/wizard/state', { timeout: 5000 })
-      const d = (res.data as {
-        data?: {
-          logged_in?: boolean
-          user_email?: string
-          user_id?: string | number
-          tenant_id?: string | number
-        }
-      })?.data
+      const { useExperienceStore } = await import('../stores/experience')
+      const store = useExperienceStore()
+      await store.refreshExperience(false)
+      const d = store.experience?.wizard ?? (await localHttp.get('/wizard/state', { timeout: 5000 })).data?.data
       authStore.syncFromLocalSession(d || { logged_in: false })
       if (authStore.isAuthenticated) {
-        try {
-          await authStore.restoreCurrentTenant()
-        } catch (tenantError) {
-          debug.warn('🔐 [Boot] Failed to load user tenants in local mode:', tenantError)
+        void authStore.restoreCurrentTenant().catch((err: unknown) => {
+          debug.warn('本机租户资料暂不可用', err)
+        })
+      }
+      let timer: ReturnType<typeof setTimeout>
+      function refresh() {
+        clearTimeout(timer)
+        if (!document.hidden && authStore.isAuthenticated) {
+          timer = setTimeout(() => { void store.refreshRuntime() }, 60)
         }
       }
+      window.addEventListener('focus', refresh)
+      document.addEventListener('visibilitychange', refresh)
+      // Long poll only the in-memory revision. Older daemons retain periodic polling.
+      async function watchRuntime() {
+        let since: number | undefined
+        let reconnecting = false
+        for (;;) {
+          try {
+            const res = await localHttp.get('/runtime/revision', { params: { since }, timeout: 22000 })
+            const revision = res.data?.data
+            if (typeof revision !== 'number') return
+            if (reconnecting || (since !== undefined && since !== revision)) refresh()
+            reconnecting = false
+            since = revision
+          } catch (err: any) {
+            if (err.response?.status === 404) return
+            reconnecting = true
+            await new Promise(resolve => setTimeout(resolve, 3000))
+          }
+        }
+      }
+      void watchRuntime()
     } catch (localErr) {
       debug.warn('🔐 [Boot] Local daemon unavailable during boot, keeping unauthenticated state:', localErr)
       authStore.syncFromLocalSession({ logged_in: false })

@@ -1929,7 +1929,7 @@ import {
 import { localApi, localGatewayApi, localHttp } from '../../services/local/localApi'
 import { tokenManager } from '../../utils/tokenManager'
 import { useAuthStore } from '../../stores/auth'
-import { runtimeInterval } from '../../stores/localRead'
+import { runtimeInterval, metadataInterval, activityInterval, heartbeatInterval } from '../../stores/localRead'
 import { useExperienceStore } from '../../stores/experience'
 import { resolveOnboardingState } from '../../utils/onboardingState'
 import { useAssistantDrawer } from '../../services/ai/assistantSessionController'
@@ -2160,7 +2160,7 @@ const pickerGroups = computed(() => shareGroups([...myConfigs.value, ...friendCo
 const onboardingResolution = computed(() =>
   resolveOnboardingState({
     isLocalMode: isLocalMode(),
-    loading: loading.value,
+    loading: refreshingLocal.value,
     daemonError: experienceStore.error,
     experience: experienceStore.experience,
     authAuthenticated: authStore.isAuthenticated,
@@ -2574,7 +2574,8 @@ async function loadLocalLayer(): Promise<Map<string, ExtremeDevice>> {
     localPlatform = formatPlatform(capRes.value.platform || '')
   }
 
-  tunnel.sync(nodeStatusRes.status === 'fulfilled' ? nodeStatusRes.value : undefined)
+  tunnel.sync(nodeStatusRes.status === 'fulfilled' && !(local && experienceStore.nodeStale)
+    ? nodeStatusRes.value : undefined)
   if (nodeStatusRes.status === 'fulfilled') {
     const ns = nodeStatusRes.value
     localMachineId.value = ns.machine_id || ''
@@ -2665,7 +2666,7 @@ function liteRead<T>(name: string, fetchValue: () => Promise<T>, force: boolean,
 async function loadDetails(force: boolean) {
   const scope = liteKey('details')
   const [utcRes, shareRes] = await Promise.allSettled([
-    liteRead('utc', () => localApi.getUtcStatus(), force, runtimeInterval),
+    liteRead('utc', () => localApi.getUtcStatus(), force, metadataInterval),
     liteRead('share', () => peerSessionService.getLocalShareConfig(), force),
   ])
   detailsLoading.value = false
@@ -2701,7 +2702,7 @@ async function refreshAvailablePeerShares() {
       'shares',
       () => peerSessionService.listAvailablePeerShares(localNodeId.value || undefined),
       true,
-      runtimeInterval,
+      metadataInterval,
     )
   } catch {
     /* 保留当前缓存 */
@@ -2822,15 +2823,15 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
 
   const scope = liteKey('cloud')
   const [nodesRes, routesRes, reqRes, setRes, sharesRes, friendsRes] = await Promise.allSettled([
-    liteRead('nodes', () => nodeService.getNodes({ per_page: 100 }, force), force, 5 * runtimeInterval),
-    liteRead('routes', () => routesService.getOverview(), force, 5 * runtimeInterval),
-    liteRead('requests', () => pairingService.listRequests(), force, runtimeInterval),
+    liteRead('nodes', () => nodeService.getNodes({ per_page: 100 }, force), force, 5 * metadataInterval),
+    liteRead('routes', () => routesService.getOverview(), force, 5 * metadataInterval),
+    liteRead('requests', () => pairingService.listRequests(), force, metadataInterval),
     liteRead('pairing', () => pairingService.getSettings(), force),
     liteRead(
       'shares',
       () => peerSessionService.listAvailablePeerShares(localNodeId.value || undefined),
       force,
-      runtimeInterval,
+      metadataInterval,
     ),
     liteRead('friends', fetchFriends, force),
   ])
@@ -2967,7 +2968,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
 
   const ids = [...ownNodeIds].filter(id => map.has(id))
   if (ids.length) {
-    const platforms = liteRead('platforms-' + ids.join(','), () => nodeService.getBatchNodeDeviceInfo(ids), force, runtimeInterval)
+    const platforms = liteRead('platforms-' + ids.join(','), () => nodeService.getBatchNodeDeviceInfo(ids), force, metadataInterval)
     // Update the in-flight map before display, or its reactive rows if the list is already visible.
     platforms.then(res => {
       if (disposed || scope !== liteKey('cloud') || toRaw(devicePresenceMap.value) !== nextPresence) return
@@ -2998,6 +2999,25 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
   }
 }
 
+watch(() => experienceStore.acceleration, acc => {
+  if (!isLocalMode() || !acc) return
+  selectedExitPeer.value = acc.exit_peer || ''
+  selectedExitLabel.value = acc.exit_label || ''
+})
+
+watch(() => [experienceStore.nodeStatus, experienceStore.nodeStale] as const, ([status, stale]) => {
+  if (!isLocalMode() || disposed) return
+  const ns = stale ? undefined : status
+  tunnel.sync(ns)
+  if (connectionStore.applyLocalNodeStatus(connectionStore.nextRequestSeq(), ns ?? null)) {
+    connectionVersion.value++
+  }
+  const local = localDevice.value
+  if (local && ns && (!ns.node_id || String(ns.node_id) === local.id)) {
+    local.online = ns.state === 'RUNNING' || ns.tun_up === true || ns.process_up === true
+  }
+})
+
 function displayDevices(map: Map<string, ExtremeDevice>) {
   const list = Array.from(map.values())
   devices.value = list
@@ -3013,6 +3033,10 @@ function refreshCloudChanges(...keys: string[]) {
   for (const name of keys) experienceStore.invalidateSettings(liteKey(name))
   return refreshAll(false, true)
 }
+
+watch(() => authStore.currentTenant?.tenant_id, () => {
+  if (!disposed && isLocalMode()) void refreshAll(false, true)
+})
 
 let pendingCloud = false
 let pendingRefresh = false
@@ -3043,9 +3067,26 @@ async function refreshAll(force = true, cloudChange = false) {
     const map = await loadLocalLayer()
     if (disposed) return
     refreshingLocal.value = false
-    // 本机对端尚未核对归属。首屏保留框架，后续刷新保留上次列表。
+    // 归属尚未核对的对端不能提前展示。
+    if (!hasProbed.value && isLocalMode()) {
+      const own = new Map([...map].filter(([, device]) => device.isLocal))
+      if (own.size && !experienceStore.nodeStale) {
+        displayDevices(own)
+        hasProbed.value = true
+      }
+    }
+    const tenant = authStore.currentTenant?.tenant_id
+    const owner = authStore.user?.user_id || authStore.user?.email
     await Promise.all([loadDetails(force), mergeCloudLayer(map, force)])
-    if (!disposed) displayDevices(map)
+    if (!disposed && tenant === authStore.currentTenant?.tenant_id &&
+        owner === (authStore.user?.user_id || authStore.user?.email)) {
+      const own = map.get(localNodeId.value)
+      const ns = experienceStore.nodeStatus
+      if (own?.isLocal && isLocalMode() && !experienceStore.nodeStale && String(ns.node_id || own.id) === own.id) {
+        own.online = ns.state === 'RUNNING' || ns.tun_up === true || ns.process_up === true
+      }
+      displayDevices(map)
+    }
   } finally {
     refreshingLocal.value = false
     detailsLoading.value = false
@@ -4003,29 +4044,10 @@ onMounted(() => {
   refreshAll(false)
   if (isLocalMode()) {
     document.addEventListener('visibilitychange', resetActivity)
-    activityTimer = setInterval(sampleActivity, 2000)
-    heartbeatTimer = setInterval(refreshHeartbeats, 30000)
+    activityTimer = setInterval(sampleActivity, activityInterval)
+    heartbeatTimer = setInterval(refreshHeartbeats, heartbeatInterval)
     tunnelTimer = setInterval(() => {
-      if (loading.value || document.hidden) return
-      const seq = connectionStore.nextRequestSeq()
-      if (selectedConfig.value?.isLocal) {
-        tunnel.poll(ns => {
-          if (connectionStore.applyLocalNodeStatus(seq, ns ?? null)) {
-            connectionVersion.value += 1
-          }
-        })
-      } else {
-        experienceStore.refreshNode(false).then(() => {
-          const ns = experienceStore.nodeStale ? null : experienceStore.nodeStatus
-          if (connectionStore.applyLocalNodeStatus(seq, ns)) {
-            connectionVersion.value += 1
-          }
-        }).catch(() => {
-          if (connectionStore.markLocalApiFailure(seq)) {
-            connectionVersion.value += 1
-          }
-        })
-      }
+      if (!document.hidden && !busy.value && !refreshingLocal.value) void experienceStore.refreshNode(false)
     }, runtimeInterval)
   }
   probeMcp()

@@ -1,5 +1,8 @@
 // 静态资料只在失效或显式刷新后重新读取。动态数据按请求开始时间限频，失败也不连续重试。
-export const runtimeInterval = 60_000
+export const runtimeInterval = 5_000
+export const metadataInterval = 60_000
+export const heartbeatInterval = 30_000
+export const activityInterval = 2_000
 
 export function localRead<T>(
   fetchValue: () => Promise<T>, publish: (value: T) => void,
@@ -17,7 +20,7 @@ export function localRead<T>(
   function read(force = false) {
     if (!force && pending) return pending
     if (!force && Date.now() < expires) return Promise.resolve()
-    expires = Date.now() + runtimeInterval
+    expires = Date.now() + (ttl === Infinity ? metadataInterval : ttl)
     const task = Promise.resolve().then(fetchValue).then(value => {
       if (pending !== task) return
       publish(value)

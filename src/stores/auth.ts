@@ -357,7 +357,11 @@ export const useAuthStore = defineStore('auth', () => {
   }
   
   const loadUserTenants = async () => {
-    availableTenants.value = await tenantService.getUserTenants()
+    const owner = user.value?.user_id || user.value?.email
+    const tenants = await tenantService.getUserTenants()
+    if (owner !== (user.value?.user_id || user.value?.email)) return false
+    availableTenants.value = tenants
+    return true
   }
 
   /**
@@ -367,7 +371,7 @@ export const useAuthStore = defineStore('auth', () => {
    */
   const restoreCurrentTenant = async () => {
     if (availableTenants.value.length === 0) {
-      await loadUserTenants()
+      if (!await loadUserTenants()) return null
     }
 
     const savedId = readSavedTenantId()

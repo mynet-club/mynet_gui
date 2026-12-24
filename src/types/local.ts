@@ -43,6 +43,7 @@ export interface ApiStateEnvelope<T> {
 }
 
 export interface WizardState {
+  identity?: Record<string, string>
   logged_in?: boolean
   node_configured?: boolean
   mode?: string

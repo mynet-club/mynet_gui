@@ -25,10 +25,28 @@ describe('本机状态缓存', () => {
   })
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
-  it('首屏复用聚合结果，反复切页与后台检查只按分钟读取运行态', async () => {
+  it('本机首屏不等云端名称，复用身份，操作后同步节点和加速', async () => {
+    const store = useExperienceStore()
+    api.getNodeNames.mockReturnValue(new Promise(() => {}))
+    api.getExperienceState.mockResolvedValue({
+      wizard: { identity: { node_name: 'local' } }, node: { state: 'RUNNING' }
+    })
+    await store.refreshExperience(false)
+    await store.refreshAll(false)
+    expect(store.identityName).toBe('local')
+    expect(api.get).not.toHaveBeenCalled()
+    expect(api.getExperienceState).toHaveBeenCalledTimes(1)
+    api.getExperienceState.mockResolvedValue({ node: { state: 'STOPPED' } })
+    api.getAccelerationStatus.mockResolvedValue({ enabled: false })
+    await store.refreshRuntime()
+    expect(store.nodeStatus.state).toBe('STOPPED')
+    expect(store.acceleration?.enabled).toBe(false)
+  })
+
+  it('首屏复用聚合结果，反复切页与后台检查只按运行周期读取运行态', async () => {
     const store = useExperienceStore()
     await Promise.all([store.refreshAll(false), store.refreshAll(false)])
-    vi.advanceTimersByTime(59_999)
+    vi.advanceTimersByTime(4_999)
     await store.refreshNode(false)
     expect(api.getNodeStatus).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1)
