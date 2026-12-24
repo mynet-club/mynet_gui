@@ -28,18 +28,29 @@ describe.skipIf(!bridge)('P66 GUI to one Laravel pair database', () => {
     delete localHttp.defaults.headers.common.Origin
   })
 
-  it('pairs A-B idempotently, syncs, adds A-C, then revokes both peers in order', async () => {
-    if (!bridge || !/^http:\/\/127\.0\.0\.1:\d+$/.test(bridge)) throw new Error('Expected a loopback bridge')
-    const cookieResponse = await axios.get(bridge + '/', { adapter: 'http', proxy: false, maxRedirects: 0 })
-    const setCookie = cookieResponse.headers['set-cookie']
-    const cookie = Array.isArray(setCookie) ? setCookie[0]?.split(';', 1)[0] : undefined
-    if (!cookie) throw new Error('localapi did not issue a session cookie')
-    localHttp.defaults.baseURL = bridge + '/api/v1'
-    localHttp.defaults.adapter = 'http'
-    localHttp.defaults.proxy = false
-    localHttp.defaults.maxRedirects = 0
-    localHttp.defaults.headers.common.Origin = bridge
-    localHttp.defaults.headers.common.Cookie = cookie
+  const runtime = process.env.MYNET_P66_RUNTIME
+  it.skipIf(!runtime)('holds a self-service pair for managed Relay traffic before revoke', async () => {
+    const fs = await import('node:fs/promises')
+    await attach()
+    const node_id = '3764021915150630'
+    const peer_id = '3764021915150631'
+    const paired = await action({ node_id, operation: 'pair', peer_id })
+    expect(paired.cloud).toBe('paired')
+    expect(paired.applied).toBe(true)
+    const enabled = await action({ node_id, operation: 'enable' })
+    expect(enabled.applied).toBe(true)
+    const deadline = Date.now() + 85_000
+    while (Date.now() < deadline) {
+      try { await fs.access(runtime + '/revoke'); break } catch { await new Promise(resolve => setTimeout(resolve, 100)) }
+    }
+    await fs.access(runtime + '/revoke')
+    const revoked = await action({ node_id, operation: 'revoke', peer_id })
+    expect(revoked.cloud).toBe('revoked')
+    expect(revoked.applied).toBe(true)
+  }, 115_000)
+
+  it.skipIf(!!runtime)('pairs A-B idempotently, syncs, adds A-C, then revokes both peers in order', async () => {
+    await attach()
     const node = '3764021915150630'
     const peerB = '3764021915150631'
     const peerC = '3764021915150632'
@@ -81,3 +92,17 @@ describe.skipIf(!bridge)('P66 GUI to one Laravel pair database', () => {
     expect(revokeC.applied).toBe(true)
   }, 60000)
 })
+
+async function attach() {
+  if (!bridge || !/^http:\/\/127\.0\.0\.1:\d+$/.test(bridge)) throw new Error('Expected a loopback bridge')
+  const cookieResponse = await axios.get(bridge + '/', { adapter: 'http', proxy: false, maxRedirects: 0 })
+  const setCookie = cookieResponse.headers['set-cookie']
+  const cookie = Array.isArray(setCookie) ? setCookie[0]?.split(';', 1)[0] : undefined
+  if (!cookie) throw new Error('localapi did not issue a session cookie')
+  localHttp.defaults.baseURL = bridge + '/api/v1'
+  localHttp.defaults.adapter = 'http'
+  localHttp.defaults.proxy = false
+  localHttp.defaults.maxRedirects = 0
+  localHttp.defaults.headers.common.Origin = bridge
+  localHttp.defaults.headers.common.Cookie = cookie
+}
