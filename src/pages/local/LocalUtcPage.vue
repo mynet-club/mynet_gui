@@ -16,7 +16,7 @@
         <button
           type="button"
           class="ui-btn ui-btn--primary"
-          :disabled="loading || toggling || syncing"
+          :disabled="loading || toggling || syncing || pairBusy !== null"
           @click="onSyncConfig"
         >
           <q-spinner v-if="syncing" size="14px" color="white" />
@@ -42,7 +42,7 @@
     <AppNoticeBanner
       v-else-if="status && !configured"
       tone="info"
-      message="本机未检测到 utcd.conf，点击右上「同步配置」从云端拉取后即可开启 TCP 加速。"
+      message="本机暂无 UTC 配置。开启时会自动同步已批准的配对，也可点击「同步配置」。"
     />
 
     <!-- 第 1 层（形态 A）：顶部通栏状态主控条（零套娃） -->
@@ -86,7 +86,7 @@
             :model-value="status?.enabled ?? false"
             class="ui-accent-toggle"
             dense
-            :disable="loading || toggling || syncing || !configured"
+            :disable="loading || toggling || syncing || pairBusy !== null || !status"
             @update:model-value="onToggle"
           />
         </div>
@@ -94,7 +94,7 @@
     </section>
 
     <!-- 第 1 层（形态 D）：TCP 连接列表卡（微底表头 + 内容严格左对齐 + 仅操作列靠右） -->
-    <section v-if="status && configured" class="ui-card">
+    <section v-if="status" class="ui-card">
       <div class="ui-table-toolbar">
         <div class="utc-search-box">
           <q-icon name="search" size="16px" class="utc-search-ico" />
@@ -130,7 +130,7 @@
           <button
             type="button"
             class="ui-btn ui-btn--ghost ui-btn--sm"
-            :disabled="loading || toggling || syncing"
+            :disabled="loading || toggling || syncing || pairBusy !== null"
             @click="refresh"
           >
             <q-icon name="refresh" size="16px" :class="{ 'spin-anim': loading }" />
@@ -175,7 +175,7 @@
                 v-if="canDisconnect(row.pair)"
                 type="button"
                 class="ui-btn ui-btn--danger-ghost ui-btn--sm"
-                :disabled="pairBusy !== null"
+                :disabled="pairBusy !== null || loading || toggling || syncing"
                 @click="askDisconnect(row)"
               >
                 <q-spinner v-if="pairBusy === row.peerId" size="13px" />
@@ -185,11 +185,11 @@
                 v-else
                 type="button"
                 class="ui-btn ui-btn--outline ui-btn--sm"
-                :disabled="pairBusy !== null || !status?.enabled"
+                :disabled="pairBusy !== null || loading || toggling || syncing"
                 @click="onPairIntent(row.peerId, 'on')"
               >
                 <q-spinner v-if="pairBusy === row.peerId" size="13px" />
-                <span>建立 TCP 连接</span>
+                <span>申请配对</span>
               </button>
             </td>
           </tr>
@@ -202,7 +202,7 @@
       </table>
 
       <div v-if="status && !status.enabled" class="utc-table-foot">
-        总开关关闭时无法建立 TCP；请先打开上方 UTC 开关。TCP 只对显式建立的对端生效，未选择的对端不占用 TCP 带宽。
+        可先申请配对。配对后请确认本机开关和对端状态。
       </div>
     </section>
 
@@ -331,7 +331,7 @@ const disconnectTarget = ref<PeerRow | null>(null)
 const FILTER_OPTIONS = [
   { value: 'all' as const, label: '全部对端' },
   { value: 'active' as const, label: '已连 TCP' },
-  { value: 'udp' as const, label: '原生 UDP / 未选' }
+  { value: 'udp' as const, label: 'TCP 未就绪' }
 ]
 
 const filterLabel = computed(() =>
@@ -376,14 +376,14 @@ const peerRows = computed<PeerRow[]>(() => {
 })
 
 const activeTcpCount = computed(() =>
-  peerRows.value.filter((r) => r.pair && canDisconnect(r.pair)).length
+  peerRows.value.filter((r) => r.pair?.state === 'tcp').length
 )
 
 const filteredPeerRows = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   return peerRows.value.filter((row) => {
-    if (filterState.value === 'active' && !canDisconnect(row.pair)) return false
-    if (filterState.value === 'udp' && canDisconnect(row.pair)) return false
+    if (filterState.value === 'active' && row.pair?.state !== 'tcp') return false
+    if (filterState.value === 'udp' && row.pair?.state === 'tcp') return false
     if (q && !`${row.name} ${row.peerId}`.toLowerCase().includes(q)) return false
     return true
   })
@@ -407,7 +407,7 @@ const statusBadge = computed<{
 const heroTitle = computed(() => {
   if (!configured.value) return 'UTC 加密传输通道未配置'
   if (status.value?.enabled) {
-    return status.value.running ? 'UTC 加密传输通道已开启' : 'UTC 开关已开，等待 utcd 就绪'
+    return status.value.running ? '本机 utcd 运行中' : 'UTC 开关已开，等待 utcd 就绪'
   }
   return 'UTC 加密传输通道已暂停'
 })
@@ -442,7 +442,7 @@ async function refresh() {
   try {
     const [nextStatus, nextPairs] = await Promise.all([
       localApi.getUtcStatus(),
-      localApi.getUtcPairs().catch(() => null),
+      localApi.getUtcPairs(),
     ])
     status.value = nextStatus
     pairs.value = nextPairs?.pairs || []
@@ -513,8 +513,15 @@ async function onToggle(val: boolean | number | null) {
   toggling.value = true
   errorMsg.value = ''
   try {
-    status.value = await localApi.putUtcAcceleration(next)
-    notify(next ? 'UTC 加密通道已开启' : 'UTC 加密通道已关闭')
+    if (next) {
+      const node = currentNodeId()
+      const result = await localApi.utcAction({ operation: 'enable', node_id: node })
+      await refresh()
+      if (node === currentNodeId() && !errorMsg.value) notify(result.message)
+    } else {
+      status.value = await localApi.putUtcAcceleration(false)
+      notify('本机 UTC 开关已关闭')
+    }
   } catch (e) {
     await refresh()
     errorMsg.value = displayError(e)
