@@ -247,8 +247,14 @@ export function parseLocalShareMountsResult(raw: unknown): LocalShareMountEntry[
     list = raw
   } else {
     const obj = unwrapShareObject(raw)
-    if (!obj || !Array.isArray(obj.mounts)) return undefined
-    list = obj.mounts
+    if (!obj) return undefined
+    if (Array.isArray(obj.items)) {
+      list = obj.items
+    } else if (Array.isArray(obj.mounts)) {
+      list = obj.mounts
+    } else {
+      return undefined
+    }
   }
   const entries: LocalShareMountEntry[] = []
   for (const item of list as unknown[]) {

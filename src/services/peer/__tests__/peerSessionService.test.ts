@@ -206,6 +206,8 @@ it('preserves the share policy and verified mount directory', () => {
     .toMatchObject({ writable: true, allowed_ips: ['10.0.0.2'] })
   const mount = { mounted: true, path: '/Documents/MyNet/10.0.0.2/MyNetShare', backend: 'netfs_smb' }
   expect(parseLocalShareMountResult(mount)).toEqual(mount)
+  expect(parseLocalShareMountsResult({ items: [{ vip: '10.0.0.2', share_name: 'MyNetShare', path: '/Documents/MyNet/10.0.0.2/MyNetShare', backend: 'netfs_smb' }] }))
+    .toEqual([{ vip: '10.0.0.2', share_name: 'MyNetShare', path: '/Documents/MyNet/10.0.0.2/MyNetShare', backend: 'netfs_smb' }])
   expect(parseLocalShareMountsResult({ mounts: [{ vip: '10.0.0.2', share_name: 'MyNetShare', path: '/Documents/MyNet/10.0.0.2/MyNetShare', backend: 'netfs_smb' }] }))
     .toEqual([{ vip: '10.0.0.2', share_name: 'MyNetShare', path: '/Documents/MyNet/10.0.0.2/MyNetShare', backend: 'netfs_smb' }])
   expect(parseLocalShareUnmountResult({ unmounted: true, vip: '10.0.0.2', share_name: 'MyNetShare', path: '/Documents/MyNet/10.0.0.2/MyNetShare' }))
@@ -229,7 +231,7 @@ it('calls mount/mounts/unmount endpoints with expected timeouts and parses backe
     if (config.url === '/share/mounts') {
       return {
         config,
-        data: { success: true, data: { mounts: [{ vip: '10.244.0.10', share_name: 'Docs', path: '/Documents/MyNet/10.244.0.10/Docs', backend: 'windows_smb' }] } },
+        data: { success: true, data: { items: [{ vip: '10.244.0.10', share_name: 'Docs', path: '/Documents/MyNet/10.244.0.10/Docs', backend: 'windows_smb' }] } },
         headers: {},
         status: 200,
         statusText: 'OK',
