@@ -19,6 +19,7 @@ export async function activateDevice(node: string, tenantOverride?: string) {
 }
 
 export async function checkDeviceOnline(id: string) {
+  if (!id.trim()) return false
   try {
     const { data } = await localHttp.get('/node-status', { params: { expected_node_id: id }, timeout: 8000 })
     return data?.target_running === true
@@ -27,9 +28,62 @@ export async function checkDeviceOnline(id: string) {
   }
 }
 
+export interface AtomicConnectResponse {
+  success?: boolean
+  stage?: string
+  message?: string
+  steps?: unknown
+  data?: {
+    created?: boolean
+    tenant_id?: string
+    machine_id?: string
+    node?: { node_id?: string | number; node_ip?: string }
+  }
+}
+
+function requireStarted(body?: AtomicConnectResponse): AtomicConnectResponse {
+  if (body?.success !== true || body.stage !== 'started') {
+    throw new Error(body?.message || '本机 Agent 未确认启动，请检查版本和连接状态')
+  }
+  return body
+}
+
+export async function activateAndConnect(tenant: string, node: string, vpnType?: string) {
+  const { data } = await localHttp.post('/config/activate-connect', {
+    tenant, node, connect: true, vpn_type: vpnType
+  }, { timeout: 180000 })
+  return requireStarted(data)
+}
+
+export async function deployAndConnect(
+  nodeId: string,
+  options?: { separateFrom?: string; privateHex?: string }
+): Promise<AtomicConnectResponse> {
+  const { data } = await localHttp.post('/wizard/deploy-connect', {
+    node_id: nodeId,
+    ...(options?.separateFrom ? { separate_from: options.separateFrom } : {}),
+    ...(options?.privateHex ? { private_hex: options.privateHex } : {}),
+  }, { timeout: 300000 })
+  return requireStarted(data)
+}
+
+export async function autoCreateAndConnect(payload: {
+  nodeName: string
+  separateFrom?: string
+  vpnType?: string
+}): Promise<AtomicConnectResponse> {
+  const { data } = await localHttp.post('/wizard/create-connect', {
+    node_name: payload.nodeName,
+    ...(payload.separateFrom ? { separate_from: payload.separateFrom } : {}),
+    vpn_type: payload.vpnType || 'gnb',
+    connect: true,
+  }, { timeout: 300000 })
+  if (data?.success === true && data.data?.created === false) return data
+  return requireStarted(data)
+}
+
 export async function bindAndConnect(id: string, cancelled: () => boolean) {
-  const { data } = await localHttp.post('/wizard/bind-connect', { node_id: id }, { timeout: 300000 })
-  if (data?.success !== true) throw new Error(data?.message || '启动连接失败')
+  await deployAndConnect(id)
   for (let attempt = 0; attempt < 10 && !cancelled(); attempt++) {
     if (await checkDeviceOnline(id)) return true
     if (attempt < 9) await new Promise(resolve => setTimeout(resolve, 1500))

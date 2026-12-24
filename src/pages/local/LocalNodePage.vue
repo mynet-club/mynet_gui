@@ -354,6 +354,7 @@
 </template>
 
 <script setup lang="ts">
+import { activateAndConnect } from '../../services/local/deviceBinding'
 import { notifyError } from 'src/composables/useNotify'
 import { errorMessage as displayError, feedback } from 'src/utils/feedback'
 import { computed, onMounted, reactive, ref } from 'vue'
@@ -705,19 +706,13 @@ async function onConfirmSwitchNode(values: string[]) {
   cmd.busy.value = true
   cmd.message.value = ''
   try {
-    const { localHttp, readLocalTenantId } = await import('../../services/local/localApi')
+    const { readLocalTenantId } = await import('../../services/local/localApi')
     const tenant = (await readLocalTenantId()) || ''
     if (!tenant) {
       throw new Error('未能获取当前网络区（tenant），请先登录账号')
     }
     const picked = cloudNodes.value.find((n) => n.node_id === target)
-    await localHttp.post('/config/active', {
-      tenant,
-      node: target,
-      setup_only: true,
-      vpn_type: picked ? 'gnb' : undefined
-    }, { timeout: 60000 })
-    await localHttp.post('/config/connect', {}, { timeout: 180000 })
+    await activateAndConnect(tenant, target, picked ? 'gnb' : undefined)
     cmd.ok.value = true
     cmd.message.value = `已切换到节点 ${target}`
     showSwitch.value = false

@@ -128,25 +128,25 @@
     <!-- 4. 接入本机 -->
     <MynetConfigCard v-else-if="step === 4" title="接入本机">
       <p class="text-body2">
-        自动准备本机身份、同步公钥、拉取配置并启动网络连接；已有密钥会保留，失败后可安全重试。
+        自动准备本机身份、同步公钥、拉取配置并启动网络连接；已有密钥会保留，失败后请返回上一步核对目标和密钥。
       </p>
       <div v-if="connecting || waitingOnline" class="row items-center q-gutter-sm q-mb-md">
         <q-spinner color="primary" size="20px" />
         <span class="text-body2">
-          {{ waitingOnline ? '连接已启动，正在等待节点实际在线…' : '正在接入本机，请稍候…' }}
+          {{ waitingOnline ? '正在核对目标节点运行状态…' : '正在接入本机，请稍候…' }}
         </span>
       </div>
       <div v-if="connectSteps.length" class="q-mb-md">
         <div v-for="(s, i) in connectSteps" :key="s.id || i" class="row items-center q-mb-xs">
           <q-icon
-            :name="s.state === 'done' ? 'check_circle' : s.state === 'failed' ? 'cancel' : 'hourglass_empty'"
+            :name="s.state === 'done' ? 'check_circle' : s.state === 'failed' ? 'cancel' : s.state === 'skipped' ? 'remove_circle_outline' : 'hourglass_empty'"
             :color="s.state === 'done' ? 'positive' : s.state === 'failed' ? 'negative' : 'grey'"
             class="q-mr-sm"
           />
           <span>{{ s.name }}</span>
           <q-space />
           <span class="text-caption">
-            {{ s.state === 'done' ? '已完成' : s.state === 'failed' ? '未完成' : '进行中' }}
+            {{ s.state === 'done' ? '已完成' : s.state === 'failed' ? '未完成' : s.state === 'skipped' ? '已跳过' : '进行中' }}
           </span>
         </div>
       </div>
@@ -161,14 +161,6 @@
           :loading="waitingOnline"
           :disable="busy"
           @click="checkOnlineNow"
-        />
-        <q-btn
-          :color="onlineTimedOut || connectInProgress ? 'grey-7' : 'primary'"
-          :outline="onlineTimedOut || connectInProgress"
-          :label="connectFailed || onlineTimedOut ? '重试接入' : '接入本机'"
-          :loading="connecting"
-          :disable="waitingOnline"
-          @click="onConnect"
         />
         <q-btn flat label="上一步" :disable="busy || waitingOnline" @click="step = 3" />
       </div>
@@ -348,7 +340,7 @@
 import { AxiosError } from 'axios'
 import { deploymentStatus } from './deploymentStatus'
 import { errorMessage } from '../../utils/feedback'
-import { activateDevice, bindDevice, checkDeviceOnline } from '../../services/local/deviceBinding'
+import { autoCreateAndConnect, checkDeviceOnline, deployAndConnect } from '../../services/local/deviceBinding'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
@@ -656,23 +648,65 @@ async function resolveMachine() {
   }
 }
 
-async function activateAndConnect(nodeId: string, tenantOverride?: string, importedPrivateHex?: string) {
-  await activateDevice(nodeId, tenantOverride || resolvedTenantId.value)
-  if (importedPrivateHex) {
-    await localHttp.post('/config/keys', {
-      private_hex: importedPrivateHex,
-      node_id: nodeId
-    }, { timeout: 30000 })
-  }
-  await refreshSession()
-  expectedNodeId = nodeId
-  step.value = 4
-  await onConnect()
-}
-
 function isDeploymentConflict(error: unknown) {
   const code = (error as { response?: { data?: { error_code?: string } } })?.response?.data?.error_code
   return code === 'NODE_ONLINE_DEPLOYMENT_BLOCKED' || code === 'NODE_ONLINE_MIGRATION_CONFIRM_REQUIRED'
+}
+
+async function handleAtomicConnectOutcome(
+  nodeId: string,
+  body: { success?: boolean; stage?: string; message?: string; steps?: unknown },
+  okMessage?: string
+) {
+  await refreshSession()
+  expectedNodeId = nodeId
+  step.value = 4
+  connectSteps.value = parseConnectSteps(body.steps)
+  connectStage.value = body.stage || ''
+  if (body.success === true && body.stage === 'started') {
+    connectFailed.value = false
+    toast(true, okMessage || body.message || '连接已启动，正在确认实际在线状态…')
+    await pollUntilOnline()
+  } else {
+    connectFailed.value = true
+    toast(false, body.message || '接入尚未完成')
+  }
+}
+
+async function deploymentError(error: unknown, target = '') {
+  const err = error instanceof AxiosError ? error : null
+  const body = (err?.response?.data ?? {}) as {
+    code?: string; need_login?: boolean; stage?: string; message?: string
+    steps?: unknown; data?: { node?: { node_id?: string | number } }
+  }
+  deploymentDialogOpen.value = false
+  deployPrivateHex.value = ''
+  if (err?.response?.status === 401 || body.code === 'need_login' || body.need_login) {
+    logged.value = false
+    authStore.syncFromLocalSession({ logged_in: false })
+    step.value = 2
+    toast(false, '登录已失效，请重新登录')
+    return
+  }
+  expectedNodeId = target || String(body.data?.node?.node_id ?? '')
+  const pending = body.code === 'operation_in_progress' || (err !== null && !err.response)
+  if (pending && expectedNodeId) {
+    connectInProgress.value = true
+    step.value = 4
+    toast(false, '接入结果尚未确认，请检查目标节点状态。')
+    return
+  }
+  if (pending || !target || body.code === 'account_changed') {
+    await resolveMachine()
+  } else if (deployKeyMode.value === 'import') {
+    deploymentDialogOpen.value = true
+  } else if (body.stage) {
+    step.value = 4
+    connectSteps.value = parseConnectSteps(body.steps)
+    connectStage.value = body.stage
+    connectFailed.value = true
+  }
+  toast(false, body.message || errorMessage(error))
 }
 
 async function confirmDeployment() {
@@ -684,15 +718,28 @@ async function confirmDeployment() {
     return
   }
   busy.value = true
+  connecting.value = true
+  connectFailed.value = false
+  connectInProgress.value = false
+  onlineVerified.value = false
+  onlineTimedOut.value = false
+  connectStage.value = ''
+  connectSteps.value = []
   try {
-    const tenant = await bindDevice(target.node_id,
-      matchedNode.value?.online && target.node_id !== matchedNode.value.node_id ? resolvedMachine.value : undefined)
+    const sep = matchedNode.value?.online && target.node_id !== matchedNode.value.node_id ? resolvedMachine.value : undefined
+    const body = await deployAndConnect(target.node_id, {
+      ...(sep ? { separateFrom: sep } : {}),
+      ...(importedPrivateHex ? { privateHex: importedPrivateHex } : {})
+    })
     deploymentDialogOpen.value = false
     deployPrivateHex.value = ''
     deployKeyMode.value = 'auto'
     separateFrom.value = ''
-    toast(true, `已将节点「${target.node_name || target.node_id}」部署到本机`)
-    await activateAndConnect(target.node_id, tenant, importedPrivateHex)
+    await handleAtomicConnectOutcome(
+      target.node_id,
+      body,
+      `已将节点「${target.node_name || target.node_id}」部署到本机，正在确认实际在线状态…`
+    )
   } catch (e) {
     if (isDeploymentConflict(e)) {
       deploymentDialogOpen.value = false
@@ -702,8 +749,9 @@ async function confirmDeployment() {
       toast(false, '节点最近 3 分钟内仍在线，已停止部署。请停止原设备连接后重新检测。')
       return
     }
-    toast(false, errorMessage(e))
+    await deploymentError(e, target.node_id)
   } finally {
+    connecting.value = false
     busy.value = false
   }
 }
@@ -712,34 +760,45 @@ async function onAutoCreateAndConnect() {
   const name = newNodeName.value.trim()
   if (!name || busy.value) return
   busy.value = true
+  connecting.value = true
+  connectFailed.value = false
+  connectInProgress.value = false
+  onlineVerified.value = false
+  onlineTimedOut.value = false
+  connectStage.value = ''
+  connectSteps.value = []
   try {
-    const res = await localHttp.post('/wizard/auto-create', {
-      node_name: name,
-      ...(separateFrom.value ? { separate_from: separateFrom.value } : {}),
-      vpn_type: 'gnb'
-    }, { timeout: 60000 })
-    const data = (res.data as { data?: { tenant_id?: string; created?: boolean; node?: { node_id?: string | number; node_ip?: string } } })?.data
-    const nodeId = String(data?.node?.node_id ?? '')
-    if (!nodeId) {
-      throw new Error('云端未返回新建节点 ID')
-    }
+    const body = await autoCreateAndConnect({
+      nodeName: name,
+      ...(separateFrom.value ? { separateFrom: separateFrom.value } : {}),
+      vpnType: 'gnb'
+    })
+    const data = body.data
     if (data?.created === false) {
       await resolveMachine()
       toast(false, '本机已有节点，请确认要部署的节点。')
       return
     }
+    const nodeId = String(data?.node?.node_id ?? '')
+    if (!nodeId) {
+      throw new Error(body.message || '云端未返回新建节点 ID')
+    }
     separateFrom.value = ''
     const vipText = data?.node?.node_ip ? `（${data.node.node_ip}）` : ''
-    toast(true, `节点「${name}」${vipText}已创建，正在接入本机…`)
-    await activateAndConnect(nodeId, data?.tenant_id)
+    await handleAtomicConnectOutcome(
+      nodeId,
+      body,
+      `节点「${name}」${vipText}已创建并启动，正在确认实际在线状态…`
+    )
   } catch (e) {
     if (isDeploymentConflict(e)) {
       await resolveMachine()
       toast(false, '已有节点最近 3 分钟内仍在线，不能重复部署。')
       return
     }
-    toast(false, errorMessage(e))
+    await deploymentError(e)
   } finally {
+    connecting.value = false
     busy.value = false
   }
 }
@@ -783,7 +842,7 @@ async function pollUntilOnline(maxAttempts = 10, intervalMs = 1500): Promise<boo
     }
     if (!unmounted && gen === pollGeneration) {
       onlineTimedOut.value = true
-      toast(false, '连接已启动，但尚未检测到节点在线。请检查网络后重新检查状态或重试接入。')
+      toast(false, '尚未检测到目标节点在线，请检查网络后重新检查状态。')
     }
     return false
   } finally {
@@ -797,86 +856,6 @@ async function checkOnlineNow() {
   if (waitingOnline.value || connecting.value) return
   msg.value = ''
   await pollUntilOnline(4, 1000)
-}
-
-async function onConnect() {
-  if (connecting.value || waitingOnline.value) return
-  cancelPolling()
-  busy.value = true
-  connecting.value = true
-  connectFailed.value = false
-  connectInProgress.value = false
-  onlineVerified.value = false
-  onlineTimedOut.value = false
-  connectStage.value = ''
-  connectSteps.value = []
-  msg.value = ''
-  try {
-    const res = await localHttp.post('/config/connect', {}, { timeout: 180000 })
-    const body = res.data as {
-      success?: boolean
-      stage?: string
-      message?: string
-      steps?: unknown
-    }
-    connectSteps.value = parseConnectSteps(body.steps)
-    connectStage.value = body.stage || ''
-    if (body.success !== false) {
-      toast(true, body.message || '连接已启动，正在确认实际在线状态…')
-      await pollUntilOnline()
-    } else {
-      connectFailed.value = true
-      toast(false, body.message || '接入尚未完成')
-    }
-  } catch (e) {
-    const axiosErr = e instanceof AxiosError ? e : null
-    const status = axiosErr?.response?.status
-    const body = (axiosErr?.response?.data ?? {}) as {
-      code?: string
-      need_login?: boolean
-      stage?: string
-      message?: string
-      steps?: unknown
-    }
-    const parsedSteps = parseConnectSteps(body.steps)
-    if (parsedSteps.length) {
-      connectSteps.value = parsedSteps
-    }
-    connectStage.value = body.stage || ''
-
-    if (status === 401 || body.code === 'need_login' || body.need_login === true) {
-      logged.value = false
-      authStore.syncFromLocalSession({ logged_in: false })
-      step.value = 2
-      toast(false, body.message || '登录已失效，请重新登录')
-      return
-    }
-
-    // 409 operation_in_progress 或请求超时：先核对本机真实状态，避免盲目重复提交
-    if (status === 409 || body.code === 'operation_in_progress' || axiosErr?.code === 'ECONNABORTED') {
-      connectInProgress.value = true
-      const alreadyOnline = await checkDeviceOnline(expectedNodeId)
-      if (alreadyOnline) {
-        onlineVerified.value = true
-        connectInProgress.value = false
-        toast(true, '检测到目标节点已在本机运行')
-        step.value = 5
-        if (props.embedded) {
-          emit('completed')
-        }
-        await store.refreshAll().catch(() => undefined)
-        return
-      }
-      toast(false, body.message || '接入操作正在进行或响应超时，请先检查本机状态后再决定是否重试。')
-      return
-    }
-
-    connectFailed.value = true
-    toast(false, body.message || errorMessage(e))
-  } finally {
-    connecting.value = false
-    busy.value = false
-  }
 }
 
 watch(
