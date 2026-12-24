@@ -1917,8 +1917,6 @@ import { nodeService } from '../../services/node/nodeService'
 import { socialService } from '../../services/social/socialService'
 import { isTauriDesktopRuntime } from '../../services/ai/trustedExecution'
 import { routesService } from '../../services/route/routesService'
-import { enrollUtcEndpoint } from '../../utils/utcEnrollment'
-import { utcService } from '../../services/utc/utcService'
 import { pairingService, type PairingRequestItem, type PairingSettings } from '../../services/pairing/pairingService'
 import {
   parseShareErrorPayload,
@@ -2063,8 +2061,6 @@ const unlinking = ref(false)
 // UTC 加密通道状态
 const utcAvailable = ref(false)
 const utcEnabled = ref(false)
-const utcConfigured = ref(false)
-const utcRefsReady = ref(false)
 const utcRunning = ref(false)
 const togglingUtc = ref(false)
 
@@ -2677,8 +2673,6 @@ async function loadDetails(force: boolean) {
   utcAvailable.value = utcRes.status === 'fulfilled'
   if (utcRes.status === 'fulfilled') {
     utcEnabled.value = !!utcRes.value.enabled
-    utcConfigured.value = !!utcRes.value.configured
-    utcRefsReady.value = !!utcRes.value.refs_ready
     utcRunning.value = !!utcRes.value.running
   }
   if (shareRes.status === 'fulfilled' && shareRes.value) {
@@ -3425,37 +3419,14 @@ async function applyAccelDraft() {
 async function setUtcEnabled(next: boolean) {
   togglingUtc.value = true
   try {
-    if (next && !utcConfigured.value) {
-      if (!utcRefsReady.value) {
-        const installed = await enrollUtcEndpoint(localNodeId.value || undefined, {
-          createUtcEnrollCsr: localApi.createUtcEnrollCsr,
-          enrollClient: utcService.enrollClient,
-          installUtcEnrollBundle: localApi.installUtcEnrollBundle,
-        })
-        utcRefsReady.value = !!installed.refs_ready
-      }
-      const remote = await utcService.getClientConfig(
-        localNodeId.value ? { node_id: localNodeId.value } : undefined,
-      )
-      if (!remote.peers || remote.peers.length === 0) {
-        throw new Error('云端暂无已建立的 UTC 通道配对，请先在专家模式完成配对')
-      }
-      const synced = await localApi.syncUtcConfig({
-        edge_candidates: remote.edge_candidates,
-        ...(remote.edge_candidate_pins ? { edge_candidate_pins: remote.edge_candidate_pins } : {}),
-        peers: remote.peers.map((p) => ({
-          name: p.name,
-          transport_id: p.transport_id,
-        })),
-      })
-      utcConfigured.value = !!synced.configured
-      utcRefsReady.value = !!synced.refs_ready
+    if (next) {
+      const node = localNodeId.value
+      if (!node) throw new Error('请先选择本机在线节点')
+      await localApi.utcAction({ operation: 'enable', node_id: node })
     }
-    const res = await localApi.putUtcAcceleration(next)
+    const res = next ? await localApi.getUtcStatus() : await localApi.putUtcAcceleration(false)
     experienceStore.invalidateSettings(liteKey('utc'))
     utcEnabled.value = !!res.enabled
-    utcConfigured.value = !!res.configured
-    utcRefsReady.value = !!res.refs_ready
     utcRunning.value = !!res.running
   } finally {
     togglingUtc.value = false

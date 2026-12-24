@@ -200,7 +200,16 @@ async function request<T>(
   }
 }
 
+export type UtcAction = { node_id: string } & (
+  | { operation: 'pair' | 'revoke'; peer_id: string }
+  | { operation: 'sync' | 'enroll' | 'enable' }
+)
+
 export const localApi = {
+  utcAction: (command: UtcAction) =>
+    request<{ cloud: string; applied: boolean; message: string }>(
+      'post', '/utc/actions', command, 80000
+    ),
   getExperienceState: () => request<ExperienceStatePayload>('get', '/experience/state'),
   getCapabilities: () => request<LocalCapabilities>('get', '/experience/capabilities'),
   getAccelerationStatus: async () => {

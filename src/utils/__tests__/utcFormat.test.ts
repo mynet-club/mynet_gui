@@ -6,7 +6,6 @@ import {
   formatBytes,
   formatEndpoint,
   formatHubEdgeEndpoint,
-  findApprovedPair,
   formatUptime,
   relayDeliveryIsWired,
   relayInventoryState,
@@ -125,25 +124,6 @@ describe('utcPairReasonLabel', () => {
 
   it('passes through custom cloud rejection messages unchanged', () => {
     expect(utcPairReasonLabel('quota_exceeded: 仅允许 2 个配对')).toBe('quota_exceeded: 仅允许 2 个配对')
-  })
-})
-
-describe('findApprovedPair', () => {
-  const items = [
-    { id: 1, pair_id: 9001, transport_id: '111', state: 'approved', revision: 2 },
-    { id: 2, pair_id: 9001, transport_id: '222', state: 'approved', revision: 3 },
-    { id: 3, pair_id: 9002, transport_id: '111', state: 'revoked', revision: 4 },
-    { id: 4, pair_id: 9002, transport_id: '333', state: 'approved', revision: 4 }
-  ]
-
-  it('finds the approved pair regardless of argument order', () => {
-    expect(findApprovedPair(items, '111', '222')).toEqual({ id: 2, pair_id: 9001, revision: 3 })
-    expect(findApprovedPair(items, '222', '111')).toEqual({ id: 2, pair_id: 9001, revision: 3 })
-  })
-
-  it('never returns a revoked pair or a half pair', () => {
-    expect(findApprovedPair(items, '111', '333')).toBeNull()
-    expect(findApprovedPair(items, '111', '444')).toBeNull()
   })
 })
 

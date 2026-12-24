@@ -155,7 +155,7 @@ export function utcPairStateMeta(state?: string | null): {
 }
 
 /**
- * 把后端 pair_view / utcPairAction 的机器 reason 码翻译成用户可读的中文说明；
+ * 把后端 pair_view 的机器 reason 码翻译成用户可读的中文说明；
  * 未知或云端返回的自定义拒绝文案原样透传。
  */
 export function utcPairReasonLabel(reason?: string | null): string {
@@ -181,40 +181,6 @@ export function utcPairReasonLabel(reason?: string | null): string {
     default:
       return code
   }
-}
-
-// ── approved-pair 查找（本地动作 → 云端撤销用）────────────────
-
-/** 在 approved-pair 列表里找同时包含两个 transport 的 approved 记录。 */
-export function findApprovedPair(
-  items: Array<{ id?: number; pair_id: number; transport_id: string; state: string; revision: number }>,
-  transportA: string,
-  transportB: string
-): { id: number; pair_id: number; revision: number } | null {
-  const a = String(transportA)
-  const b = String(transportB)
-  const byPair = new Map<number, { id?: number; transport_id: string; state: string; revision: number }[]>()
-  for (const item of items) {
-    if (item.state !== 'approved') continue
-    const list = byPair.get(item.pair_id) || []
-    list.push({
-      ...(item.id !== undefined ? { id: item.id } : {}),
-      transport_id: String(item.transport_id),
-      state: item.state,
-      revision: item.revision
-    })
-    byPair.set(item.pair_id, list)
-  }
-  for (const [pairId, sides] of byPair) {
-    if (sides.length < 2) continue
-    const ids = sides.map((s) => s.transport_id).sort()
-    if (ids[0] === [a, b].sort()[0] && ids[1] === [a, b].sort()[1]) {
-      const chosen = sides.reduce((best, s) => (s.revision >= best.revision ? s : best))
-      if (typeof chosen.id !== 'number') return null
-      return { id: chosen.id, pair_id: pairId, revision: chosen.revision }
-    }
-  }
-  return null
 }
 
 // ── UTC 投影 mode 标签（gnb utc-v2）──────────────────────────

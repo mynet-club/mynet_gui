@@ -286,7 +286,7 @@
     <AppConfirmDialog
       v-model="disconnectDialogOpen"
       title="确认断开 TCP 加速？"
-      :message="disconnectTarget ? `断开与「${disconnectTarget.name}」的 TCP 加密连接后，流量将回退至原生 UDP 直连，可随时重新建立。` : ''"
+      :message="disconnectTarget ? `确认断开与「${disconnectTarget.name}」的 UTC 配对？实际连接状态以运行时更新为准。` : ''"
       confirm-text="确认断开"
       :danger="true"
       :loading="pairBusy !== null"
@@ -302,12 +302,9 @@ import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import { useExperienceStore } from '../../stores/experience'
 import { localApi } from '../../services/local/localApi'
-import { describeUtcError, utcService } from '../../services/utc/utcService'
 import type { LocalUtcPairView, LocalUtcStatus } from '../../types/local'
 import { utcModeLabel, utcPairReasonLabel, utcPairStateMeta } from '../../utils/utcFormat'
 import { peerDisplayName } from '../../utils/nodeDisplay'
-import { enrollUtcEndpoint } from '../../utils/utcEnrollment'
-import { applyPairIntent } from '../../utils/utcPairAction'
 import AppPageHeader from '../../components/ui/AppPageHeader.vue'
 import AppNoticeBanner from '../../components/ui/AppNoticeBanner.vue'
 import AppConfirmDialog from '../../components/ui/AppConfirmDialog.vue'
@@ -456,42 +453,25 @@ async function refresh() {
   }
 }
 
-async function ensureEnrollment() {
-  if (status.value?.refs_ready || status.value?.configured) return
-  const nodeId = nodeStatus.value?.node_id
-  status.value = await enrollUtcEndpoint(nodeId ? String(nodeId) : undefined, {
-    createUtcEnrollCsr: localApi.createUtcEnrollCsr,
-    enrollClient: utcService.enrollClient,
-    installUtcEnrollBundle: localApi.installUtcEnrollBundle
-  })
+function currentNodeId() {
+  const id = String(nodeStatus.value?.node_id || '')
+  if (!id) throw new Error('请先选择本机在线节点')
+  return id
 }
 
 async function onSyncConfig() {
   syncing.value = true
   errorMsg.value = ''
   try {
-    await ensureEnrollment()
-    const remote = await utcService.getClientConfig(
-      nodeStatus.value?.node_id ? { node_id: String(nodeStatus.value.node_id) } : undefined
-    )
-    if (!remote.peers || remote.peers.length === 0) {
-      errorMsg.value = '云端暂无已建立的 UTC 配对，请先对目标对端点击「建立 TCP 连接」'
-      return
-    }
-    status.value = await localApi.syncUtcConfig({
-      edge_candidates: remote.edge_candidates,
-      ...(remote.edge_candidate_pins ? { edge_candidate_pins: remote.edge_candidate_pins } : {}),
-      peers: remote.peers.map((p) => ({
-        name: p.name,
-        transport_id: p.transport_id
-      }))
-    })
-    notify(`已同步 utcd.conf（${status.value.peers.length} 个对端）`)
+    const node = currentNodeId()
+    const result = await localApi.utcAction({ operation: 'sync', node_id: node })
+    if (node === currentNodeId()) notify(result.message)
   } catch (e) {
-    errorMsg.value = describeUtcError(e)
+    errorMsg.value = displayError(e)
   } finally {
     syncing.value = false
   }
+  if (!errorMsg.value) await refresh()
 }
 
 function askDisconnect(row: PeerRow) {
@@ -511,39 +491,18 @@ async function onPairIntent(peerId: number, intent: 'on' | 'off') {
   pairBusy.value = peerId
   errorMsg.value = ''
   try {
-    const result = await applyPairIntent(peerId, intent, {
-      ensureEnrollment,
-      putLocalIntent: (id, next) => localApi.putUtcPairIntent(id, next),
-      getClientConfig: () =>
-        utcService.getClientConfig(
-          nodeStatus.value?.node_id ? { node_id: String(nodeStatus.value.node_id) } : undefined
-        ),
-      createPairApproval: (a, b, reason) => utcService.createPairApproval(a, b, reason),
-      setAcceleration: (transportId, enabled) => utcService.setAcceleration(transportId, enabled),
-      listPairApprovals: () => utcService.listPairApprovals(),
-      revokePairApproval: (pairId, revision, reason) =>
-        utcService.revokePairApproval(pairId, revision, reason),
-      syncUtcConfig: (payload) => localApi.syncUtcConfig(payload),
-      disableLocalUtc: () => localApi.putUtcAcceleration(false),
-      recordResult: (id, result, reason) => localApi.putUtcPairResult(id, result, reason)
+    const node = currentNodeId()
+    if (!Number.isSafeInteger(peerId)) throw new Error('对端编号超出可用范围')
+    const result = await localApi.utcAction({
+      operation: intent === 'on' ? 'pair' : 'revoke',
+      node_id: node,
+      peer_id: String(peerId)
     })
-    status.value = result.localStatus
-    pairs.value = result.localPairs
-    notify(result.message, intent === 'off' ? 'warning' : 'positive')
+    if (node === currentNodeId()) notify(result.message, intent === 'off' ? 'warning' : 'positive')
     await refresh()
   } catch (e) {
-    const httpStatus = (e as { response?: { status?: number } })?.response?.status
-    const rawMsg = e instanceof Error ? e.message : String(e)
-    const isAuthExpired = httpStatus === 401 || /no refresh token available/i.test(rawMsg)
-    const hint = isAuthExpired
-      ? '（登录已过期，请重新登录后再试）'
-      : httpStatus === 403
-        ? '（请重新登录后重试）'
-        : ''
     await refresh()
-    errorMsg.value = isAuthExpired
-      ? '本地已记录，云端同步失败：登录已过期，请重新登录后再试'
-      : `本地已记录，云端同步失败${hint}：${describeUtcError(e)}`
+    errorMsg.value = displayError(e)
   } finally {
     pairBusy.value = null
   }
