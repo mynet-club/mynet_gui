@@ -117,15 +117,18 @@ describe('applyPairIntent', () => {
     ])
     expect(deps.createPairApproval).not.toHaveBeenCalled()
     expect(deps.setAcceleration).not.toHaveBeenCalled()
-    expect(result.message).toContain('回落原生 UDP')
+    expect(result.message).toContain('等待本机更新连接状态')
   })
 
   it('skips revoke when no approved pair exists', async () => {
     const { deps, calls } = makeDeps({
       listPairApprovals: vi.fn(async () => ({ items: [] }))
     })
-    await applyPairIntent(2000, 'off', deps)
+    const result = await applyPairIntent(2000, 'off', deps)
     expect(calls.some((c) => c.startsWith('revoke:'))).toBe(false)
+    expect(deps.revokePairApproval).not.toHaveBeenCalled()
+    expect(result.message).not.toContain('已撤销云端配对')
+    expect(result.message).toContain('未找到可撤销的云端配对记录')
   })
 
   it('keeps the local intent but throws when the cloud transport is unknown', async () => {

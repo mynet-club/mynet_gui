@@ -91,8 +91,10 @@ export async function applyPairIntent(
       const found = findApprovedPair(approvals.items || [], localTransport, String(peerId))
       if (found) {
         await deps.revokePairApproval(found.id, found.revision, REASON_OFF)
+        result.message = '已撤销云端配对，等待本机更新连接状态'
+      } else {
+        result.message = '已记录本地断开意图，未找到可撤销的云端配对记录'
       }
-      result.message = '已撤销云端配对；撤下投影后自动回落原生 UDP'
     }
 
     // 3) 配对集变化后重写 utcd.conf 的 peer 列表；若已断开最后一个配对且云端无剩余 peer，
