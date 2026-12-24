@@ -14,7 +14,7 @@ async function action(command: Parameters<typeof localApi.utcAction>[0]) {
     return await localApi.utcAction(command)
   } catch (error) {
     const localError = error as { reasonCode?: unknown; status?: unknown }
-    throw new Error(`local action rejected: ${String(localError.reasonCode ?? `HTTP_${String(localError.status ?? 'unknown')}`)}`)
+    throw new Error(`local action ${command.operation} peer=${command.peer_id ?? '-'} rejected: ${String(localError.reasonCode ?? `HTTP_${String(localError.status ?? 'unknown')}`)}`)
   }
 }
 
@@ -79,5 +79,5 @@ describe.skipIf(!bridge)('P66 GUI to one Laravel pair database', () => {
     const revokeC = await action({ node_id: node, operation: 'revoke', peer_id: peerC })
     expect(revokeC.cloud).toBe('revoked')
     expect(revokeC.applied).toBe(true)
-  })
+  }, 60000)
 })
