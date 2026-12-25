@@ -3,7 +3,7 @@ import { renderToString } from 'vue/server-renderer'
 import { expect, it, vi } from 'vitest'
 import ExtremePage from './ExtremePage.vue'
 
-vi.mock('vue-router', () => ({ useRouter: () => ({}) }))
+vi.mock('vue-router', () => ({ useRouter: () => ({}), useRoute: () => ({ query: {} }) }))
 vi.mock('quasar', () => ({ useQuasar: () => ({}) }))
 vi.mock('../../stores/auth', () => ({ useAuthStore: () => ({}) }))
 vi.mock('../../stores/experience', () => ({ useExperienceStore: () => ({}) }))

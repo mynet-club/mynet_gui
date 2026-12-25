@@ -57,6 +57,7 @@ export interface NodeRuntimeState {
 }
 
 export interface ExperienceStatePayload {
+  notify?: import('../components/social/requestInbox').RequestSummary | null
   wizard: WizardState
   node: NodeRuntimeState
   state: ExperienceState

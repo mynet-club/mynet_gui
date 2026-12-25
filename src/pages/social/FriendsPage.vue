@@ -938,6 +938,14 @@ watch(
   }
 )
 
+watch(() => route.query.inbox, stamp => {
+  if (!stamp) return
+  activeTab.value = resolveInitialTab()
+  requestSubTab.value = 'received'
+  if (route.query.kind === 'xfer_request') xferPanelRef.value?.pollRequests()
+  else refreshAll()
+})
+
 let connectionTimer: number
 onMounted(() => {
   refreshAll()

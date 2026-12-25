@@ -1898,7 +1898,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, toRaw, unref, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { addresses, desktopTarget, deviceSummary, gatewayRole, reportDetails } from './nodeOverview'
 import { cloudKernel, deviceKind, deviceLabels } from './deviceKind'
 import NodeIndicators from './NodeIndicators.vue'
@@ -1970,6 +1970,7 @@ import {
 
 const $q = useQuasar()
 const router = useRouter()
+const inboxRoute = useRoute()
 const authStore = useAuthStore()
 const experienceStore = useExperienceStore()
 const showLocalAi = useAssistantDrawer('byo')
@@ -4085,9 +4086,16 @@ function onKeydown(e: KeyboardEvent) {
   if (showAddConfigModal.value) { closeAddConfigModal(); return }
 }
 
+watch(() => inboxRoute.query.pairing, stamp => {
+  if (!stamp) return
+  openFriendPairModal('requests')
+  refreshAll(true)
+})
+
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
-  refreshAll(false)
+  if (inboxRoute.query.pairing) openFriendPairModal('requests')
+  refreshAll(!!inboxRoute.query.pairing)
   if (isLocalMode()) {
     document.addEventListener('visibilitychange', resetActivity)
     activityTimer = setInterval(sampleActivity, activityInterval)

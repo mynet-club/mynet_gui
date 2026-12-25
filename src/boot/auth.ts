@@ -61,7 +61,8 @@ export default boot(async ({ router }) => {
             const res = await localHttp.get('/runtime/revision', { params: { since }, timeout: 22000 })
             const revision = res.data?.data
             if (typeof revision !== 'number') return
-            if (reconnecting || (since !== undefined && since !== revision)) refresh()
+            // A heartbeat may land between the boot snapshot and the first subscription.
+            if (reconnecting || (since ?? 0) !== revision) refresh()
             reconnecting = false
             since = revision
           } catch (err: any) {
