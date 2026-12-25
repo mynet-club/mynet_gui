@@ -82,6 +82,9 @@
         <q-icon name="chevron_right" size="18px" />
       </router-link>
 
+      <!-- 好友文件快传（MNTP）待审批来件与实时任务面板 -->
+      <FriendXferPanel ref="xferPanelRef" />
+
       <!-- 主导航分段器 -->
       <div class="cloud-friends__bar">
         <div class="ui-segmented" role="tablist">
@@ -208,6 +211,14 @@
                     <button
                       type="button"
                       class="ui-btn ui-btn--primary ui-btn--sm"
+                      v-if="xferPanelRef?.available"
+                      @click="openFriendXfer(friend)"
+                    >
+                      发文件
+                    </button>
+                    <button
+                      type="button"
+                      class="ui-btn ui-btn--outline ui-btn--sm"
                       @click="goCreateConnection(friend.id)"
                     >
                       发起连接
@@ -591,6 +602,7 @@ import { useQuasar } from 'quasar'
 import AppPageHeader from '../../components/ui/AppPageHeader.vue'
 import AppNoticeBanner from '../../components/ui/AppNoticeBanner.vue'
 import AppConfirmDialog from '../../components/ui/AppConfirmDialog.vue'
+import FriendXferPanel from '../../components/social/FriendXferPanel.vue'
 import { useRoutes } from '../../composables/useRoutes'
 import { useSocial } from '../../composables/useSocial'
 import { useInviteCode } from '../../composables/useInviteCode'
@@ -635,6 +647,7 @@ const {
 
 const currentTenant = computed(() => authStore.currentTenant)
 const showGuideDialog = ref(false)
+const xferPanelRef = ref<InstanceType<typeof FriendXferPanel> | null>(null)
 
 const activeTab = ref<SocialTab>(resolveInitialTab())
 function resolveInitialTab(): SocialTab {
@@ -798,6 +811,10 @@ const refreshAll = async () => {
   if (activeTab.value === 'add' && currentTenant.value) {
     await fetchMyCode()
   }
+}
+
+const openFriendXfer = (friend: Friend) => {
+  xferPanelRef.value?.openSendDialog(friend)
 }
 
 const goCreateConnection = (friendId: string | number) => {
