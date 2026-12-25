@@ -186,7 +186,7 @@ export const useExperienceStore = defineStore('experience', () => {
     if (force) invalidateSettings()
     const session = sessionEpoch
     // /peers/names may refill an expired cache from the cloud.
-    void names.read()
+    names.read()
     await Promise.all([refreshExperience(force), caps.read(force), accel.read(force)])
     if (session === sessionEpoch && !experience.value?.wizard?.identity) await identity.read(force)
   }

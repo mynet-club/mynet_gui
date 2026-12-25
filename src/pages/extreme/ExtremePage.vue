@@ -1998,7 +1998,7 @@ const showFriendPairModal = ref(false)
 const xferPanel = ref<InstanceType<typeof FriendXferPanel> | null>(null)
 useAccelerationSync(() => {
   if (isLocalMode() && selectedConfig.value?.isLocal && !applyingExit.value && !detailsLoading.value)
-    void experienceStore.refreshAcceleration(false)
+    experienceStore.refreshAcceleration(false)
 })
 const showAccelModal = ref(false)
 const showMcpModal = ref(false)
@@ -3069,7 +3069,7 @@ function refreshCloudChanges(...keys: string[]) {
 }
 
 watch(() => authStore.currentTenant?.tenant_id, () => {
-  if (!disposed && isLocalMode()) void refreshAll(false, true)
+  if (!disposed && isLocalMode()) refreshAll(false, true)
 })
 
 let pendingCloud = false
@@ -4081,7 +4081,7 @@ onMounted(() => {
     activityTimer = setInterval(sampleActivity, activityInterval)
     heartbeatTimer = setInterval(refreshHeartbeats, heartbeatInterval)
     tunnelTimer = setInterval(() => {
-      if (!document.hidden && !busy.value && !refreshingLocal.value) void experienceStore.refreshNode(false)
+      if (!document.hidden && !busy.value && !refreshingLocal.value) experienceStore.refreshNode(false)
     }, runtimeInterval)
   }
   probeMcp()

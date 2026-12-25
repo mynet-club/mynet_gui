@@ -1129,7 +1129,7 @@ async function onSaveDomainsModal() {
 }
 
 useAccelerationSync(() => {
-  if (!store.applying && !refreshingAll.value) void store.refreshAcceleration(false)
+  if (!store.applying && !refreshingAll.value) store.refreshAcceleration(false)
 })
 watch(() => store.acceleration, (acc, previous) => {
   if (!acc || store.applying || refreshingAll.value) return
@@ -1143,7 +1143,7 @@ watch(() => store.acceleration, (acc, previous) => {
   if (previous && !exitPickerOpen.value && !savingExits.value && acc.exit_peer !== previous.exit_peer) {
     draft.value.exit_peer = acc.exit_peer || ''
     exitMulti.value = acc.exit_peer ? [acc.exit_peer] : []
-    void loadPluginProxyData(true)
+    loadPluginProxyData(true)
   }
 })
 

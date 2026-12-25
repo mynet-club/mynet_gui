@@ -39,21 +39,21 @@ export default boot(async ({ router }) => {
       const d = store.experience?.wizard ?? (await localHttp.get('/wizard/state', { timeout: 5000 })).data?.data
       authStore.syncFromLocalSession(d || { logged_in: false })
       if (authStore.isAuthenticated) {
-        void authStore.restoreCurrentTenant().catch((err: unknown) => {
+        authStore.restoreCurrentTenant().catch((err: unknown) => {
           debug.warn('本机租户资料暂不可用', err)
         })
       }
       let timer: ReturnType<typeof setTimeout>
-      function refresh() {
+      const refresh = () => {
         clearTimeout(timer)
         if (!document.hidden && authStore.isAuthenticated) {
-          timer = setTimeout(() => { void store.refreshRuntime() }, 60)
+          timer = setTimeout(() => { store.refreshRuntime() }, 60)
         }
       }
       window.addEventListener('focus', refresh)
       document.addEventListener('visibilitychange', refresh)
       // Long poll only the in-memory revision. Older daemons retain periodic polling.
-      async function watchRuntime() {
+      const watchRuntime = async () => {
         let since: number | undefined
         let reconnecting = false
         for (;;) {
@@ -71,7 +71,7 @@ export default boot(async ({ router }) => {
           }
         }
       }
-      void watchRuntime()
+      watchRuntime()
     } catch (localErr) {
       debug.warn('🔐 [Boot] Local daemon unavailable during boot, keeping unauthenticated state:', localErr)
       authStore.syncFromLocalSession({ logged_in: false })

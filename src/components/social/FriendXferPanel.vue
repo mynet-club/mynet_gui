@@ -287,6 +287,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
+import { notifyError } from '../../composables/useNotify'
 import { useSocial } from '../../composables/useSocial'
 import {
   formatBytes,
@@ -327,7 +328,7 @@ async function cancelPending(id: string) {
     await xferService.cancelRequest(id)
     await pollRequests()
   } catch (err) {
-    $q.notify({ type: 'negative', message: parseXferError(err).message })
+    notifyError(parseXferError(err).message)
   }
 }
 
@@ -411,7 +412,7 @@ async function openSendDialog(friend: Pick<Friend, 'id' | 'name' | 'alias'>, tar
       sendDialog.value.receiverNodeId = target ? String(target.node_id ?? target.id) : ''
     }
   } catch (err) {
-    $q.notify({ type: 'negative', message: parseXferError(err).message })
+    notifyError(parseXferError(err).message)
   }
 }
 
@@ -429,7 +430,7 @@ async function handlePickFiles() {
     dialog.files = await xferService.stage(files, bytes => { stagedBytes.value = bytes })
     dialog.manifest = await xferService.prepareManifest(dialog.files)
   } catch (err) {
-    $q.notify({ type: 'negative', message: parseXferError(err).message })
+    notifyError(parseXferError(err).message)
   } finally {
     staging.value = false
   }
@@ -465,7 +466,7 @@ async function handleSubmitSend() {
     if (info.errorCode === 'ROUTE_REQUIRED') {
       sendDialog.value.routeRequired = true
     } else {
-      $q.notify({ type: 'negative', message: info.message })
+      notifyError(info.message)
     }
   } finally {
     sendDialog.value.submitting = false
@@ -504,7 +505,7 @@ async function confirmApprove() {
     $q.notify({ type: 'positive', message: '已同意接收并放行连接，正在等待对方传输' })
     await Promise.all([pollRequests(), refreshTasks()])
   } catch (err) {
-    $q.notify({ type: 'negative', message: parseXferError(err).message })
+    notifyError(parseXferError(err).message)
   } finally {
     approveDialog.value.submitting = false
     busyRequestId.value = null
@@ -518,7 +519,7 @@ async function handleReject(req: XferRequestRecord) {
     $q.notify({ type: 'info', message: '已拒绝该文件传输请求' })
     await pollRequests()
   } catch (err) {
-    $q.notify({ type: 'negative', message: parseXferError(err).message })
+    notifyError(parseXferError(err).message)
   } finally {
     busyRequestId.value = null
   }
@@ -583,7 +584,7 @@ async function handlePause(sessionId: string) {
     await xferService.pause(sessionId)
     await refreshTasks()
   } catch (err) {
-    $q.notify({ type: 'negative', message: parseXferError(err).message })
+    notifyError(parseXferError(err).message)
   }
 }
 
@@ -592,7 +593,7 @@ async function handleResume(sessionId: string) {
     await xferService.resume(sessionId)
     await refreshTasks()
   } catch (err) {
-    $q.notify({ type: 'negative', message: parseXferError(err).message })
+    notifyError(parseXferError(err).message)
   }
 }
 
@@ -602,7 +603,7 @@ async function handleCancelTask(sessionId: string) {
     await xferService.cancelRequest(sessionId).catch(() => undefined)
     await refreshTasks()
   } catch (err) {
-    $q.notify({ type: 'negative', message: parseXferError(err).message })
+    notifyError(parseXferError(err).message)
   }
 }
 
@@ -652,7 +653,7 @@ onMounted(async () => {
     } catch { /* 组网恢复后重试 */ }
     finally { refreshing = false }
   }
-  void refresh()
+  refresh()
   pollTimer = window.setInterval(refresh, 3000)
 })
 
