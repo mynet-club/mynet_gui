@@ -4,8 +4,8 @@
     <AppPageHeader
       title="域名加速"
       subtitle="按域名规则将指定流量经优选出口节点转发，并支持 DNS 接管与本地三名单叠加。"
-      :badge="!draft.enabled ? '已关闭' : draft.global_mode && !store.acceleration?.runtime?.active ? '未就绪' : '运行中'"
-      :badge-tone="draft.enabled ? 'ok' : 'muted'"
+      :badge="!draft.enabled ? '已关闭' : !store.acceleration?.runtime?.active ? '未就绪' : '运行中'"
+      :badge-tone="draft.enabled && store.acceleration?.runtime?.active ? 'ok' : 'muted'"
       :badge-dot="true"
     >
       <template #actions>
@@ -57,7 +57,7 @@
           </div>
           <div>
             <div class="ui-hero-title">
-              <span>{{ !draft.enabled ? '域名加速已暂停' : draft.global_mode ? '全局模式 · IPv4' : '域名分流加速已生效' }}</span>
+              <span>{{ !draft.enabled ? '域名加速已暂停' : !store.acceleration?.runtime?.active ? '已开启，等待生效' : draft.global_mode ? '全局模式 · IPv4' : '域名分流加速已生效' }}</span>
               <span
                 v-if="draft.enabled && exitNodeLine"
                 class="ui-pill"
@@ -566,6 +566,7 @@
 <script setup lang="ts">
 import { notifyError } from 'src/composables/useNotify'
 import { errorMessage as displayError } from 'src/utils/feedback'
+import { useAccelerationSync } from '../../stores/useAccelerationSync'
 import { computed, onMounted, ref, watch } from 'vue'
 import { LocalStorage, useQuasar } from 'quasar'
 import { peerDisplayName } from '../../utils/nodeDisplay'
@@ -857,7 +858,7 @@ function resetDraftFromStore() {
   customDnsText.value = (draft.value.custom_dns || []).join('\n')
 }
 
-async function loadPluginProxyData() {
+async function loadPluginProxyData(exitsOnly = false) {
   try {
     const d = await store.readSetting('proxy', () => localGatewayApi.getPluginProxy()) as {
       effective?: { policy?: { exits?: { node_id?: string; enabled?: boolean; order?: number }[] } }
@@ -873,10 +874,12 @@ async function loadPluginProxyData() {
       }
       plugin_exits?: { node_id?: string; enabled?: boolean; order?: number }[]
     }
-    const dr = d.local?.policy?.domain_rules
-    customIps.value = dr?.custom_ips || []
-    customDirectIps.value = dr?.custom_direct_ips || []
-    customDirectText.value = mergeDomainsAndIps(dr?.custom_direct || [], customDirectIps.value).join('\n')
+    if (!exitsOnly) {
+      const dr = d.local?.policy?.domain_rules
+      customIps.value = dr?.custom_ips || []
+      customDirectIps.value = dr?.custom_direct_ips || []
+      customDirectText.value = mergeDomainsAndIps(dr?.custom_direct || [], customDirectIps.value).join('\n')
+    } else if (exitPickerOpen.value || savingExits.value) return
     const source = (d.local?.policy?.exits?.length && d.local.policy.exits)
       || (d.effective?.policy?.exits?.length && d.effective.policy.exits)
       || d.plugin_exits
@@ -991,6 +994,7 @@ async function onToggleGlobal(v: boolean) {
 async function onToggleEnabled(v: boolean | number | null) {
   errorMsg.value = ''
   draft.value.enabled = !!v
+  if (v && !draft.value.global_mode) draft.value.dns_enabled = true
   if (!draft.value.enabled) { draft.value.dns_enabled = false; draft.value.global_mode = false }
   try {
     await store.applyAcceleration(draft.value)
@@ -1123,6 +1127,25 @@ async function onSaveDomainsModal() {
     savingDomains.value = false
   }
 }
+
+useAccelerationSync(() => {
+  if (!store.applying && !refreshingAll.value) void store.refreshAcceleration(false)
+})
+watch(() => store.acceleration, (acc, previous) => {
+  if (!acc || store.applying || refreshingAll.value) return
+  draft.value.enabled = acc.enabled
+  draft.value.dns_enabled = !!acc.dns_enabled
+  draft.value.global_mode = !!acc.global_mode
+  if (!domainsModalOpen.value && !savingDomains.value &&
+      JSON.stringify(acc.custom_domains) !== JSON.stringify(previous?.custom_domains)) {
+    customDomainsText.value = mergeDomainsAndIps(acc.custom_domains || [], customIps.value).join('\n')
+  }
+  if (previous && !exitPickerOpen.value && !savingExits.value && acc.exit_peer !== previous.exit_peer) {
+    draft.value.exit_peer = acc.exit_peer || ''
+    exitMulti.value = acc.exit_peer ? [acc.exit_peer] : []
+    void loadPluginProxyData(true)
+  }
+})
 
 onMounted(() => {
   Promise.allSettled([store.refreshAll(false), loadPluginProxyData()]).then(() => resetDraftFromStore())

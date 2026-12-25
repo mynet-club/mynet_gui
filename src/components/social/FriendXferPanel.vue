@@ -381,8 +381,8 @@ const canSubmitSend = computed(
     Boolean(sendDialog.value.manifest)
 )
 
-async function openSendDialog(friend: Friend) {
-  const displayName = (friend as any).alias || friend.name || `用户 ${friend.id}`
+async function openSendDialog(friend: Pick<Friend, 'id' | 'name' | 'alias'>, targetId?: string) {
+  const displayName = friend.alias || friend.name || `用户 ${friend.id}`
   sendDialog.value = {
     show: true,
     friendId: String(friend.id),
@@ -406,9 +406,9 @@ async function openSendDialog(friend: Friend) {
     sendDialog.value.senderNodeId = local.node_id
     sendDialog.value.friendNodes = Array.isArray(friendNodes) ? friendNodes : []
     if (sendDialog.value.friendNodes.length > 0) {
-      sendDialog.value.receiverNodeId = String(
-        sendDialog.value.friendNodes[0].node_id ?? sendDialog.value.friendNodes[0].id
-      )
+      const nodes = sendDialog.value.friendNodes
+      const target = targetId ? nodes.find(n => String(n.node_id ?? n.id) === targetId) : nodes[0]
+      sendDialog.value.receiverNodeId = target ? String(target.node_id ?? target.id) : ''
     }
   } catch (err) {
     $q.notify({ type: 'negative', message: parseXferError(err).message })

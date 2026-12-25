@@ -1320,3 +1320,9 @@ body.body--dark .ex-v2 .ex-seg button.on,
 .ex-v2 .ex-info-footer details { line-height: 1.7; overflow-wrap: anywhere; }
 .ex-v2 .ex-info-footer summary, .ex-v2 .ex-addresses button:hover { color: var(--accent); cursor: pointer; }
 .ex-v2 .ex-info-footer button { margin-left: auto; flex: none; }
+
+.ex-v2 .ex-accel .ex-share-head { padding: 7px 10px; }
+.ex-v2 .ex-accel h2.ex-row-title { margin: 0; line-height: 1.4; }
+.ex-v2 .ex-accel .ex-exit { background: transparent; border-top: 1px solid var(--fill-2); border-radius: 0; padding: 8px 10px; margin-bottom: 0; }
+.ex-v2 .ex-accel .ex-exit:hover { background: var(--fill-2); border-radius: 10px; }
+.ex-v2 .ex-link { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--label-2); }

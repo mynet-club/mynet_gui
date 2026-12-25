@@ -165,7 +165,7 @@ export const useExperienceStore = defineStore('experience', () => {
   })
   const accel = localRead(() => localApi.getAccelerationStatus(), value => {
     acceleration.value = value
-  }, captureError)
+  }, captureError, runtimeInterval)
 
   let generation = 0
   async function refreshExperience(force = true) {
@@ -179,7 +179,7 @@ export const useExperienceStore = defineStore('experience', () => {
   }
 
   function refreshCapabilities() { return caps.read(true) }
-  function refreshAcceleration() { return accel.read(true) }
+  function refreshAcceleration(force = true) { return accel.read(force) }
   function refreshNode(force = true) { return node.read(force) }
 
   async function refreshAll(force = true) {

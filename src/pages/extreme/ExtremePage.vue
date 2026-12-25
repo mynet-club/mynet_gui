@@ -450,12 +450,11 @@
               </div>
             </section>
 
-            <section v-if="selectedConfig && isConfigBound(selectedConfig)" class="ex-card ex-rows" aria-label="AI 模型加速">
+            <section v-if="selectedConfig && isConfigBound(selectedConfig)" class="ex-card ex-rows ex-accel" aria-label="AI 模型加速">
               <div class="ex-share-head">
                 <span class="ex-glyph k-bolt"><ExtremeIcon name="bolt" :size="18" /></span>
                 <div class="ex-row-main">
                   <h2 class="ex-row-title">AI 模型加速</h2>
-                  <div v-if="selectedConfig.isLocal" class="ex-spec">仅加速本机访问的指定域名，无需开启网关转发。</div>
                   <div class="ex-row-sub" :title="accelSummary">{{ accelSummary }}</div>
                 </div>
                 <button type="button" class="ex-switch" :class="{ on: accelOn }" role="switch"
@@ -469,7 +468,7 @@
                   <span class="ex-row-title"><span>{{ cardExit?.name || selectedExitLabel || '更改出口' }}</span></span>
                   <span class="ex-row-sub">{{ cardExit ? exitDescription(cardExit) : '出口不可用' }}</span>
                 </span>
-                <ExtremeIcon name="chevR" :size="16" />
+                <span class="ex-link">{{ cardExit ? connectionStatusLabel(cardExit) : '选择出口' }}</span>
               </button>
             </section>
             <section v-if="selectedConfig && isConfigBound(selectedConfig)" class="ex-section" :inert="previewOnly">
@@ -755,6 +754,7 @@
                 </button>
               </div>
 
+              <FriendXferPanel v-if="selectedConfig.isLocal && isLocalMode() && !previewOnly" ref="xferPanel" />
               <div v-if="displayedFriends.length === 0 && !selectedConfig.isLocal" class="ex-card ex-empty inline">
                 <span class="ex-glyph k-users"><ExtremeIcon name="users" :size="18" /></span>
                 <div class="ex-empty-sub">好友组网关系以本机配置为主。切换到本机配置可查看或添加好友。</div>
@@ -793,6 +793,10 @@
                     </div>
                   </div>
                   <div class="ex-row-trail">
+                    <button v-if="fr.ownerId && xferPanel" type="button" class="ex-btn tonal ex-sm"
+                      :disabled="!xferPanel.available"
+                      :title="xferPanel.available ? '向这台设备发送文件' : '快传不可用，请检查本机登录状态和 Agent 版本'"
+                      @click="xferPanel?.openSendDialog({ id: fr.ownerId, name: fr.ownerName || fr.name }, fr.id)">文件快传</button>
                     <button
                       v-if="fr.shareRunning"
                       type="button"
@@ -1280,6 +1284,7 @@
                   <span class="ex-row-title"><span>{{ ex.ownerName ? ex.ownerName + ' · ' : '' }}{{ ex.name }}</span></span>
                   <span class="ex-row-sub">{{ exitDescription(ex) }}</span>
                 </span>
+                <span v-if="isConfigBound(ex)" class="ex-link">{{ connectionStatusLabel(ex) }}</span>
                 <span class="ex-pack-check"><ExtremeIcon v-if="pick?.id === ex.id" name="check" :size="12" /></span>
               </button>
             </div>
@@ -1929,6 +1934,8 @@ import {
 import { localApi, localGatewayApi, localHttp } from '../../services/local/localApi'
 import { tokenManager } from '../../utils/tokenManager'
 import { useAuthStore } from '../../stores/auth'
+import FriendXferPanel from '../../components/social/FriendXferPanel.vue'
+import { useAccelerationSync } from '../../stores/useAccelerationSync'
 import { runtimeInterval, metadataInterval, activityInterval, heartbeatInterval } from '../../stores/localRead'
 import { useExperienceStore } from '../../stores/experience'
 import { resolveOnboardingState } from '../../utils/onboardingState'
@@ -1979,6 +1986,11 @@ let tunnelTimer: ReturnType<typeof setInterval> | undefined
 // 弹层与菜单状态
 const showAddConfigModal = ref(false)
 const showFriendPairModal = ref(false)
+const xferPanel = ref<InstanceType<typeof FriendXferPanel> | null>(null)
+useAccelerationSync(() => {
+  if (isLocalMode() && selectedConfig.value?.isLocal && !applyingExit.value && !detailsLoading.value)
+    void experienceStore.refreshAcceleration(false)
+})
 const showAccelModal = ref(false)
 const showMcpModal = ref(false)
 const showSettingsModal = ref(false)

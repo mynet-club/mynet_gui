@@ -55,14 +55,18 @@ describe('本机状态缓存', () => {
     expect(api.getNodeStatus).toHaveBeenCalledTimes(1)
     expect(store.nodeStatus.peers?.[0]?.latency_ms).toBe(73)
     expect(store.nodeStatus.state).toBe('STOPPED')
+    api.getAccelerationStatus.mockResolvedValue({ enabled: true })
+    await Promise.all([store.refreshAcceleration(false), store.refreshAcceleration(false)])
+    expect(store.acceleration?.enabled).toBe(true)
+    expect(api.getAccelerationStatus).toHaveBeenCalledTimes(2)
     vi.advanceTimersByTime(7 * 86400_000)
     await store.refreshAll(false)
-    for (const fn of [api.getExperienceState, api.getCapabilities, api.getAccelerationStatus, api.get, api.getNodeNames]) {
+    for (const fn of [api.getExperienceState, api.getCapabilities, api.get, api.getNodeNames]) {
       expect(fn).toHaveBeenCalledTimes(1)
     }
     await store.refreshAll()
     expect(api.getCapabilities).toHaveBeenCalledTimes(2)
-    expect(api.getAccelerationStatus).toHaveBeenCalledTimes(2)
+    expect(api.getAccelerationStatus).toHaveBeenCalledTimes(4)
   })
 
   it('切回 Lite 复用在途与已完成请求，过期、写入或失败后重新获取', async () => {
