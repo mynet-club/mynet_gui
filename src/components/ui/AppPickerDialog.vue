@@ -82,7 +82,7 @@
                 </span>
                 <q-icon v-else name="check" size="18px" class="app-picker-check" />
               </template>
-              <span v-else class="app-picker-hint">选择</span>
+              <span v-else-if="!opt.disabled" class="app-picker-hint">选择</span>
             </div>
           </div>
 

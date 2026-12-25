@@ -303,16 +303,16 @@ const networkNavItems = computed(() => {
   if (store.isGateway) {
     return [
       { to: '/local/network', label: '节点路由', icon: 'alt_route' },
-      { to: '/local/acceleration/proxy', label: '域名加速', icon: 'public' },
+      { to: '/local/acceleration/proxy', label: 'AI 加速', icon: 'public' },
       { to: '/local/acceleration/utc', label: 'TCP 加速', icon: 'bolt' },
       { to: '/local/split', label: '分流与 DNS', icon: 'call_split' },
-      { to: '/local/exit', label: '出口与 ACL', icon: 'policy' },
+      { to: '/local/exit', label: '加速设备与 ACL', icon: 'policy' },
       { to: '/local/services', label: '服务与插件', icon: 'apps' }
     ]
   }
   return [
     { to: '/local/network', label: '节点路由', icon: 'alt_route' },
-    { to: '/local/acceleration/proxy', label: '域名加速', icon: 'public' },
+    { to: '/local/acceleration/proxy', label: 'AI 加速', icon: 'public' },
     { to: '/local/acceleration/utc', label: 'TCP 加速', icon: 'bolt' }
   ]
 })

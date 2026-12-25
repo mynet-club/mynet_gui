@@ -79,7 +79,7 @@
                 <MynetFieldRow label="隧道 DNS">
                   <q-input v-model="tunnelServer" dense outlined :disable="busy" />
                 </MynetFieldRow>
-                <MynetFieldRow label="出口 DNS">
+                <MynetFieldRow label="加速设备 DNS">
                   <q-input v-model="exitDns" dense outlined :disable="busy" />
                 </MynetFieldRow>
                 <MynetFieldRow label="DoH 模式">
@@ -105,7 +105,7 @@
             <MynetFieldRow label="隧道 DNS">
               <q-input v-model="tunnelServer" dense outlined :disable="busy" />
             </MynetFieldRow>
-            <MynetFieldRow label="出口 DNS">
+            <MynetFieldRow label="加速设备 DNS">
               <q-input v-model="exitDns" dense outlined :disable="busy" />
             </MynetFieldRow>
             <MynetFieldRow label="DoH 模式">
@@ -352,7 +352,7 @@ watch(gwUnifiedUpstreamsText, (t) => {
 
 const roleOptions = [
   { label: '仅客户端', value: 'client' },
-  { label: '仅出口', value: 'server' },
+  { label: '仅加速设备', value: 'server' },
   { label: '双向', value: 'both' }
 ]
 const regionOptions = [

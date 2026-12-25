@@ -324,7 +324,7 @@ const RAW_LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
     type: 'function',
     function: {
       name: 'get_gateway_proxy',
-      description: '读取本机旁路网关代理分流策略（role / region / policy / exits / dirty 状态，只读）。',
+      description: '读取本机旁路网关 AI 加速策略（role / region / policy / exits / dirty 状态，只读）。',
       parameters: { type: 'object', properties: {} },
     },
   },
@@ -332,7 +332,7 @@ const RAW_LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
     type: 'function',
     function: {
       name: 'set_gateway_proxy',
-      description: '配置并应用本机旁路网关代理分流策略（需要 confirm=true 才会写入并生效）。',
+      description: '配置并应用本机旁路网关 AI 加速策略（需要 confirm=true 才会写入并生效）。',
       parameters: {
         type: 'object',
         properties: {
@@ -351,7 +351,7 @@ const RAW_LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
     type: 'function',
     function: {
       name: 'get_onboarding_status',
-      description: '一次性检查用户当前的新手上手进度（是否已登录、本机节点是否绑定/运行、云端 IP 资源池数、节点数、好友数、路由数与待审批数；未登录时仅返回本机态且不触发云端请求，带缓存限流）。用户询问如何注册、上手、建资源池、配置节点、密钥同步、加好友或分享域名加速时优先调用。',
+      description: '一次性检查用户当前的新手上手进度（是否已登录、本机节点是否绑定/运行、云端 IP 资源池数、节点数、好友数、路由数与待审批数；未登录时仅返回本机态且不触发云端请求，带缓存限流）。用户询问如何注册、上手、建资源池、配置节点、密钥同步、加好友或分享 AI 加速时优先调用。',
       parameters: { type: 'object', properties: {} },
     },
   },
@@ -536,7 +536,7 @@ const RAW_LOCAL_BYO_TOOLS: readonly ByokToolDefinition[] = [
     type: 'function',
     function: {
       name: 'mynet_manage_exit_domains',
-      description: '查询或管理本机「面向学习与 AI 研发场景」的域名加速规则列表（通过本机 MCP 执行）。',
+      description: '查询或管理本机「面向学习与 AI 研发场景」的 AI 加速规则列表（通过本机 MCP 执行）。',
       parameters: {
         type: 'object',
         properties: {
@@ -1126,7 +1126,7 @@ async function tryCallLocalMcpTool(
               ? [
                   { label: '分流策略', value: String(parsed.policy || 'blacklist') },
                   { label: '所在区域', value: String(parsed.region || 'domestic') },
-                  ...(parsed.exit_node_id ? [{ label: '出口节点', value: String(parsed.exit_node_id) }] : []),
+                  ...(parsed.exit_node_id ? [{ label: '加速设备', value: String(parsed.exit_node_id) }] : []),
                 ]
               : []),
             ...(parsed.gateway ? [{ label: '控制端', value: String(parsed.gateway) }] : []),

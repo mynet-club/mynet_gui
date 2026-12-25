@@ -122,7 +122,7 @@
           <div class="local-home__cap-head">
             <div class="local-home__cap-title-wrap">
               <q-icon name="public" size="18px" class="local-home__cap-icon" />
-              <span class="local-home__cap-title">域名加速</span>
+              <span class="local-home__cap-title">AI 加速</span>
             </div>
             <span class="ui-pill" :class="pillClassFor(accelTone)">{{ accelLabel }}</span>
           </div>
@@ -131,7 +131,7 @@
         </div>
         <div class="local-home__cap-foot">
           <router-link to="/local/acceleration/proxy" class="local-home__cap-link">
-            <span>配置域名加速</span>
+            <span>配置 AI 加速</span>
             <q-icon name="chevron_right" size="16px" />
           </router-link>
         </div>
@@ -368,7 +368,7 @@ const accelView = computed(() => {
     return {
       label: '已中断',
       tone: 'warn' as const,
-      exit: exitName || '出口连接异常',
+      exit: exitName || '加速设备连接异常',
       detail: msg || 'DNS 已被外部更改',
     }
   }
@@ -376,7 +376,7 @@ const accelView = computed(() => {
     return {
       label: '运行中',
       tone: 'ok' as const,
-      exit: exitName || '已启用加速出口',
+      exit: exitName || '已启用加速设备',
       detail: msg || exitDetail || '本机 DNS 加速生效中',
     }
   }
@@ -391,8 +391,8 @@ const accelView = computed(() => {
   return {
     label: '未开启',
     tone: 'default' as const,
-    exit: exitName || '未选择出口',
-    detail: msg || '开启后可按规则经指定出口节点加速访问',
+    exit: exitName || '未选择加速设备',
+    detail: msg || '开启后可按规则经指定加速设备转发访问',
   }
 })
 const accelLabel = computed(() => accelView.value.label)
@@ -460,7 +460,7 @@ const relayCard = computed(() => {
       badge: '本机未开启',
       tone: 'default' as const,
       primary: `账号下已有 ${activeOthers} 台在线中转`,
-      sub: '本机亦可开启加密中转，仅转发密文，无出口合规风险',
+      sub: '本机亦可开启加密中转，仅转发密文，无转发合规风险',
     }
   }
 

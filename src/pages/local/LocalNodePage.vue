@@ -138,7 +138,7 @@
     </div>
 
     <AppSettingGroup title="网络情况" description="当前加速链路、DNS 状态与系统默认路由摘要">
-      <AppSettingRow label="域名加速" :hint="accelDetail || '由本机「域名加速」页面控制'">
+      <AppSettingRow label="AI 加速" :hint="accelDetail || '由本机「AI 加速」页面控制'">
         <span class="ui-pill" :class="accelToneClass">{{ accelLabel }}</span>
         <template #action>
           <router-link to="/local/acceleration/proxy" class="ui-btn ui-btn--ghost ui-btn--sm">
@@ -146,13 +146,13 @@
           </router-link>
         </template>
       </AppSettingRow>
-      <AppSettingRow label="加速出口">
+      <AppSettingRow label="加速设备">
         <span class="local-node__val">{{ exitPeer }}</span>
       </AppSettingRow>
       <AppSettingRow label="DNS 接管">
         <span class="local-node__val">{{ dnsActive }}</span>
       </AppSettingRow>
-      <AppSettingRow label="本机默认出口">
+      <AppSettingRow label="本机默认加速设备">
         <span class="ui-mono local-node__val">{{ localExit }}</span>
       </AppSettingRow>
       <AppSettingRow label="系统路由">

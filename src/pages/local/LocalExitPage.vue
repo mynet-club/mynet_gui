@@ -1,11 +1,11 @@
 <template>
   <div class="local-exit">
-    <div class="text-h5 q-mb-md">出口与 ACL</div>
+    <div class="text-h5 q-mb-md">加速设备与 ACL</div>
     <MynetAsyncState :state="uiState" :error="err" @retry="load">
       <div class="row q-col-gutter-md">
         <div class="col-12 col-md-6">
-          <MynetConfigCard title="出口节点" subtitle="有序出站节点">
-            <div v-if="exits.length === 0" class="text-body2 text-grey-7">暂无出口配置</div>
+          <MynetConfigCard title="加速设备" subtitle="有序加速设备">
+            <div v-if="exits.length === 0" class="text-body2 text-grey-7">暂无加速设备配置</div>
             <div v-for="(ex, i) in exits" :key="ex.node_id || i" class="exit-row q-mb-sm">
               <span class="mono">{{ i + 1 }}</span>
               <span class="col">
@@ -18,13 +18,13 @@
                   color="negative"
                   data-testid="exit-ingress-closed-badge"
                 >
-                  对端未开放出口 (ingress_open=off)
-                  <q-tooltip>对端节点未开启 proxy.conf ingress_open，经该出口转发的外部流量会被 GNB 丢弃</q-tooltip>
+                  对端未开放加速服务 (ingress_open=off)
+                  <q-tooltip>对端节点未开启 proxy.conf ingress_open，经该加速设备转发的外部流量会被 GNB 丢弃</q-tooltip>
                 </q-badge>
                 <q-badge :color="ex.enabled ? 'positive' : 'grey'">{{ ex.enabled ? '启用' : '停用' }}</q-badge>
               </div>
             </div>
-            <MynetFieldRow label="新增出口 node_id">
+            <MynetFieldRow label="新增加速设备 node_id">
               <div class="row q-gutter-sm">
                 <q-input v-model="newExit" dense outlined class="col" />
                 <q-btn outline color="primary" dense label="添加" :disable="!newExit || busy" @click="addExit" />
@@ -34,7 +34,7 @@
         </div>
 
         <div class="col-12 col-md-6">
-          <MynetConfigCard title="ACL" subtitle="对谁开放出口（server 侧）">
+          <MynetConfigCard title="ACL" subtitle="对谁开放加速设备（server 侧）">
             <MynetFieldRow label="模式">
               <q-select
                 v-model="acl.mode"

@@ -13,6 +13,12 @@ export interface ExtremeDevice {
   isLocal: boolean
   isFriend: boolean
   isExitCandidate: boolean
+  authoritativeExit?: boolean
+  accessSource?: string
+  accessSourceLabel?: string
+  proxyServerState?: 'running' | 'configured'
+  selectable?: boolean
+  unavailableReason?: string | null
   exitDenied?: boolean
   exitConnected?: boolean
   unverified?: boolean

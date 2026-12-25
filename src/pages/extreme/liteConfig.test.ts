@@ -86,42 +86,53 @@ describe('加速设置往返', () => {
     expect(mergeAcceleration(current, draft, { ...draft, packIds: [] })?.custom_domains).toEqual(['extra.org'])
     expect(mergeAcceleration(current, draft, { ...draft, enabled: false })).toEqual({ ...current, enabled: false })
   })
-  it('已有出口不代表加速已启用', () => {
+  it('已有加速设备不代表 AI 加速已启用', () => {
     expect(accelerationDraft({ ...config, enabled: false }).enabled).toBe(false)
   })
 })
 
-describe('Lite 加速出口', () => {
-  const live = { ...device, id: 'live', online: true, bound: true, isExitCandidate: true }
-  const offline = { ...live, id: 'offline', online: false }
+describe('Lite AI 加速设备', () => {
+  const live = { ...device, id: 'live', online: true, bound: true, isExitCandidate: true, authoritativeExit: true, accessSource: 'personal', selectable: true }
+  const offline = { ...live, id: 'offline', online: false, selectable: false }
   const free = { ...device, id: 'free', bound: false }
-  const pending = { ...free, id: 'pending' }
-  it('只列出可用权限范围内的出口和自有空配置，在线优先', () => {
-    const list = availableExits([free, offline, pending, live, { ...live, isLocal: true },
-      { ...live, unverified: true }, { ...free, isFriend: true }, device], pending.id)
-    expect(list).toEqual([live, offline, pending, free])
-    expect(initialExit(list, true, offline.id, pending.id)).toBe(offline.id)
-    expect(initialExit(list, false, offline.id, pending.id)).toBe(pending.id)
+  const nonAuthoritative = { ...device, id: 'plain-peer', online: true, bound: true, isExitCandidate: true, authoritativeExit: false }
+  it('只列出云端权威加速设备，排除未绑定空配置与非权威设备，按在线与来源排序', () => {
+    const tenantGw = { ...live, id: 'tenant-gw', accessSource: 'tenant' }
+    const friendGw = { ...live, id: 'friend-gw', isFriend: true, accessSource: 'friend' }
+    const list = availableExits([
+      free,
+      offline,
+      tenantGw,
+      friendGw,
+      live,
+      nonAuthoritative,
+      { ...live, isLocal: true },
+      { ...live, unverified: true },
+      device,
+    ])
+    expect(list.map(d => d.id)).toEqual(['live', 'friend-gw', 'tenant-gw', 'offline'])
+    expect(initialExit(list, true, offline.id, '')).toBe(offline.id)
     expect(initialExit(list, false, 'missing', '')).toBe(live.id)
-    expect(initialExit([free], false, '', '')).toBe('')
+    expect(initialExit([], false, '', '')).toBe('')
   })
-  it('双向好友配对只匹配本机，管理离线时仍可使用已连接出口', () => {
+  it('双向好友配对工具保持兼容，好友权威加速设备需满足 selectable 且未被拒绝', () => {
     const linked = linkedPeerIds([
       { node_id: 'local', target_node_id: 'a' },
       { node_id: 'b', target_node_id: 'local' },
       { node_id: 'other', target_node_id: 'c' },
     ], 'local')
     expect([...linked]).toEqual(['a', 'b'])
-    const friend = { ...offline, id: 'b', isFriend: true, os: '', exitConnected: true }
+    const friend = { ...live, id: 'b', isFriend: true, accessSource: 'friend', os: 'OpenWrt' }
     expect(availableExits([friend, { ...friend, id: 'a', exitDenied: true }])).toEqual([friend])
     const draft = accelerationDraft({ ...config, exit_peer: friend.id })
     expect(() => validateAcceleration(friend, draft)).not.toThrow()
-    expect(() => validateAcceleration({ ...friend, exitDenied: true }, draft)).toThrow()
+    expect(() => validateAcceleration({ ...friend, exitDenied: true }, draft)).toThrow('加速设备')
   })
-  it('开启需要在线出口和服务，关闭不依赖出口状态', () => {
+  it('开启需要在线的权威加速设备和服务，关闭不依赖设备状态', () => {
     const draft = accelerationDraft({ ...config, exit_peer: live.id })
     expect(() => validateAcceleration(live, draft)).not.toThrow()
-    expect(() => validateAcceleration(offline, { ...draft, exitPeer: offline.id })).toThrow('在线')
+    expect(() => validateAcceleration(offline, { ...draft, exitPeer: offline.id })).toThrow('在线的加速设备')
+    expect(() => validateAcceleration(nonAuthoritative, { ...draft, exitPeer: nonAuthoritative.id })).toThrow('在线的加速设备')
     expect(() => validateAcceleration(live, { ...draft, customDomainsText: ' , ' })).toThrow('服务')
     expect(() => validateAcceleration(undefined, { ...draft, enabled: false })).not.toThrow()
   })

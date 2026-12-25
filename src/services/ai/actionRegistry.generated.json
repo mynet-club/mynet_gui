@@ -40,7 +40,7 @@
       "schema_version": "1.0.0",
       "action_id": "local.accel.status",
       "action_version": "1.0.0",
-      "title_zh": "查看域名加速状态",
+      "title_zh": "查看 AI 加速状态",
       "description_zh": "读取本机 PC 加速开关、DNS hook 运行态与出口探测状态（只读）。",
       "scope": "local",
       "access": "read",
@@ -73,7 +73,7 @@
       "schema_version": "1.0.0",
       "action_id": "local.accel.toggle",
       "action_version": "1.0.0",
-      "title_zh": "开关本机域名加速",
+      "title_zh": "开关本机 AI 加速",
       "description_zh": "开启或关闭本机 PC 加速与 DNS 分流（自动保存并 apply，关闭时恢复系统 DNS 与路由）。",
       "scope": "local",
       "access": "write",
@@ -1338,7 +1338,7 @@
       "action_id": "local.gateway_proxy.get",
       "action_version": "1.0.0",
       "title_zh": "查看旁路网关分流策略",
-      "description_zh": "读取本机旁路网关代理分流策略（role / region / policy / exits / dirty 状态，只读）。",
+      "description_zh": "读取本机旁路网关 AI 加速策略（role / region / policy / exits / dirty 状态，只读）。",
       "scope": "local",
       "access": "read",
       "risk_level": "L1",
@@ -1371,7 +1371,7 @@
       "action_id": "local.gateway_proxy.set",
       "action_version": "1.0.0",
       "title_zh": "配置旁路网关分流策略",
-      "description_zh": "配置并应用本机旁路网关代理分流策略（双控写意图 → 自动回写云端 → 自动执行 mynet proxy apply）。",
+      "description_zh": "配置并应用本机旁路网关 AI 加速策略（双控写意图 → 自动回写云端 → 自动执行 mynet proxy apply）。",
       "scope": "local",
       "access": "write",
       "risk_level": "L3",
@@ -1384,7 +1384,7 @@
         "properties": {
           "enabled": {
             "type": "boolean",
-            "description": "是否启用旁路网关透明代理分流"
+            "description": "是否启用旁路网关透明 AI 加速"
           },
           "role": {
             "type": "string",
@@ -1413,7 +1413,7 @@
           },
           "exit_node_ids": {
             "type": "array",
-            "description": "出口节点 ID 列表",
+            "description": "加速设备 ID 列表",
             "items": {
               "type": "string"
             }
@@ -1678,7 +1678,7 @@
           },
           "exit_node_id": {
             "type": "string",
-            "description": "旁路网关出口节点 ID"
+            "description": "旁路网关加速设备 ID"
           },
           "region": {
             "type": "string",
@@ -3945,8 +3945,8 @@
       "schema_version": "1.0.0",
       "action_id": "cloud.proxy_exit.update",
       "action_version": "1.0.0",
-      "title_zh": "更新域名加速出口白名单",
-      "description_zh": "更新节点域名加速出口模式（仅支持 self_only 或 friends，禁止公开共享）。",
+      "title_zh": "更新 AI 加速设备白名单",
+      "description_zh": "更新 AI 加速设备共享模式（仅支持 self_only 或 friends，禁止公开共享）。",
       "scope": "cloud",
       "access": "write",
       "risk_level": "L3",
@@ -3959,7 +3959,7 @@
         "properties": {
           "node_id": {
             "type": "string",
-            "description": "出口节点 ID"
+            "description": "加速设备 ID"
           },
           "mode": {
             "type": "string",
@@ -4007,8 +4007,8 @@
       "schema_version": "1.0.0",
       "action_id": "cloud.proxy_exit.revoke",
       "action_version": "1.0.0",
-      "title_zh": "撤销域名加速出口许可",
-      "description_zh": "撤销指定节点的全部代理出口许可。",
+      "title_zh": "撤销 AI 加速设备许可",
+      "description_zh": "撤销指定设备的全部 AI 加速设备许可。",
       "scope": "cloud",
       "access": "write",
       "risk_level": "L3",
@@ -4021,7 +4021,7 @@
         "properties": {
           "node_id": {
             "type": "string",
-            "description": "出口节点 ID"
+            "description": "加速设备 ID"
           }
         },
         "required": [

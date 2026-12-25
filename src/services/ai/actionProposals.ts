@@ -593,7 +593,7 @@ export async function executeActionProposal(
         : []
       const rawMode = String(proposal.payload.mode ?? (friendIds.length > 0 ? 'friends' : 'self_only')).toLowerCase()
       if (rawMode === 'open' || rawMode === 'public') {
-        throw new Error('个人域名加速出口禁止公开共享，仅支持 self_only 或 friends')
+        throw new Error('个人 AI 加速设备禁止公开共享，仅支持 self_only 或 friends')
       }
       const mode = rawMode === 'friends' ? 'friends' : 'self_only'
       if (mode === 'friends' && friendIds.length === 0) {
@@ -607,14 +607,14 @@ export async function executeActionProposal(
         risk_ack_version: riskAckVersion,
       })
       return mode === 'friends'
-        ? `已更新节点 ${nodeId} 的域名加速出口白名单（授权 ${friendIds.length} 位好友，0 计费）。`
-        : `已将节点 ${nodeId} 的域名加速出口设为仅自己使用（self_only，0 计费）。`
+        ? `已更新设备 ${nodeId} 的 AI 加速设备白名单（授权 ${friendIds.length} 位好友，0 计费）。`
+        : `已将设备 ${nodeId} 的 AI 加速设备设为仅自己使用（self_only，0 计费）。`
     }
 
     case 'revoke_proxy_exit': {
       const nodeId = String(proposal.payload.node_id ?? '')
       await api.delete(`/nodes/${encodeURIComponent(nodeId)}/proxy-exit`)
-      return `已撤销节点 ${nodeId} 的全部代理出口许可。`
+      return `已撤销设备 ${nodeId} 的全部 AI 加速设备许可。`
     }
 
     // ── Social ──

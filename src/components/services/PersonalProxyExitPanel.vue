@@ -1,10 +1,10 @@
 <template>
   <AppSettingGroup
-    title="个人域名加速出口（仅自己 / 好友）"
+    title="个人 AI 加速设备（仅自己 / 好友）"
     description="与「个人 UTC 加密中转」严格隔离：开启后他人流量经本机宽带直访公网，IP 信誉与合规责任归属节点主人，仅限 Linux / OpenWrt 且禁止公开。"
   >
     <template #headerAction>
-      <span class="ui-pill ui-pill--warn">域名加速出口 · 需风险确认</span>
+      <span class="ui-pill ui-pill--warn">AI 加速设备 · 需风险确认</span>
       <span class="ui-pill ui-pill--muted">0 计费 · 禁止公开</span>
     </template>
 
@@ -38,8 +38,8 @@
       <div v-if="!status.platform_supported" class="proxy-exit__notices">
         <AppNoticeBanner
           tone="info"
-          :message="`当前节点平台（${status.platform_os || '非 Linux'}）不支持域名加速出口`"
-          detail="域名加速出口依赖 Linux 内核 ipset / nft set；macOS / Windows 设备请使用「加速与服务 → 共享中转」。"
+          :message="`当前节点平台（${status.platform_os || '非 Linux'}）不支持作为 AI 加速设备`"
+          detail="AI 加速设备依赖 Linux 内核 ipset / nft set；macOS / Windows 设备请使用「加速与服务 → 共享中转」。"
         />
       </div>
 
@@ -68,7 +68,7 @@
           <q-checkbox
             v-model="riskAcknowledged"
             dense
-            label="我已阅读并知晓：开启域名加速出口后，他人访问公网的流量将使用本机公网 IP，相关 IP 信誉与合规责任由节点主人自行承担。"
+            label="我已阅读并知晓：开启 AI 加速设备后，他人访问公网的流量将使用本机公网 IP，相关 IP 信誉与合规责任由设备主人自行承担。"
           />
           <template #action>
             <button
@@ -78,7 +78,7 @@
               :disabled="saving"
               @click="revokeProxyExit"
             >
-              撤销出口
+              停用加速设备
             </button>
             <button
               type="button"
@@ -159,7 +159,7 @@ async function saveProxyExit(): Promise<void> {
       risk_ack_version: PROXY_EXIT_RISK_VERSION
     })
     status.value = res
-    successMsg.value = '域名加速出口授权已更新（0 计费）'
+    successMsg.value = 'AI 加速设备授权已更新（0 计费）'
   } catch (e) {
     error.value = describeUtcError(e)
   } finally {
@@ -175,7 +175,7 @@ async function revokeProxyExit(): Promise<void> {
   try {
     await personalProxyExitService.revoke(nodeId.value)
     await loadStatus()
-    successMsg.value = '域名加速出口已撤销'
+    successMsg.value = 'AI 加速设备授权已撤销'
   } catch (e) {
     error.value = describeUtcError(e)
   } finally {

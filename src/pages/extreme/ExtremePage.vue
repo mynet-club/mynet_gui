@@ -483,25 +483,25 @@
                   @click="setUtcEnabled(!utcEnabled)" />
               </div>
             </section>
-            <section v-if="selectedConfig?.isLocal" class="ex-card ex-rows ex-accel" aria-label="AI 模型加速">
+            <section v-if="selectedConfig?.isLocal" class="ex-card ex-rows ex-accel" aria-label="AI 加速">
               <div class="ex-share-head">
                 <span class="ex-glyph k-bolt"><ExtremeIcon name="bolt" :size="18" /></span>
                 <div class="ex-row-main">
-                  <h2 class="ex-row-title">AI 模型加速</h2>
+                  <h2 class="ex-row-title">AI 加速</h2>
                   <div class="ex-row-sub" :title="accelSummary">{{ accelSummary }}</div>
                 </div>
                 <button type="button" class="ex-switch" :class="{ on: accelOn }" role="switch"
-                  :aria-checked="accelOn" :aria-label="selectedConfig.name + ' 的 AI 模型加速'"
-                  :disabled="!canEditAccel || applyingExit || detailsLoading" @click="toggleAcceleration" />
+                  :aria-checked="accelOn" :aria-label="selectedConfig.name + ' 的 AI 加速'"
+                  :disabled="!canToggleAccel || applyingExit || detailsLoading" @click="toggleAcceleration" />
               </div>
               <button v-if="accelOn || (canEditAccel && waitingExit)" type="button" class="ex-exit"
-                :disabled="applyingExit || detailsLoading" @click="openAccelModal">
+                :disabled="applyingExit || detailsLoading || !isLoggedIn || !!accelBlockedReason" @click="openAccelModal">
                 <ExtremeIcon :name="cardExit ? configGlyphKind(cardExit) : 'server'" :size="20" />
                 <span class="ex-row-main">
-                  <span class="ex-row-title"><span>{{ cardExit?.name || selectedExitLabel || '更改出口' }}</span></span>
-                  <span class="ex-row-sub">{{ cardExit ? exitDescription(cardExit) : '出口不可用' }}</span>
+                  <span class="ex-row-title"><span>{{ cardExit?.name || selectedExitLabel || '更改加速设备' }}</span></span>
+                  <span class="ex-row-sub">{{ cardExit ? exitDescription(cardExit) : '加速设备不可用' }}</span>
                 </span>
-                <span class="ex-link">{{ cardExit ? connectionStatusLabel(cardExit) : '选择出口' }}</span>
+                <span class="ex-link">{{ cardExit ? connectionStatusLabel(cardExit) : '选择加速设备' }}</span>
               </button>
             </section>
             <FriendShare v-if="selectedConfig?.isFriend" :key="friendScope + (friendShare?.share_name || '')"
@@ -804,7 +804,7 @@
               <div v-else-if="displayedFriends.length === 0" class="ex-card ex-empty">
                 <span class="ex-glyph ex-lg k-users"><ExtremeIcon name="users" :size="26" /></span>
                 <div class="ex-empty-title">还没有连接好友</div>
-                <div class="ex-empty-sub">和好友交换配对码，就能互访设备、共享文件，或借用对方的出口。</div>
+                <div class="ex-empty-sub">和好友交换配对码，就能互访设备、共享文件，或借用对方的加速设备。</div>
                 <button type="button" class="ex-btn tonal" @click="openFriendPairModal('join')">
                   <ExtremeIcon name="userPlus" :size="16" />
                   和好友组网
@@ -858,7 +858,7 @@
 
             <!-- 未绑定配置的说明卡 -->
             <div v-else-if="selectedConfig && !isConfigBound(selectedConfig)" class="ex-card ex-empty inline">
-              <div v-if="waitingExit === selectedConfig.id" class="ex-empty-sub">装好上线后，就可以选它来做 AI 模型加速。</div>
+              <div v-if="waitingExit === selectedConfig.id" class="ex-empty-sub">装好上线并开启 Proxy Server 后，就可以选它作为 AI 加速设备。</div>
               <div v-else class="ex-empty-sub">
                 <b style="color: var(--label)">绑定设备后可用</b><br />
                 共享文件夹、好友组网和远程访问，都需要这个配置先运行在一台设备上。
@@ -912,8 +912,8 @@
         <template v-if="!addCreatedConfig">
           <div class="ex-dlg-head">
             <div class="ex-dlg-head-text">
-              <div class="ex-dlg-title">{{ addingExit ? (exitCandidates.length ? '添加加速出口' : '先准备一个加速出口') : '添加配置' }}</div>
-              <div class="ex-dlg-sub">{{ addingExit ? '用于「' + localDevice?.name + '」的 AI 模型加速' : '一个配置对应一台设备，之后可随时更换设备' }}</div>
+              <div class="ex-dlg-title">{{ addingExit ? (exitCandidates.length ? '添加加速设备' : '先准备一台加速设备') : '添加配置' }}</div>
+              <div class="ex-dlg-sub">{{ addingExit ? '用于「' + localDevice?.name + '」的 AI 加速' : '一个配置对应一台设备，之后可随时更换设备' }}</div>
               <div v-if="!addingExit" class="ex-steps-pill">
                 <i class="on" /><i />第 1 步，共 2 步
               </div>
@@ -979,7 +979,7 @@
           <div class="ex-dlg-head">
             <div class="ex-dlg-head-text">
               <div class="ex-dlg-title">
-                {{ addingExit ? '安装加速出口' : addIsFresh ? '添加配置' : `绑定设备 · ${addCreatedConfig.name}` }}
+                {{ addingExit ? '安装加速设备' : addIsFresh ? '添加配置' : `绑定设备 · ${addCreatedConfig.name}` }}
               </div>
               <div class="ex-dlg-sub">
                 {{ addIsFresh ? '在要接入的设备上完成认领' : '保留组网 IP 与好友关系，换到新设备上运行' }}
@@ -1267,15 +1267,15 @@
       </div>
     </div>
 
-    <!-- ==================== 弹层 3：AI 模型加速（草稿态） ==================== -->
-    <div v-if="showAccelModal" class="ex-overlay" role="dialog" aria-modal="true" aria-label="AI 模型加速">
+    <!-- ==================== 弹层 3：AI 加速（草稿态） ==================== -->
+    <div v-if="showAccelModal" class="ex-overlay" role="dialog" aria-modal="true" aria-label="AI 加速">
       <div class="ex-scrim" @click="!applyingExit && (showAccelModal = false)" />
       <div class="ex-dialog">
         <div class="ex-grabber" />
         <div class="ex-dlg-head">
           <div class="ex-dlg-head-text">
-            <div class="ex-dlg-title">AI 模型加速</div>
-            <div class="ex-dlg-sub">「{{ localDevice?.name }}」访问所选域名时使用加速出口，无需设为网关。</div>
+            <div class="ex-dlg-title">AI 加速</div>
+            <div class="ex-dlg-sub">「{{ localDevice?.name }}」访问所选域名时经由加速设备转发，无需设为网关。</div>
           </div>
           <button type="button" class="ex-btn icon ex-sm ex-dlg-close" aria-label="关闭" @click="!applyingExit && (showAccelModal = false)">
             <ExtremeIcon name="x" :size="15" :stroke-width="2.4" />
@@ -1285,31 +1285,34 @@
         <div class="ex-dlg-body">
           <div class="ex-field">
             <div class="ex-box-head">
-              <span class="ex-label">加速出口</span>
+              <span class="ex-label">加速设备</span>
               <button type="button" class="ex-btn ghost ex-sm" :disabled="applyingExit" @click="addExit">
                 <ExtremeIcon name="plus" :size="14" />添加
               </button>
             </div>
-            <div class="ex-exits" role="radiogroup" aria-label="加速出口">
+            <div class="ex-exits" role="radiogroup" aria-label="加速设备">
               <button v-for="ex in exitCandidates" :key="ex.id" type="button" role="radio"
-                class="ex-exit" :class="{ on: pick?.id === ex.id }" :disabled="applyingExit"
-                :aria-checked="pick?.id === ex.id" @click="accelDraft.exitPeer = ex.id">
+                class="ex-exit" :class="{ on: pick?.id === ex.id, 'is-disabled': !ex.selectable }"
+                :disabled="applyingExit || !ex.selectable"
+                :title="!ex.selectable ? (ex.unavailableReason || '当前不可选') : ''"
+                :aria-checked="pick?.id === ex.id" @click="ex.selectable && (accelDraft.exitPeer = ex.id)">
                 <ExtremeIcon :name="configGlyphKind(ex)" :size="22" />
                 <span class="ex-row-main">
                   <span class="ex-row-title"><span>{{ ex.ownerName ? ex.ownerName + ' · ' : '' }}{{ ex.name }}</span></span>
                   <span class="ex-row-sub">{{ exitDescription(ex) }}</span>
                 </span>
-                <span v-if="isConfigBound(ex)" class="ex-link">{{ connectionStatusLabel(ex) }}</span>
+                <span v-if="!ex.selectable" class="ex-link">{{ ex.unavailableReason || '不可用' }}</span>
+                <span v-else-if="isConfigBound(ex)" class="ex-link">{{ connectionStatusLabel(ex) }}</span>
                 <span class="ex-pack-check"><ExtremeIcon v-if="pick?.id === ex.id" name="check" :size="12" /></span>
               </button>
             </div>
           </div>
-          <div v-if="!pick" class="ex-box">还没有可以直接用的加速出口。选一个未绑定设备的配置去安装，或者点「添加」新建一个。</div>
+          <div v-if="!pick" class="ex-box">还没有可直接使用的加速设备（需为网关设备、已开启 Proxy Server 且有使用权限）。可点「添加」新建并安装一台加速设备。</div>
           <div v-else-if="!isConfigBound(pick)" class="ex-box">
-            {{ waitingExit === pick.id ? '这个出口还没装好，装好上线后会提醒你。' : '这个配置还没有绑定设备。把它绑定到一台 Linux 或 OpenWrt 设备，上线后就能用来加速。' }}
+            {{ waitingExit === pick.id ? '这台加速设备还没装好，装好上线后会提醒你。' : '这个配置还没有绑定设备。把它绑定到一台 Linux 或 OpenWrt 设备，上线后就能用来加速。' }}
           </div>
           <div v-else-if="!exitReady(pick)" class="ex-box">
-            这个出口现在离线。{{ pick.isFriend ? '请好友检查设备是否开机、联网。' : '请检查那台设备是否开机、联网，也可以换一台设备。' }}
+            这台加速设备现在离线。{{ pick.isFriend ? '请好友检查设备是否开机、联网。' : '请检查那台设备是否开机、联网，也可以换一台设备。' }}
             <button v-if="!pick.isFriend" type="button" class="ex-btn ex-sm" @click="installExit(pick)">换设备</button>
           </div>
           <template v-else>
@@ -1914,6 +1917,12 @@ import {
 import { notifyError } from 'src/composables/useNotify'
 import { accountLabelFor, errorMessage as displayError, feedback } from 'src/utils/feedback'
 import UpdateEntry from '../../components/mynet/UpdateEntry.vue'
+import {
+  accelerationDeviceService,
+  resolveAuthoritativeAccelerationState,
+  type AccelerationCapabilityState,
+  type AccelerationDevice,
+} from '../../services/acceleration/accelerationDeviceService'
 import { exitReady, availableExits, initialExit, validateAcceleration, accelerationDraft, machineBound, canBind, createdDevice, isOwned, mergeAcceleration } from './liteConfig'
 import { bindAndConnect } from '../../services/local/deviceBinding'
 import LocalOnboardingPage from '../local/LocalOnboardingPage.vue'
@@ -2062,7 +2071,10 @@ const incomingRemoteActive = ref<RemoteDesktopSession[]>([])
 const respondingRemoteId = ref('')
 const endingRemoteId = ref('')
 
-// AI 模型加速 & 出口分流状态
+// AI 加速 & 加速设备状态
+const authoritativeAccelerationDevices = ref<AccelerationDevice[]>([])
+const accelerationCapability = ref<AccelerationCapabilityState | null>(null)
+const accelerationCapabilityBlocked = ref<string | null>('正在校验云端 AI 加速权限...')
 const selectedExitPeer = ref('')
 const selectedExitLabel = ref('')
 const addingExit = ref(false)
@@ -2239,33 +2251,52 @@ watch(sharedWithMeTotalPages, (total) => {
   if (sharedWithMePage.value > total) sharedWithMePage.value = total
 })
 
-const exitCandidates = computed(() => availableExits(devices.value.map(d => {
-  if (!d.isFriend || d.exitDenied || !localNodeId.value) return d
-  const link = getConnectionPresence(d)
-  if (link.localNodeId !== localNodeId.value || link.remoteNodeId !== d.id ||
-      (link.connectionStatus !== 'direct' && link.connectionStatus !== 'relay')) return d
-  return { ...d, isExitCandidate: true, exitConnected: true }
-}), waitingExit.value))
+const exitCandidates = computed(() => availableExits(authoritativeAccelerationDevices.value.map(d => ({
+  id: String(d.node_id),
+  name: d.access_source === 'friend' && d.owner_name ? `${d.owner_name} · ${d.node_name}` : d.node_name,
+  vip: d.overlay_ip || '',
+  os: formatPlatform(d.platform_os || ''),
+  online: Boolean(d.online),
+  bound: Boolean(d.bound),
+  isLocal: String(d.node_id) === localNodeId.value,
+  isFriend: d.access_source === 'friend',
+  isExitCandidate: true,
+  authoritativeExit: true,
+  accessSource: d.access_source,
+  accessSourceLabel: d.access_source_label,
+  proxyServerState: d.proxy_server_state,
+  selectable: Boolean(d.selectable),
+  unavailableReason: d.unavailable_reason,
+  ...(d.owner_name ? { ownerName: d.owner_name } : {}),
+})), waitingExit.value))
 const pick = computed(() => exitCandidates.value.find(d => d.id === accelDraft.value.exitPeer))
-const canEditAccel = computed(() => !previewOnly.value && !!selectedConfig.value?.isLocal && !!experienceStore.acceleration)
-const accelOn = computed(() => canEditAccel.value && !!experienceStore.acceleration?.enabled)
+const accelBlockedReason = computed<string | null>(() => {
+  if (!isLoggedIn.value) return '请先登录云端账号后再开启 AI 加速'
+  return accelerationCapabilityBlocked.value
+})
+const canEditAccel = computed(() => !previewOnly.value && isLoggedIn.value && !accelBlockedReason.value && !!selectedConfig.value?.isLocal && !!experienceStore.acceleration)
+const accelOn = computed(() => !previewOnly.value && !!selectedConfig.value?.isLocal && !!experienceStore.acceleration?.enabled)
+const canToggleAccel = computed(() => !previewOnly.value && !!selectedConfig.value?.isLocal && !!experienceStore.acceleration && (accelOn.value || (isLoggedIn.value && !accelBlockedReason.value)))
 const cardExit = computed(() => exitCandidates.value.find(d =>
   d.id === (accelOn.value ? selectedExitPeer.value : waitingExit.value)))
 
 function exitDescription(d: ExtremeDevice) {
-  const state = !isConfigBound(d) && waitingExit.value === d.id ? '待安装' : configStatusLabel(d)
-  return [d.isFriend ? '好友' : '自有', d.os, state].filter(Boolean).join(' · ')
+  const sourceLabel = d.accessSourceLabel || (d.isFriend ? '好友共享' : '我的设备')
+  const state = !d.selectable ? (d.unavailableReason || '当前不可选') : (d.online ? '在线' : '离线')
+  return [sourceLabel, d.os, state].filter(Boolean).join(' · ')
 }
 
 const accelSummary = computed(() => {
-  if (!selectedConfig.value?.isLocal) return '请在该设备上设置域名加速。使用加速无需设为网关。'
+  if (!selectedConfig.value?.isLocal) return '请在该设备上设置 AI 加速。使用加速无需设为网关。'
+  if (!isLoggedIn.value) return '请先登录云端账号后再开启 AI 加速'
   const acc = experienceStore.acceleration
-  if (!acc) return '暂时无法读取加速设置'
+  if (!acc) return '暂时无法读取 AI 加速设置'
+  if (!acc.enabled && accelBlockedReason.value) return accelBlockedReason.value
   const ex = cardExit.value
-  if (!acc.enabled) return !ex ? '未开启' : '未开启 · 加速出口' +
-    (ex.online ? '已就绪' : isConfigBound(ex) ? '离线' : '待安装')
-  if (!ex || !isConfigBound(ex)) return '出口不可用，请重新选择'
-  if (!ex.online) return '出口离线，加速未生效'
+  if (!acc.enabled) return !ex ? '未开启' : '未开启 · 加速设备' +
+    (ex.online ? '已就绪' : '离线')
+  if (!ex || !isConfigBound(ex)) return '加速设备不可用，请重新选择'
+  if (!ex.online) return '加速设备离线，AI 加速未生效'
   if (configStatusKey(selectedConfig.value) !== 'online') return '设备离线，上线后生效'
   if (!acc.runtime?.active) return acc.message || '已开启，等待生效'
   const draft = accelerationDraft(acc)
@@ -2547,7 +2578,7 @@ function canManagePeer(dev: ExtremeDevice): boolean {
 
 function heroEyebrow(dev: ExtremeDevice): string {
   if (dev.isLocal) return '本机正在使用'
-  return isConfigBound(dev) ? '我的配置' : dev.id === waitingExit.value ? '加速出口' : '未绑定的配置'
+  return isConfigBound(dev) ? '我的配置' : dev.id === waitingExit.value ? '加速设备' : '未绑定的配置'
 }
 
 function avatarStyle(name: string, size = 34): Record<string, string> {
@@ -2652,15 +2683,6 @@ function formatOverlayIp(raw: unknown): string {
     }
   }
   return s
-}
-
-function isExitCapableNode(item: Record<string, unknown>, os: string): boolean {
-  const nodeType = Number(item.node_type ?? 0)
-  if (os) return isLinuxOrRouter(os)
-  if (Number.isFinite(nodeType) && (nodeType & (4 | 64)) !== 0) {
-    return true
-  }
-  return false
 }
 
 function formatPlatform(raw: string): string {
@@ -2947,11 +2969,14 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
     cloudAuthMissing.value = true
     devicePresenceMap.value = {}
     availablePeerShares.value = []
+    authoritativeAccelerationDevices.value = []
+    accelerationCapability.value = null
+    accelerationCapabilityBlocked.value = '请先登录云端账号后再开启 AI 加速'
     return
   }
 
   const scope = liteKey('cloud')
-  const [nodesRes, routesRes, reqRes, setRes, sharesRes, friendsRes] = await Promise.allSettled([
+  const [nodesRes, routesRes, reqRes, setRes, sharesRes, friendsRes, accelDevicesRes] = await Promise.allSettled([
     liteRead('nodes', () => nodeService.getNodes({ per_page: 100 }, force), force, 5 * metadataInterval),
     liteRead('routes', () => routesService.getOverview(true), force, metadataInterval),
     liteRead('requests', () => pairingService.listRequests(), force, metadataInterval),
@@ -2963,8 +2988,20 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
       metadataInterval,
     ),
     liteRead('friends', fetchFriends, force),
+    liteRead(
+      'acceleration-devices',
+      () => accelerationDeviceService.listDevices({ consumerNodeId: localNodeId.value || undefined, includeOffline: true }),
+      force,
+      metadataInterval,
+    ),
   ])
   if (disposed || scope !== liteKey('cloud')) return
+  const resolvedAccel = accelDevicesRes.status === 'fulfilled'
+    ? resolveAuthoritativeAccelerationState(accelDevicesRes.value, true, false)
+    : resolveAuthoritativeAccelerationState(null, true, true)
+  authoritativeAccelerationDevices.value = resolvedAccel.devices
+  accelerationCapability.value = resolvedAccel.capability
+  accelerationCapabilityBlocked.value = resolvedAccel.blockedReason
 
   const nextPresence: Record<string, DevicePresence> = {}
   const peerShareById = new Map<string, AvailablePeerShare>()
@@ -3019,7 +3056,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
         ...(deviceName ? { deviceName } : {}),
         isLocal,
         isFriend: false,
-        isExitCandidate: isExitCapableNode(item, os),
+        isExitCandidate: false,
         ...(shareInfo?.share_name ? { shareName: shareInfo.share_name, shareRunning: true } : {}),
       })
     }
@@ -3065,7 +3102,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
         isFriend: isCrossUser,
         unverified: !isCrossUser,
         exitDenied,
-        isExitCandidate: linked.has(peerId) && !exitDenied,
+        isExitCandidate: false,
         ...(owner ? { ownerName: owner } : {}),
         ...(routeId ? { routeId } : {}),
         ...(shareInfo?.share_name ? { shareName: shareInfo.share_name, shareRunning: true } : {}),
@@ -3100,7 +3137,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
           os: formatPlatform(node.os_name || node.platform || node.os || peer?.os || ''),
           hardware: [node.hardware_model, node.device_model, node.device_type, node.cloud_provider && 'cloud host'].filter(Boolean).join(' '),
           exitDenied: peer?.exitDenied === true || node.allow_exit === false,
-          isExitCandidate: linked.has(id) && !peer?.exitDenied && node.allow_exit !== false,
+          isExitCandidate: false,
           ...(share?.share_name ? { shareName: share.share_name, shareRunning: true } : {}),
         })
       }
@@ -3461,11 +3498,16 @@ async function executeDangerDialog() {
   }
 }
 
-// ======================== AI 模型加速 & UTC ========================
+// ======================== AI 加速 & UTC ========================
 let originalDraft: ReturnType<typeof accelerationDraft>
-function prepareAcceleration() {
+function prepareAcceleration(allowDisableWhenBlocked = false) {
   const current = experienceStore.acceleration
-  if (!current || !canEditAccel.value || applyingExit.value || detailsLoading.value) return false
+  if (!current || applyingExit.value || detailsLoading.value) return false
+  if (previewOnly.value || !selectedConfig.value?.isLocal) return false
+  if (accelBlockedReason.value && !(allowDisableWhenBlocked && current.enabled)) {
+    notify(accelBlockedReason.value, 'info')
+    return false
+  }
   originalDraft = accelerationDraft(current)
   accelMore.value = false
   accelDraft.value = { ...originalDraft, packIds: [...originalDraft.packIds] }
@@ -3473,7 +3515,7 @@ function prepareAcceleration() {
 }
 
 function openAccelModal() {
-  if (!prepareAcceleration()) return
+  if (!prepareAcceleration(false)) return
   const d = accelDraft.value
   d.exitPeer = initialExit(exitCandidates.value, d.enabled, d.exitPeer, waitingExit.value)
   d.enabled = true
@@ -3483,8 +3525,12 @@ function openAccelModal() {
 }
 
 function toggleAcceleration() {
-  if (!prepareAcceleration()) return
+  if (!prepareAcceleration(true)) return
   const d = accelDraft.value
+  if (!d.enabled && accelBlockedReason.value) {
+    notify(accelBlockedReason.value, 'info')
+    return
+  }
   if (!d.enabled && (waitingExit.value || !exitReady(pick.value) ||
     (!d.packIds.length && !d.customDomainsText))) return openAccelModal()
   d.enabled = !d.enabled
@@ -3496,7 +3542,7 @@ function addExit() {
   if (!showAddConfigModal.value) return
   showAccelModal.value = false
   addingExit.value = true
-  addConfigName.value = '我的加速出口'
+  addConfigName.value = '我的加速设备'
   addTargetPlatform.value = 'linux'
 }
 
@@ -3514,7 +3560,7 @@ function remindExit(d: ExtremeDevice) {
   showAccelModal.value = false
   if (accelOn.value && selectedExitPeer.value === d.id) return
   waitingExit.value = d.id
-  notify('停留在此页面，出口上线后会提醒你')
+  notify('停留在此页面，加速设备上线后会提醒你')
 }
 
 watch(waitingExit, (id, _, cleanup) => {
@@ -3527,7 +3573,7 @@ watch(waitingExit, (id, _, cleanup) => {
   cleanup(() => clearInterval(timer))
 })
 watch(() => exitCandidates.value.find(d => d.id === waitingExit.value)?.online, online => {
-  if (online) notify('加速出口已就绪，可以开启加速了', 'positive')
+  if (online) notify('加速设备已就绪，可以开启 AI 加速了', 'positive')
 })
 watch(() => liteKey('acceleration'), () => {
   waitingExit.value = ''
@@ -3546,7 +3592,7 @@ function toggleDraftPack(packId: string) {
 async function savePreferredExit(id: string) {
   const proxy = await localGatewayApi.getPluginProxy()
   const policy = proxy.local?.policy || proxy.effective?.policy
-  if (!policy) throw new Error('无法读取出口策略')
+  if (!policy) throw new Error('无法读取加速设备策略')
   const exits = policy.exits || []
   const preferred = exits.find(e => String(e.node_id) === id)
   const rest = exits.filter(e => String(e.node_id) !== id)
@@ -3558,8 +3604,12 @@ async function savePreferredExit(id: string) {
 }
 
 async function applyAccelDraft() {
-  if (applyingExit.value || !canEditAccel.value) return
+  if (applyingExit.value || !canToggleAccel.value) return
   const draft = { ...accelDraft.value, packIds: [...accelDraft.value.packIds] }
+  if (draft.enabled && accelBlockedReason.value) {
+    notify(accelBlockedReason.value, 'info')
+    return
+  }
   applyingExit.value = true
   let saved = false
   try {
@@ -4067,7 +4117,7 @@ async function unlinkFriend(dev: ExtremeDevice) {
         await localApi.applyAcceleration()
         await experienceStore.refreshAcceleration()
       } catch {
-        notify('已解除组网，但出口回退失败，请检查加速设置', 'negative')
+        notify('已解除组网，但加速设备回退失败，请检查加速设置', 'negative')
       }
     }
     notify(`已解除与 ${dev.name} 的好友组网`, 'positive')

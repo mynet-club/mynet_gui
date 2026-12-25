@@ -25,7 +25,7 @@
       <AppSettingGroup
         v-if="currentTenant"
         title="网络区服务开关"
-        description="控制当前网络区允许开启的基础网络能力（域名加速、UTC 加速节点服务）"
+        description="控制当前网络区允许开启的基础网络能力（AI 加速、UTC 加速节点服务）"
       >
         <template v-if="!canManageServices && !switchesLoading" #headerAction>
           <span class="ui-pill ui-pill--muted">只读（需网络区管理员权限）</span>
@@ -126,7 +126,7 @@
                         class="ui-dot"
                         :class="tenant.service_switches.proxy.enabled ? 'ui-dot--ok' : 'ui-dot--muted'"
                       />
-                      域名加速
+                      AI 加速
                     </span>
                     <span
                       class="ui-pill"
@@ -238,14 +238,14 @@ const loadServiceSwitches = async () => {
 }
 
 function formatSwitchLabel(key: 'proxy' | 'utc_acceleration', raw?: string): string {
-  if (key === 'proxy') return '域名加速'
+  if (key === 'proxy') return 'AI 加速'
   return raw || 'UTC 加速节点服务'
 }
 
 function formatSwitchDesc(key: 'proxy' | 'utc_acceleration', raw?: string): string {
-  if (!raw) return key === 'proxy' ? '控制当前网络区是否允许开启域名加速服务' : ''
+  if (!raw) return key === 'proxy' ? '控制当前网络区是否允许开启 AI 加速服务' : ''
   if (key === 'proxy') {
-    return raw.replace(/Proxy\s*代理服务|Proxy\s*代理|代理服务/gi, '域名加速')
+    return raw.replace(/Proxy\s*代理服务|Proxy\s*代理|代理服务|域名加速/gi, 'AI 加速')
   }
   return raw
 }

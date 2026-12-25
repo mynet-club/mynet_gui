@@ -47,7 +47,7 @@ export function mergeAcceleration(current: AccelerationConfig, before: Draft, af
     }
   }
   if (exit || (toggle && after.enabled)) next.exit_peer = after.exitPeer
-  if (after.enabled && !next.exit_peer && (toggle || exit)) throw new Error('请先选择一个可用出口')
+  if (after.enabled && !next.exit_peer && (toggle || exit)) throw new Error('请先选择一个可用的加速设备')
   if (domains) {
     const packs = SERVICE_PACKS.filter(p => after.packIds.includes(p.id))
     const extra = after.customDomainsText.toLowerCase().split(/[\s,;]+/).filter(Boolean)
@@ -57,25 +57,41 @@ export function mergeAcceleration(current: AccelerationConfig, before: Draft, af
 }
 
 export function exitReady(d?: ExtremeDevice) {
-  return !!d && (d.online || (d.isFriend && d.exitConnected === true))
+  return !!d && (d.selectable === true || (d.selectable !== false && d.online))
 }
 
-export function availableExits(devices: ExtremeDevice[], waiting = '') {
-  const rank = (d: ExtremeDevice) => d.bound === false ? (d.id === waiting ? 2 : 3) : exitReady(d) ? 0 : 1
-  return devices.filter(d => !d.isLocal && !d.unverified && !d.exitDenied &&
-    (d.bound === false ? !d.isFriend : d.isExitCandidate))
-    .sort((a, b) => rank(a) - rank(b))
+function sourceRank(source?: string): number {
+  if (source === 'personal') return 0
+  if (source === 'friend') return 1
+  if (source === 'tenant') return 2
+  return 3
+}
+
+/**
+ * 仅消费云端权威接口返回的加速设备（authoritativeExit === true），
+ * 不再在前端混入未绑定空配置或自行按 OS / node_type / peers 猜测候选设备。
+ */
+export function availableExits(devices: ExtremeDevice[], _waiting = '') {
+  return devices
+    .filter(d => !d.isLocal && !d.unverified && !d.exitDenied && d.bound !== false && d.authoritativeExit === true && d.isExitCandidate)
+    .sort((a, b) => {
+      const readyCmp = Number(exitReady(b)) - Number(exitReady(a))
+      if (readyCmp !== 0) return readyCmp
+      const srcCmp = sourceRank(a.accessSource) - sourceRank(b.accessSource)
+      if (srcCmp !== 0) return srcCmp
+      return a.id.localeCompare(b.id)
+    })
 }
 
 export function initialExit(exits: ExtremeDevice[], enabled: boolean, saved: string, waiting: string) {
   return [enabled && saved, waiting, saved].find(id => id && exits.some(d => d.id === id)) ||
-    exits.find(d => d.bound !== false)?.id || ''
+    exits.find(d => exitReady(d))?.id || exits[0]?.id || ''
 }
 
 export function validateAcceleration(exit: ExtremeDevice | undefined, draft: Draft) {
   if (!draft.enabled) return
-  if (!exit || !exitReady(exit) || exit.exitDenied || exit.bound === false || exit.id !== draft.exitPeer || !exit.isExitCandidate)
-    throw new Error('请选择一个在线的出口')
+  if (!exit || !exitReady(exit) || exit.exitDenied || exit.bound === false || exit.id !== draft.exitPeer || !exit.isExitCandidate || exit.authoritativeExit !== true)
+    throw new Error('请选择一个在线的加速设备')
   if (!draft.packIds.length && !draft.customDomainsText.split(/[\s,;]+/).some(Boolean))
     throw new Error('请至少选择一个要加速的服务')
 }

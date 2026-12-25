@@ -60,7 +60,7 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
     description: '检查当前进度，一步步引导完成注册、建节点、加好友与分享加速',
     icon: 'explore',
     scopes: ['local'],
-    action: { type: 'prompt', prompt: '新手上手：请先检查我的当前进度，然后一步步带我完成注册登录、建 IP 资源池、配置节点与密钥、加好友节点及分享域名加速。' },
+    action: { type: 'prompt', prompt: '新手上手：请先检查我的当前进度，然后一步步带我完成注册登录、建 IP 资源池、配置节点与密钥、加好友节点及分享 AI 加速。' },
   },
   {
     command: '/nodes',
@@ -89,7 +89,7 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
   {
     command: '/services',
     title: '查看已发布服务',
-    description: '查看我发布的内网服务与代理出口',
+    description: '查看我发布的内网服务与 AI 加速设备',
     icon: 'dns',
     scopes: ['cloud', 'local'],
     action: { type: 'prompt', prompt: '我发布了哪些服务？' },
@@ -188,7 +188,7 @@ export function buildCommonActionGroups(
             label: '检查进度并一步步引导',
             icon: 'explore',
             kind: 'prompt',
-            prompt: '新手上手：请先检查我的当前进度，并在极致版（/lite）内一步步带我完成设备配对、共享目录与域名加速配置。',
+            prompt: '新手上手：请先检查我的当前进度，并在极致版（/lite）内一步步带我完成设备配对、共享目录与 AI 加速配置。',
           },
           {
             id: 'local-cloud-nodes',
@@ -263,7 +263,7 @@ export function buildCommonActionGroups(
             label: '检查进度并一步步引导',
             icon: 'explore',
             kind: 'prompt',
-            prompt: '新手上手：请先检查我的当前进度，然后一步步带我完成注册登录、建 IP 资源池、配置节点与密钥、加好友节点及分享域名加速。',
+            prompt: '新手上手：请先检查我的当前进度，然后一步步带我完成注册登录、建 IP 资源池、配置节点与密钥、加好友节点及分享 AI 加速。',
           },
           {
             id: 'route-ip-resources',
@@ -496,7 +496,7 @@ export function buildFollowUpSuggestions(ctx: FollowUpContext): SuggestedActionB
   const isOnboarding =
     ctx.scope === 'local' &&
     (tools.has('get_onboarding_status') ||
-      /新手|上手|引导|注册|资源池|密钥|公钥|域名加速/.test(combined))
+      /新手|上手|引导|注册|资源池|密钥|公钥|域名加速|AI\s*加速/.test(combined))
   const isLocalDiag =
     ctx.scope === 'local' &&
     (tools.has('local_health_check') ||
@@ -527,7 +527,7 @@ export function buildFollowUpSuggestions(ctx: FollowUpContext): SuggestedActionB
     })
     pushUnique({
       id: 'next-route-local-acc',
-      label: '本机域名加速',
+      label: '本机 AI 加速',
       icon: 'open_in_new',
       kind: 'route',
       route: '/local/acceleration/proxy',

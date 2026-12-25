@@ -1,5 +1,5 @@
 /**
- * 加速节点（出口）探测展示 —— dashboard / 加速页 / 托盘共用文案。
+ * 加速设备探测展示 —— dashboard / AI 加速页 / 托盘共用文案。
  * 数据源：acceleration/status.runtime.exit_probe（mynetd 15s 内存循环）。
  */
 import type { ExitProbeStatus } from '../types/local'

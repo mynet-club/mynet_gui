@@ -2,8 +2,8 @@
   <div class="local-acceleration">
     <!-- 第 0 层：统一页头 -->
     <AppPageHeader
-      title="域名加速"
-      subtitle="按域名规则将指定流量经优选出口节点转发，并支持 DNS 接管与本地三名单叠加。"
+      title="AI 加速"
+      subtitle="按域名规则将指定流量经优选加速设备转发，并支持 DNS 接管与本地三名单叠加。"
       :badge="!draft.enabled ? '已关闭' : !store.acceleration?.runtime?.active ? '未就绪' : '运行中'"
       :badge-tone="draft.enabled && store.acceleration?.runtime?.active ? 'ok' : 'muted'"
       :badge-dot="true"
@@ -30,6 +30,11 @@
       @dismiss="errorMsg = ''"
     />
     <AppNoticeBanner
+      v-else-if="accelBlockedReason"
+      tone="warn"
+      :message="accelBlockedReason"
+    />
+    <AppNoticeBanner
       v-else-if="!draft.enabled"
       tone="info"
       message="加速当前已关闭。开启后可分别设置全局模式和 DNS 接管。"
@@ -37,12 +42,12 @@
     <AppNoticeBanner
       v-else-if="draft.global_mode && !store.acceleration?.runtime?.active"
       tone="warn"
-      :message="store.acceleration?.runtime?.state === 'global_error' ? '全局模式应用失败，请检查防火墙权限和路由。IPv6 阻断未确认。' : '全局模式尚未确认生效，请刷新状态检查 IPv6 阻断与出口路由。'"
+      :message="store.acceleration?.runtime?.state === 'global_error' ? '全局模式应用失败，请检查防火墙权限和路由。IPv6 阻断未确认。' : '全局模式尚未确认生效，请刷新状态检查 IPv6 阻断与加速设备路由。'"
     />
     <AppNoticeBanner
       v-else-if="!draft.dns_enabled && !draft.global_mode"
       tone="warn"
-      message="域名加速已开启，但 DNS 接管未开启：当前仅按出口/路由转发，不做域名加速。"
+      message="AI 加速已开启，但 DNS 接管未开启：当前仅按加速设备/路由转发，不做域名分流。"
     />
 
     <MynetAsyncState :state="store.uiState" :error="store.error" @retry="onRefreshAll">
@@ -57,7 +62,7 @@
           </div>
           <div>
             <div class="ui-hero-title">
-              <span>{{ !draft.enabled ? '域名加速已暂停' : !store.acceleration?.runtime?.active ? '已开启，等待生效' : draft.global_mode ? '全局模式 · IPv4' : '域名分流加速已生效' }}</span>
+              <span>{{ !draft.enabled ? 'AI 加速已暂停' : !store.acceleration?.runtime?.active ? '已开启，等待生效' : draft.global_mode ? '全局模式 · IPv4' : 'AI 加速已生效' }}</span>
               <span
                 v-if="draft.enabled && exitNodeLine"
                 class="ui-pill"
@@ -67,7 +72,7 @@
               </span>
             </div>
             <div class="ui-hero-meta">
-              <span>{{ primaryExitOption ? `主出口 ${primaryExitOption.label}` : '尚未选择出口节点' }}</span>
+              <span>{{ primaryExitOption ? `主加速设备 ${primaryExitOption.label}` : '尚未选择加速设备' }}</span>
               <span v-if="exitNodeDetail">· {{ exitNodeDetail }}</span>
               <span>· 云端 {{ cloudDomains.length }} 条 + 本机 {{ localDomainTotal }} 条</span>
             </div>
@@ -76,12 +81,12 @@
 
         <div class="ui-hero-strip__right">
           <div class="hero-toggle-item">
-            <span class="hero-toggle-label">域名加速</span>
+            <span class="hero-toggle-label">AI 加速</span>
             <q-toggle
               v-model="draft.enabled"
               class="ui-accent-toggle"
               dense
-              :disable="store.applying"
+              :disable="store.applying || (!draft.enabled && !!accelBlockedReason)"
               @update:model-value="onToggleEnabled"
             />
           </div>
@@ -91,7 +96,7 @@
               v-model="draft.dns_enabled"
               class="ui-accent-toggle"
               dense
-              :disable="store.applying || !draft.enabled"
+              :disable="store.applying || !draft.enabled || !cloudLoggedIn"
               @update:model-value="onToggleDns"
             />
           </div>
@@ -101,24 +106,24 @@
       <!-- 第 1 层（形态 B）：分组设置卡（3 条平级 SettingRow，零套娃） -->
       <AppSettingGroup
         title="转发与规则配置"
-        description="点击右侧按钮在独立浮层中完成配置，保存后立即下发至本机域名加速。"
+        description="点击右侧按钮在独立浮层中完成配置，保存后立即下发至本机 AI 加速。"
       >
         <AppSettingRow v-if="store.isDesktop" label="全局模式"
-          hint="除本机直连网段、常用私网、传输端点和直连 IP 外，所有 IPv4 流量均走所选出口。启用期间阻断 IPv6 网络流量，关闭后解除阻断。">
+          hint="除本机直连网段、常用私网、传输端点和直连 IP 外，所有 IPv4 流量均走所选加速设备。启用期间阻断 IPv6 网络流量，关闭后解除阻断。">
           <div class="row-sub">
             {{ draft.global_mode ? '全局模式优先于域名和 IP 名单，关闭后恢复原分流。' :
-              !primaryExitOption ? '请先选择出口节点。' : !draft.enabled ? '请先开启加速。' : '当前按名单分流。' }}
+              !cloudLoggedIn ? '请先登录云端账号。' : !primaryExitOption ? '请先选择加速设备。' : !draft.enabled ? '请先开启 AI 加速。' : '当前按名单分流。' }}
           </div>
           <template #action>
             <q-toggle v-model="draft.global_mode" aria-label="全局模式" class="ui-accent-toggle"
-              :disable="store.applying || (!draft.global_mode && (!primaryExitOption || !draft.enabled))"
+              :disable="store.applying || (!draft.global_mode && (!primaryExitOption || !draft.enabled || !!accelBlockedReason))"
               @update:model-value="onToggleGlobal" />
           </template>
         </AppSettingRow>
-        <!-- Row 1：出口节点 -->
+        <!-- Row 1：加速设备 -->
         <AppSettingRow
-          label="出口节点"
-          hint="按优先级选择主出口与兜底节点"
+          label="加速设备"
+          hint="按优先级选择主加速设备与兜底设备"
         >
           <div class="row-primary">
             <template v-if="primaryExitOption">
@@ -129,24 +134,24 @@
                 +{{ backupExitOptions.length }} 个兜底
               </span>
             </template>
-            <span v-else class="row-muted">尚未选择出口</span>
+            <span v-else class="row-muted">尚未选择加速设备</span>
           </div>
           <div class="row-sub">
             <template v-if="backupExitOptions.length > 0">
               兜底顺序：{{ backupExitOptions.map((o) => o.name).join(' → ') }}
             </template>
             <template v-else>
-              {{ exitNodeDetail || '建议至少配置 1 个兜底出口，主出口不可用时自动切换' }}
+              {{ exitNodeDetail || '建议至少配置 1 个兜底加速设备，主设备不可用时自动切换' }}
             </template>
           </div>
           <template #action>
             <button
               type="button"
               class="ui-btn ui-btn--outline ui-btn--sm"
-              :disabled="!draft.enabled || store.applying"
+              :disabled="!draft.enabled || store.applying || !cloudLoggedIn"
               @click="exitPickerOpen = true"
             >
-              选择出口
+              选择加速设备
             </button>
           </template>
         </AppSettingRow>
@@ -205,17 +210,17 @@
       </AppSettingGroup>
     </MynetAsyncState>
 
-    <!-- 第 2 层：现代出口节点选择器 Modal（彻底替代原生 q-select） -->
+    <!-- 第 2 层：加速设备选择器 Modal -->
     <AppPickerDialog
       v-model="exitPickerOpen"
-      title="选择出口节点"
-      subtitle="可多选，按点击顺序作为出口优先级：第 1 个为主出口，其余自动作为兜底。"
+      title="选择加速设备"
+      subtitle="可多选，按点击顺序作为加速设备优先级：第 1 个为主加速设备，其余自动作为兜底。"
       :options="exitPickerOptions"
       :selected="exitMulti"
       :multiple="true"
       :loading="savingExits"
       search-placeholder="按节点名称或 IP 快速筛选…"
-      confirm-text="应用出口"
+      confirm-text="应用加速设备"
       @confirm="onConfirmExits"
     />
 
@@ -536,7 +541,7 @@
           <span class="drawer-foot-hint">
             {{ domainTab === 'presets'
               ? `已开启 ${enabledPresetCount} / ${AI_DOMAIN_PRESETS.length} 项服务 · 保存后立即同步并生效`
-              : '保存后立即同步本机规则并重载域名加速' }}
+              : '保存后立即同步本机规则并重载 AI 加速' }}
           </span>
           <div class="drawer-foot-actions">
             <button
@@ -570,10 +575,15 @@ import { useAccelerationSync } from '../../stores/useAccelerationSync'
 import { computed, onMounted, ref, watch } from 'vue'
 import { LocalStorage, useQuasar } from 'quasar'
 import { useAuthStore } from '../../stores/auth'
-import { routesService } from '../../services/route/routesService'
-import { socialService } from '../../services/social/socialService'
-import { linkedPeerIds } from '../../utils/linkedPeerIds'
-import { mergeExitPeers, type FriendGroup } from './proxyExits'
+import {
+  accelerationDeviceService,
+  ACCEL_CHECKING_REASON,
+  ACCEL_LOGIN_REQUIRED_REASON,
+  resolveAuthoritativeAccelerationState,
+  validateSelectedAccelerationDevices,
+  type AccelerationDevice,
+} from '../../services/acceleration/accelerationDeviceService'
+import { mapAccelerationDevices, type ExitDeviceOption } from './proxyExits'
 import { formatExitNodeDetail, formatExitNodeLine, exitNodeTone } from '../../utils/exitProbe'
 import {
   AI_DOMAIN_PRESETS,
@@ -615,29 +625,72 @@ const domainsModalOpen = ref(false)
 
 const exitMulti = ref<string[]>([])
 const auth = useAuthStore()
+const cloudLoggedIn = computed(() => Boolean(auth.isAuthenticated))
 const localId = computed(() => String(store.nodeStatus.node_id || ''))
-const linkedIds = ref(new Set<string>())
-const groups = ref<FriendGroup[]>([])
+const authoritativeDevices = ref<AccelerationDevice[]>([])
+const accelerationCapabilityBlocked = ref<string | null>('正在校验云端 AI 加速权限...')
+const accelBlockedReason = computed<string | null>(() => {
+  if (!cloudLoggedIn.value) return '请先登录云端账号后再开启 AI 加速'
+  return accelerationCapabilityBlocked.value
+})
 const exitScope = computed(() => [localId.value, auth.isAuthenticated, auth.user?.user_id,
   auth.currentTenant?.tenant_id] as const)
-watch([exitPickerOpen, exitScope], ([open, scope], [, previousScope], invalidate) => {
-  const [id, signedIn] = scope
-  if (scope !== previousScope || open) {
-    linkedIds.value = new Set()
-    groups.value = []
+
+async function loadAuthoritativeAccelerationDevices() {
+  if (!auth.isAuthenticated) {
+    authoritativeDevices.value = []
+    accelerationCapabilityBlocked.value = '请先登录云端账号后再开启 AI 加速'
+    return
   }
-  if (!open || !id || !signedIn) return
+  if (accelerationCapabilityBlocked.value === null && authoritativeDevices.value.length === 0) {
+    accelerationCapabilityBlocked.value = '正在校验云端 AI 加速权限...'
+  }
+  try {
+    const payload = await accelerationDeviceService.listDevices({
+      consumerNodeId: localId.value || undefined,
+      includeOffline: true,
+    })
+    const resolved = resolveAuthoritativeAccelerationState(payload, true, false)
+    authoritativeDevices.value = resolved.devices
+    accelerationCapabilityBlocked.value = resolved.blockedReason
+  } catch {
+    const resolved = resolveAuthoritativeAccelerationState(null, true, true)
+    authoritativeDevices.value = resolved.devices
+    accelerationCapabilityBlocked.value = resolved.blockedReason
+  }
+}
+
+watch([exitPickerOpen, exitScope], ([open, scope], [, previousScope], invalidate) => {
+  const [, signedIn] = scope
+  if (scope !== previousScope) {
+    authoritativeDevices.value = []
+    accelerationCapabilityBlocked.value = signedIn
+      ? '正在校验云端 AI 加速权限...'
+      : '请先登录云端账号后再开启 AI 加速'
+  }
+  if (!signedIn) {
+    authoritativeDevices.value = []
+    accelerationCapabilityBlocked.value = '请先登录云端账号后再开启 AI 加速'
+    return
+  }
+  if (!open && authoritativeDevices.value.length > 0 && accelerationCapabilityBlocked.value === null) return
   let active = true
   invalidate(() => { active = false })
-  // Local peers remain usable if either cloud request fails.
-  routesService.getOverview(true).then(data => {
-    if (active) linkedIds.value = linkedPeerIds(data.connected_pairs, id)
-  }).catch(() => {})
-  socialService.getAllFriendNodes().then(res => {
-    const rows = res?.data?.friends_nodes ?? res?.data?.data?.friends_nodes ?? res?.friends_nodes
-    if (active && Array.isArray(rows)) groups.value = rows
-  }).catch(() => {})
-})
+  accelerationDeviceService.listDevices({
+    consumerNodeId: localId.value || undefined,
+    includeOffline: true,
+  }).then(payload => {
+    if (!active) return
+    const resolved = resolveAuthoritativeAccelerationState(payload, true, false)
+    authoritativeDevices.value = resolved.devices
+    accelerationCapabilityBlocked.value = resolved.blockedReason
+  }).catch(() => {
+    if (!active) return
+    const resolved = resolveAuthoritativeAccelerationState(null, true, true)
+    authoritativeDevices.value = resolved.devices
+    accelerationCapabilityBlocked.value = resolved.blockedReason
+  })
+}, { immediate: true })
 const cloudDomains = ref<string[]>([])
 const cloudSearch = ref('')
 const domainExpertMode = ref<boolean>(LocalStorage.getItem<boolean>(DOMAIN_EXPERT_MODE_KEY) ?? false)
@@ -672,7 +725,7 @@ const dnsUpstreams = ref<string[]>([])
 const SOURCE_META: Record<string, { label: string; valueHint: string }> = {
   custom: { label: '自定义 custom', valueHint: '下方填写 DNS IP' },
   tenant: { label: '网络区 tenant', valueHint: '租户/平台 DNS' },
-  peer: { label: '对端 peer', valueHint: '出口 VIP / 隧道 DNS' },
+  peer: { label: '对端 peer', valueHint: '加速设备 VIP / 隧道 DNS' },
   clean_public: { label: '公共兜底 clean_public', valueHint: '1.1.1.1 · 8.8.8.8' }
 }
 
@@ -730,41 +783,33 @@ const exitPillTone = computed(() => {
   return 'ui-pill--muted'
 })
 
-interface ExitNodeEntry {
-  value: string
-  name: string
-  ip: string
-  label: string
-}
-
-const exitEntries = computed<ExitNodeEntry[]>(() => {
-  const list = mergeExitPeers(store.nodeStatus.peers || [], store.nodeNames, localId.value, linkedIds.value, groups.value)
-  const allSelected = new Set([...exitMulti.value, ...(draft.value.exit_peer ? [draft.value.exit_peer] : [])])
-  for (const id of allSelected) {
-    if (id && !list.some((o) => o.value === id)) {
-      list.unshift({ value: id, name: id, ip: '', label: id })
-    }
-  }
-  return list
+const exitEntries = computed<ExitDeviceOption[]>(() => {
+  const allSelected = [...exitMulti.value, ...(draft.value.exit_peer ? [draft.value.exit_peer] : [])]
+  return mapAccelerationDevices(authoritativeDevices.value, allSelected, store.nodeNames)
 })
 
 const exitPickerOptions = computed<PickerOption[]>(() =>
   exitEntries.value.map((e) => ({
     value: e.value,
     label: e.name,
-    meta: e.ip || `节点 ID ${e.value}`
+    meta: e.selectable
+      ? (e.meta || e.ip || `设备 ID ${e.value}`)
+      : [e.meta || e.ip || `设备 ID ${e.value}`, e.unavailableReason || '当前不可选'].filter(Boolean).join(' · '),
+    badge: e.selectable ? e.accessSourceLabel : (e.unavailableReason || '不可用'),
+    badgeTone: e.selectable ? 'ok' : 'warn',
+    disabled: !e.selectable,
   }))
 )
 
-const primaryExitOption = computed<ExitNodeEntry | null>(() => {
+const primaryExitOption = computed<ExitDeviceOption | null>(() => {
   const id = exitMulti.value[0] || draft.value.exit_peer
   if (!id) return null
-  return exitEntries.value.find((e) => e.value === id) || { value: id, name: id, ip: '', label: id }
+  return exitEntries.value.find((e) => e.value === id) || mapAccelerationDevices([], [id], store.nodeNames)[0] || null
 })
 
-const backupExitOptions = computed<ExitNodeEntry[]>(() =>
+const backupExitOptions = computed<ExitDeviceOption[]>(() =>
   exitMulti.value.slice(1).map((id) =>
-    exitEntries.value.find((e) => e.value === id) || { value: id, name: id, ip: '', label: id }
+    exitEntries.value.find((e) => e.value === id) || mapAccelerationDevices([], [id], store.nodeNames)[0]!
   )
 )
 
@@ -985,6 +1030,7 @@ async function onRefreshAll() {
   try {
     await Promise.allSettled([
       store.refreshAll(),
+      loadAuthoritativeAccelerationDevices(),
       loadPluginProxyData(),
       loadDnsConfig(),
       loadDomainsData(),
@@ -996,8 +1042,29 @@ async function onRefreshAll() {
   }
 }
 
+function currentSelectedExitIds(): string[] {
+  if (exitMulti.value.length > 0) return exitMulti.value
+  return draft.value.exit_peer ? [draft.value.exit_peer] : []
+}
+
+function validateBeforeEnable(requireExit: boolean): string | null {
+  if (accelBlockedReason.value) return accelBlockedReason.value
+  const ids = currentSelectedExitIds()
+  if (requireExit && ids.length === 0) return '请先选择可用的加速设备'
+  if (ids.length === 0) return null
+  return validateSelectedAccelerationDevices(ids, authoritativeDevices.value, accelBlockedReason.value)
+}
+
 async function onToggleGlobal(v: boolean) {
   errorMsg.value = ''
+  if (v) {
+    const err = validateBeforeEnable(true)
+    if (err) {
+      errorMsg.value = err
+      resetDraftFromStore()
+      return
+    }
+  }
   draft.value.global_mode = v
   try {
     await store.applyAcceleration(draft.value)
@@ -1010,13 +1077,22 @@ async function onToggleGlobal(v: boolean) {
 
 async function onToggleEnabled(v: boolean | number | null) {
   errorMsg.value = ''
-  draft.value.enabled = !!v
-  if (v && !draft.value.global_mode) draft.value.dns_enabled = true
+  const nextEnabled = !!v
+  if (nextEnabled) {
+    const err = validateBeforeEnable(false)
+    if (err) {
+      errorMsg.value = err
+      resetDraftFromStore()
+      return
+    }
+  }
+  draft.value.enabled = nextEnabled
+  if (nextEnabled && !draft.value.global_mode) draft.value.dns_enabled = true
   if (!draft.value.enabled) { draft.value.dns_enabled = false; draft.value.global_mode = false }
   try {
     await store.applyAcceleration(draft.value)
     try { await savePluginProxyPatch({ exits: exitMulti.value }) } catch { /* 不挡总开关 */ }
-    notify(draft.value.enabled ? '域名加速已开启' : '域名加速已关闭')
+    notify(draft.value.enabled ? 'AI 加速已开启' : 'AI 加速已关闭')
   } catch (e) {
     errorMsg.value = displayError(e)
     resetDraftFromStore()
@@ -1025,6 +1101,14 @@ async function onToggleEnabled(v: boolean | number | null) {
 
 async function onToggleDns(v: boolean | number | null) {
   errorMsg.value = ''
+  if (v) {
+    const err = validateBeforeEnable(false)
+    if (err) {
+      errorMsg.value = err
+      resetDraftFromStore()
+      return
+    }
+  }
   if (v && !draft.value.enabled) draft.value.enabled = true
   draft.value.dns_enabled = !!v
   try {
@@ -1037,17 +1121,22 @@ async function onToggleDns(v: boolean | number | null) {
 }
 
 async function onConfirmExits(nextIds: string[]) {
-  savingExits.value = true
   errorMsg.value = ''
+  const validationErr = validateSelectedAccelerationDevices(nextIds, authoritativeDevices.value, accelBlockedReason.value)
+  if (validationErr) {
+    errorMsg.value = validationErr
+    return
+  }
+  savingExits.value = true
   try {
     exitMulti.value = nextIds
     draft.value.exit_peer = nextIds[0] || ''
     await store.applyAcceleration(draft.value)
     await savePluginProxyPatch({ exits: nextIds })
     exitPickerOpen.value = false
-    notify('出口节点优先级已应用生效')
+    notify('加速设备优先级已应用生效')
   } catch (e) {
-    errorMsg.value = `更新出口节点失败：${displayError(e)}`
+    errorMsg.value = `更新加速设备失败：${displayError(e)}`
   } finally {
     savingExits.value = false
   }
