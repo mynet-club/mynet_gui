@@ -67,27 +67,27 @@ describe('Lite 配置管理', () => {
 })
 
 describe('加速设置往返', () => {
-  it('部分命中域名包时不丢失自定义域名，未编辑或仅改 UTC 不提交 PUT', () => {
-    const draft = accelerationDraft(config, false)
+  it('部分命中域名包时不丢失自定义域名，未编辑不提交 PUT，草稿独立于 UTC', () => {
+    const draft = accelerationDraft(config)
     expect(draft.packIds).toEqual([])
     expect(draft.customDomainsText).toBe('github.com\nexample.org')
     expect(mergeAcceleration(config, draft, draft)).toBeNull()
-    expect(mergeAcceleration(config, draft, { ...draft, utcEnabled: true })).toBeNull()
+    expect(draft).not.toHaveProperty('utcEnabled')
   })
   it('只改域名时保留全局模式、DNS 开关及最新的解析服务器', () => {
-    const draft = accelerationDraft(config, true)
+    const draft = accelerationDraft(config)
     const current = { ...config, custom_dns: ['192.0.2.1'] }
     const next = mergeAcceleration(current, draft, { ...draft, customDomainsText: 'example.net' })
     expect(next).toEqual({ ...current, custom_domains: ['example.net'] })
   })
   it('移除完整服务包仅移除其域名，关闭加速不重置其他配置', () => {
     const current = { ...config, custom_domains: [...SERVICE_PACKS[0]!.domains, 'extra.org'] }
-    const draft = accelerationDraft(current, false)
+    const draft = accelerationDraft(current)
     expect(mergeAcceleration(current, draft, { ...draft, packIds: [] })?.custom_domains).toEqual(['extra.org'])
     expect(mergeAcceleration(current, draft, { ...draft, enabled: false })).toEqual({ ...current, enabled: false })
   })
   it('已有出口不代表加速已启用', () => {
-    expect(accelerationDraft({ ...config, enabled: false }, false).enabled).toBe(false)
+    expect(accelerationDraft({ ...config, enabled: false }).enabled).toBe(false)
   })
 })
 
@@ -114,12 +114,12 @@ describe('Lite 加速出口', () => {
     expect([...linked]).toEqual(['a', 'b'])
     const friend = { ...offline, id: 'b', isFriend: true, os: '', exitConnected: true }
     expect(availableExits([friend, { ...friend, id: 'a', exitDenied: true }])).toEqual([friend])
-    const draft = accelerationDraft({ ...config, exit_peer: friend.id }, false)
+    const draft = accelerationDraft({ ...config, exit_peer: friend.id })
     expect(() => validateAcceleration(friend, draft)).not.toThrow()
     expect(() => validateAcceleration({ ...friend, exitDenied: true }, draft)).toThrow()
   })
   it('开启需要在线出口和服务，关闭不依赖出口状态', () => {
-    const draft = accelerationDraft({ ...config, exit_peer: live.id }, false)
+    const draft = accelerationDraft({ ...config, exit_peer: live.id })
     expect(() => validateAcceleration(live, draft)).not.toThrow()
     expect(() => validateAcceleration(offline, { ...draft, exitPeer: offline.id })).toThrow('在线')
     expect(() => validateAcceleration(live, { ...draft, customDomainsText: ' , ' })).toThrow('服务')

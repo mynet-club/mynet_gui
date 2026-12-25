@@ -203,6 +203,11 @@
             <button class="ex-btn primary ex-sm" @click="previewOnly = false">去绑定</button>
           </div>
           <template v-if="!daemonUnavailable">
+            <div v-if="selectedConfig?.isFriend">
+              <button type="button" class="ex-btn ghost ex-sm" @click="backToFriends">
+                <ExtremeIcon name="chevR" :size="16" style="transform: rotate(180deg)" />返回好友列表
+              </button>
+            </div>
             <!-- Hero 配置概览卡 -->
             <section v-if="selectedConfig" class="ex-hero ex-card" aria-label="配置概览">
               <span class="ex-glyph ex-lg" :class="deviceIconClass(selectedConfig)" :title="deviceLabels[deviceKind(selectedConfig)]">
@@ -214,7 +219,7 @@
                   <span v-if="selectedConfig.isLocal && localDriver">· {{ localDriver }}</span>
                 </div>
                 <div class="ex-heading">
-                  <h1 class="ex-hero-title">{{ selectedConfig.name }}</h1>
+                  <h1 class="ex-hero-title">{{ selectedConfig.isFriend ? selectedConfig.ownerName + ' · ' : '' }}{{ selectedConfig.name }}</h1>
                   <span v-if="selectedConfig.gateway !== undefined">{{ selectedConfig.gateway ? '网关' : '普通节点' }}</span>
                 </div>
                 <div v-if="isConfigBound(selectedConfig)" class="ex-spec">{{ deviceSummary(selectedConfig) }}</div>
@@ -273,6 +278,16 @@
                   </button>
                 </template>
 
+                <template v-else-if="selectedConfig.isFriend">
+                  <button v-if="selectedConfig.ownerId && isLocalMode()" type="button" class="ex-btn tonal"
+                    :disabled="!xferPanel?.available"
+                    :title="xferPanel?.available ? '向这台设备发送文件' : '快传不可用，请检查本机登录状态和 Agent 版本'"
+                    @click="xferPanel?.openSendDialog({ id: selectedConfig.ownerId, name: selectedConfig.ownerName || selectedConfig.name }, selectedConfig.id)">
+                    <ExtremeIcon name="send" :size="16" />文件快传
+                  </button>
+                  <button v-if="selectedConfig.routeId" type="button" class="ex-btn ghost-danger"
+                    :disabled="unlinking" @click="confirmUnlinkFriend(selectedConfig)">解除组网</button>
+                </template>
                 <!-- 非本机已绑定配置操作 -->
                 <template v-else-if="isConfigBound(selectedConfig)">
                   <button v-if="canBind(selectedConfig) && selectedConfig.machineId !== undefined"
@@ -450,7 +465,22 @@
               </div>
             </section>
 
-            <section v-if="selectedConfig && isConfigBound(selectedConfig)" class="ex-card ex-rows ex-accel" aria-label="AI 模型加速">
+            <section v-if="selectedConfig?.isLocal && isLocalMode()" class="ex-card ex-rows ex-accel" aria-label="UTC 组网加速">
+              <div class="ex-share-head">
+                <span class="ex-glyph k-devices"><ExtremeIcon name="devices" :size="18" /></span>
+                <div class="ex-row-main">
+                  <h2 class="ex-row-title">UTC 组网加速</h2>
+                  <div class="ex-row-sub" :title="utcSummary">{{ utcSummary }}</div>
+                </div>
+                <button type="button" class="ex-btn ghost ex-sm" :disabled="previewOnly || togglingUtc"
+                  @click="router.push({ name: 'acceleration-utc' })">管理连接</button>
+                <button type="button" class="ex-switch" :class="{ on: utcEnabled }" role="switch"
+                  :aria-checked="utcEnabled" aria-label="UTC 组网加速"
+                  :disabled="previewOnly || !utcAvailable || detailsLoading || togglingUtc || !localNodeId"
+                  @click="setUtcEnabled(!utcEnabled)" />
+              </div>
+            </section>
+            <section v-if="selectedConfig?.isLocal" class="ex-card ex-rows ex-accel" aria-label="AI 模型加速">
               <div class="ex-share-head">
                 <span class="ex-glyph k-bolt"><ExtremeIcon name="bolt" :size="18" /></span>
                 <div class="ex-row-main">
@@ -692,7 +722,9 @@
                 </div>
               </template>
 
-              <!-- 远端自有配置：展示该配置的共享入口 -->
+              <div v-else-if="selectedConfig.isFriend && !selectedConfig.shareRunning && !findMountedShare(selectedConfig)"
+                class="ex-card ex-empty inline">暂无可访问的共享目录</div>
+              <!-- 远端设备仅展示对方开放的共享入口 -->
               <template v-else>
                 <div class="ex-card ex-rows">
                   <div class="ex-row-item">
@@ -730,8 +762,9 @@
               </template>
             </section>
 
+            <FriendXferPanel v-if="(selectedConfig?.isLocal || selectedConfig?.isFriend) && isLocalMode() && !previewOnly" ref="xferPanel" />
             <!-- ================= 好友分区 ================= -->
-            <section v-if="selectedConfig && isConfigBound(selectedConfig)" class="ex-section" :inert="previewOnly">
+            <section v-if="selectedConfig && !selectedConfig.isFriend && isConfigBound(selectedConfig)" class="ex-section" :inert="previewOnly">
               <div class="ex-section-head">
                 <h2 class="ex-section-title">
                   好友
@@ -754,7 +787,6 @@
                 </button>
               </div>
 
-              <FriendXferPanel v-if="selectedConfig.isLocal && isLocalMode() && !previewOnly" ref="xferPanel" />
               <div v-if="displayedFriends.length === 0 && !selectedConfig.isLocal" class="ex-card ex-empty inline">
                 <span class="ex-glyph k-users"><ExtremeIcon name="users" :size="18" /></span>
                 <div class="ex-empty-sub">好友组网关系以本机配置为主。切换到本机配置可查看或添加好友。</div>
@@ -772,24 +804,24 @@
 
               <div v-else class="ex-card ex-rows">
                 <div v-if="!friendView.total" class="ex-empty inline">暂无{{ friendFilters.find(opt => opt.id === friendFilter)?.label }}设备</div>
-                <div v-for="fr in friendView.items" :key="fr.id" class="ex-row-item hoverable">
-                  <template v-if="'emptyFriend' in fr">
+                <template v-for="fr in friendView.items" :key="fr.id">
+                  <div v-if="'emptyFriend' in fr" class="ex-row-item">
                     <span class="ex-glyph k-users"><ExtremeIcon name="users" :size="21" /></span>
                     <div class="ex-row-main">
                       <div class="ex-row-title">{{ fr.name }}</div>
                       <div class="ex-row-sub">{{ friendDirectory?.pairs ? '暂无已组网设备' : '暂时无法获取组网关系' }}</div>
                     </div>
-                  </template>
-                  <template v-else>
+                  </div>
+                  <button v-else type="button" class="ex-row-item ex-friend-device hoverable"
+                    :data-friend-device="fr.id" @click="selectConfig(fr.id)">
                     <span class="ex-glyph" :class="deviceIconClass(fr)" :title="deviceLabels[deviceKind(fr)]">
                       <ExtremeIcon :name="configGlyphKind(fr)" :size="21" :stroke-width="1.65" />
                     </span>
-                    <div class="ex-row-main">
-                      <div class="ex-row-title">
+                    <span class="ex-row-main">
+                      <span class="ex-row-title">
                         <span>{{ fr.ownerName ? `${fr.ownerName} · ${fr.name}` : fr.name }}</span>
-                        <span v-if="fr.isExitCandidate" class="ex-tag purple">可作出口</span>
-                      </div>
-                      <div class="ex-row-sub">
+                      </span>
+                      <span class="ex-row-sub">
                         <span
                           v-if="!isLocalMode()" class="ex-sdot"
                           :class="`s-${configStatusKey(fr)}`"
@@ -798,49 +830,14 @@
                         />
                         <span class="ex-mono">{{ fr.vip || '等待分配 IP' }}</span>
                         <template v-if="fr.os"> · {{ fr.os }}</template>
-                      </div>
-                    </div>
-                    <div class="ex-row-trail">
-                      <button v-if="fr.ownerId && xferPanel" type="button" class="ex-btn tonal ex-sm"
-                        :disabled="!xferPanel.available"
-                        :title="xferPanel.available ? '向这台设备发送文件' : '快传不可用，请检查本机登录状态和 Agent 版本'"
-                        @click="xferPanel?.openSendDialog({ id: fr.ownerId, name: fr.ownerName || fr.name }, fr.id)">文件快传</button>
-                      <button
-                        v-if="fr.shareRunning"
-                        type="button"
-                        class="ex-btn tonal ex-sm"
-                        :disabled="!canAttemptPeerNetwork(fr) || openingSharePeerId === fr.id"
-                        @click="openPeerShareForDevice(fr)"
-                      >
-                        <ExtremeIcon name="folder" :size="15" />
-                        <span class="only-wide">{{ openingSharePeerId === fr.id ? '挂载中…' : findMountedShare(fr) ? '打开' : '打开共享' }}</span>
-                      </button>
-                      <button
-                        v-if="fr.shareRunning && findMountedShare(fr)"
-                        type="button"
-                        class="ex-btn ghost ex-sm"
-                        :disabled="unmountingShareKey === shareMountKey(fr.vip, findMountedShare(fr)?.share_name || fr.shareName)"
-                        @click="unmountPeerShareForDevice(fr)"
-                      >
-                        {{ unmountingShareKey === shareMountKey(fr.vip, findMountedShare(fr)?.share_name || fr.shareName) ? '推出中…' : '推出' }}
-                      </button>
-                      <button
-                        v-if="fr.routeId"
-                        type="button"
-                        class="ex-btn ghost-danger icon ex-sm"
-                        title="解除组网"
-                        aria-label="解除组网"
-                        :disabled="unlinking"
-                        @click="confirmUnlinkFriend(fr)"
-                      >
-                        <ExtremeIcon name="unlink" :size="16" />
-                      </button>
-                    </div>
+                      </span>
+                    </span>
                     <NodeIndicators v-if="isLocalMode() && !fr.isLocal" :key="liteKey(fr.id)"
                       :device="getDevicePresence(fr)" :link="getConnectionPresence(fr)"
                       :traffic="traffic[fr.id]" />
-                  </template>
-                </div>
+                    <ExtremeIcon name="chevR" :size="16" />
+                  </button>
+                </template>
                 <div v-if="friendView.pages > 1" class="ex-section-foot">
                   <span>共 {{ friendView.total }} 条</span>
                   <button type="button" class="ex-btn ghost ex-sm" :disabled="friendView.current <= 1" @click="friendPageNo = friendView.current - 1">上一页</button>
@@ -1344,22 +1341,6 @@
               />
             </div>
 
-            <div class="ex-toggle-row">
-              <div class="grow">
-                <div class="ex-toggle-title">UTC 加密通道</div>
-                <div class="ex-toggle-sub">UDP 受限或跨运营商丢包时，自动切换到加密 TCP 通道</div>
-              </div>
-              <button
-                type="button"
-                class="ex-switch"
-                :class="{ on: accelDraft.utcEnabled }"
-                role="switch"
-                :aria-checked="accelDraft.utcEnabled"
-                :disabled="!utcAvailable || detailsLoading"
-                aria-label="UTC 加密通道"
-                @click="accelDraft.utcEnabled = !accelDraft.utcEnabled"
-              />
-            </div>
             </template>
           </template>
         </div>
@@ -1897,7 +1878,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, toRaw, unref, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, reactive, toRaw, unref, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { addresses, desktopTarget, deviceSummary, gatewayRole, reportDetails } from './nodeOverview'
 import { cloudKernel, deviceKind, deviceLabels } from './deviceKind'
@@ -2086,6 +2067,13 @@ const utcAvailable = ref(false)
 const utcEnabled = ref(false)
 const utcRunning = ref(false)
 const togglingUtc = ref(false)
+const utcSummary = computed(() => {
+  if (togglingUtc.value) return '正在更新组网加速…'
+  if (detailsLoading.value) return '正在读取状态…'
+  if (!utcAvailable.value) return '暂时无法读取 UTC 状态'
+  if (!utcEnabled.value) return '通过加密 TCP 通道改善设备间连接'
+  return utcRunning.value ? '已开启 · 通道运行中' : '已开启 · 通道未运行'
+})
 
 // 加速弹层草稿态
 const accelDraft = ref({
@@ -2093,7 +2081,6 @@ const accelDraft = ref({
   exitPeer: '',
   packIds: ['ai'] as string[],
   customDomainsText: '',
-  utcEnabled: false,
 })
 
 // 好友配对状态
@@ -2167,22 +2154,25 @@ const friendConfigs = computed(() => {
 
 const localDevice = computed(() => myConfigs.value.find((d) => d.isLocal) || null)
 
-const selectedConfig = computed(
-  () => myConfigs.value.find((d) => d.id === selectedId.value) || localDevice.value || null,
-)
-
 const friendDirectory = ref<{
   scope: string
   groups: Parameters<typeof friendRows>[1]
   pairs: Parameters<typeof friendRows>[2]
 }>()
-const displayedFriends = computed(() => {
+const localFriends = computed(() => {
   const directory = friendDirectory.value
-  if (!selectedConfig.value?.isLocal || directory?.scope !== liteKey('cloud')) return []
-  return friendRows(friendConfigs.value, directory.groups, directory.pairs, selectedConfig.value.id)
+  if (!localDevice.value || directory?.scope !== liteKey('cloud')) return []
+  return friendRows(friendConfigs.value, directory.groups, directory.pairs, localDevice.value.id)
 })
 
-const friendView = computed(() => friendPage(displayedFriends.value, friendFilter.value, friendPageNo.value,
+const selectedConfig = computed(() => {
+  const own = myConfigs.value.find(d => d.id === selectedId.value)
+  if (own) return own
+  const friend = localFriends.value.find(d => d.id === selectedId.value)
+  return friend && !('emptyFriend' in friend) ? friend : localDevice.value
+})
+const displayedFriends = computed(() => selectedConfig.value?.isLocal ? localFriends.value : [])
+const friendView = computed(() => friendPage(localFriends.value, friendFilter.value, friendPageNo.value,
   d => 'emptyFriend' in d ? null : getDevicePresence(d).deviceStatus))
 watch(() => friendView.value.pages, pages => { friendPageNo.value = Math.min(friendPageNo.value, pages) })
 const pickerGroups = computed(() => shareGroups([...myConfigs.value, ...friendConfigs.value], localDevice.value?.vip || '', shareConfig.value.allowed_ips || []))
@@ -2263,7 +2253,7 @@ const accelSummary = computed(() => {
   if (!ex.online) return '出口离线，加速未生效'
   if (configStatusKey(selectedConfig.value) !== 'online') return '设备离线，上线后生效'
   if (!acc.runtime?.active) return acc.message || '已开启，等待生效'
-  const draft = accelerationDraft(acc, utcEnabled.value)
+  const draft = accelerationDraft(acc)
   const names = SERVICE_PACKS.filter(p => draft.packIds.includes(p.id)).map(p => p.label)
   if (draft.customDomainsText) names.push(draft.customDomainsText.split('\n').length + ' 个自定义域名')
   return names.length ? '正在加速：' + names.join('、') : '正在加速'
@@ -2523,6 +2513,15 @@ function selectConfig(id: string) {
   selectedId.value = id
   editingSharePath.value = false
   if (mainScrollEl.value) mainScrollEl.value.scrollTop = 0
+}
+
+async function backToFriends() {
+  const id = selectedId.value
+  selectConfig(localDevice.value?.id || '')
+  await nextTick()
+  const row = mainScrollEl.value?.querySelector<HTMLElement>(`[data-friend-device="${CSS.escape(id)}"]`)
+  row?.focus({ preventScroll: true })
+  row?.scrollIntoView({ block: 'center' })
 }
 
 function selectConfigFromPicker(id: string) {
@@ -3068,10 +3067,7 @@ watch(() => [experienceStore.nodeStatus, experienceStore.nodeStale] as const, ([
 function displayDevices(map: Map<string, ExtremeDevice>) {
   const list = Array.from(map.values())
   devices.value = list
-  const own = list.filter(isOwned)
-  if (!selectedId.value || !own.some((d) => d.id === selectedId.value)) {
-    selectedId.value = own.find((d) => d.isLocal)?.id || ''
-  }
+  selectedId.value = selectedConfig.value?.id || ''
 }
 
 // 云端写操作只淘汰受影响的数据，避免连带重读本机配置和无关的云端信息。
@@ -3349,7 +3345,7 @@ function confirmUnlinkFriend(fr: ExtremeDevice) {
   const friendLabel = fr.ownerName ? `${fr.ownerName} · ${fr.name}` : fr.name
   dangerDialog.value = {
     title: `解除与「${friendLabel}」的组网？`,
-    desc: '解除后立即断开双向组网；若当前加速出口指向该配置，将自动切回本机直连。',
+    desc: '解除后将立即断开双向组网，无法继续访问对方的共享目录或发送文件。',
     btnText: '解除组网',
     run: async () => {
       await unlinkFriend(fr)
@@ -3375,7 +3371,7 @@ let originalDraft: ReturnType<typeof accelerationDraft>
 function prepareAcceleration() {
   const current = experienceStore.acceleration
   if (!current || !canEditAccel.value || applyingExit.value || detailsLoading.value) return false
-  originalDraft = accelerationDraft(current, utcEnabled.value)
+  originalDraft = accelerationDraft(current)
   accelMore.value = false
   accelDraft.value = { ...originalDraft, packIds: [...originalDraft.packIds] }
   return true
@@ -3476,7 +3472,6 @@ async function applyAccelDraft() {
     const cached = experienceStore.acceleration
     if (!cached) throw new Error('请先刷新本机配置')
     const changed = mergeAcceleration(cached, originalDraft, draft)
-    const utcChanged = draft.utcEnabled !== originalDraft.utcEnabled
     if (changed) {
       const current = await localApi.getAcceleration()
       const next = mergeAcceleration(current, originalDraft, draft)
@@ -3487,10 +3482,9 @@ async function applyAccelDraft() {
       if (draft.exitPeer && draft.exitPeer !== originalDraft.exitPeer) await savePreferredExit(draft.exitPeer)
       await localApi.applyAcceleration()
     }
-    if (utcChanged) await setUtcEnabled(draft.utcEnabled)
     if (draft.enabled) waitingExit.value = ''
     showAccelModal.value = false
-    if (changed || utcChanged) notify('已应用加速设置', 'positive')
+    if (changed) notify('已应用加速设置', 'positive')
   } catch (err) {
     notify((saved ? '部分设置已保存，请检查运行状态。' : '') + displayError(err, '应用加速配置失败'), 'negative')
   } finally {
@@ -3505,18 +3499,24 @@ async function applyAccelDraft() {
 }
 
 async function setUtcEnabled(next: boolean) {
+  const node = localNodeId.value
+  if (togglingUtc.value || !node || !selectedConfig.value?.isLocal || previewOnly.value) return
+  const scope = liteKey('utc')
   togglingUtc.value = true
   try {
-    if (next) {
-      const node = localNodeId.value
-      if (!node) throw new Error('请先选择本机在线节点')
-      await localApi.utcAction({ operation: 'enable', node_id: node })
-    }
+    const result = next ? await localApi.utcAction({ operation: 'enable', node_id: node }) : null
     const res = next ? await localApi.getUtcStatus() : await localApi.putUtcAcceleration(false)
-    experienceStore.invalidateSettings(liteKey('utc'))
+    if (disposed || scope !== liteKey('utc')) return
     utcEnabled.value = !!res.enabled
     utcRunning.value = !!res.running
+    if (result?.message) notify(result.message)
+  } catch (err) {
+    if (!disposed && scope === liteKey('utc')) {
+      notify(displayError(err, '更新 UTC 组网加速失败'), 'negative')
+      await loadDetails(true)
+    }
   } finally {
+    experienceStore.invalidateSettings(scope)
     togglingUtc.value = false
   }
 }

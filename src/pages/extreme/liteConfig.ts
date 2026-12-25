@@ -16,7 +16,7 @@ export function canBind(d: ExtremeDevice) {
   return isOwned(d) && !d.isLocal && !d.online
 }
 
-export function accelerationDraft(config: AccelerationConfig, utcEnabled: boolean) {
+export function accelerationDraft(config: AccelerationConfig) {
   const domains = config.custom_domains || []
   const matched = SERVICE_PACKS.filter(p => p.domains.every(d => domains.includes(d)))
   const covered = new Set(matched.flatMap(p => p.domains))
@@ -25,7 +25,6 @@ export function accelerationDraft(config: AccelerationConfig, utcEnabled: boolea
     exitPeer: config.exit_peer || '',
     packIds: matched.map(p => p.id),
     customDomainsText: domains.filter(d => !covered.has(d)).join('\n'),
-    utcEnabled,
   }
 }
 
