@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { friendPage, shareGroups } from './shareDevices'
+import { friendPage, friendRows, shareGroups } from './shareDevices'
 import type { ExtremeDevice } from './extremePresets'
 
 function device(id: number, ownerName = ''): ExtremeDevice {
@@ -35,4 +35,56 @@ it('excludes unmanaged and unknown devices from offline counts', () => {
   const result = friendPage([...states], 'offline', 1, state => state)
   expect(result.items).toEqual(['offline'])
   expect(result.counts).toEqual({ all: 3, online: 0, offline: 1, unmanaged: 1, unknown: 1 })
+})
+
+it('keeps configured friends and marks only locally paired devices as linked', () => {
+  const devices = [
+    { ...device(1), isLocal: true },
+    { ...device(2, '甲'), ownerId: '10' },
+    { ...device(3, '甲'), ownerId: '10' },
+    { ...device(4, '乙'), ownerId: '20' },
+    { ...device(5, '其他配置'), ownerId: '30' },
+  ]
+  const groups = [
+    { friend_id: 10, friend_name: '甲原名', friend_alias: '甲别名' },
+    { friend_id: 20, friend_name: '乙' },
+  ]
+  const result = friendRows(devices, groups, [
+    { node_id: '2', target_node_id: '1' },
+    { node_id: '1', target_node_id: '3' },
+    { node_id: '4', target_node_id: '6' },
+    { node_id: '5', target_node_id: '1' },
+  ], '1')
+
+  expect(result).toEqual([
+    devices[1], devices[2],
+    { id: 'friend:20', name: '乙', emptyFriend: true },
+  ])
+})
+
+it('retains zero-device and unpaired friends as empty rows', () => {
+  expect(friendRows([], [
+    { friend_id: 10, friend_name: '零设备' },
+    { friend_id: 20, friend_alias: '尚未建联' },
+  ], [], '1')).toEqual([
+    { id: 'friend:10', name: '零设备', emptyFriend: true },
+    { id: 'friend:20', name: '尚未建联', emptyFriend: true },
+  ])
+  expect(friendRows([{ ...device(2, '甲'), ownerId: '10' }],
+    [{ friend_id: 10, friend_name: '甲' }], undefined, '1')).toEqual([
+    { id: 'friend:10', name: '甲', emptyFriend: true },
+  ])
+})
+
+it('keeps empty friend rows in all pagination without assigning device states', () => {
+  const rows = friendRows([], Array.from({ length: 11 }, (_, i) => ({
+    friend_id: i + 1, friend_name: '好友' + (i + 1),
+  })), [], '1')
+  const status = (row: (typeof rows)[number]) => 'emptyFriend' in row ? null : 'online' as const
+  const all = friendPage(rows, 'all', 2, status)
+  expect(all.items).toHaveLength(1)
+  expect(all.items[0]).toEqual({ id: 'friend:11', name: '好友11', emptyFriend: true })
+  expect(all.counts).toEqual({ all: 11, online: 0, offline: 0, unmanaged: 0, unknown: 0 })
+  expect(friendPage(rows, 'online', 1, status).items).toEqual([])
+  expect(friendPage(rows, 'online', 1, status).counts).toEqual(all.counts)
 })

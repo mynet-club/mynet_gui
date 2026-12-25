@@ -773,67 +773,76 @@
               <div v-else class="ex-card ex-rows">
                 <div v-if="!friendView.total" class="ex-empty inline">暂无{{ friendFilters.find(opt => opt.id === friendFilter)?.label }}设备</div>
                 <div v-for="fr in friendView.items" :key="fr.id" class="ex-row-item hoverable">
-                  <span class="ex-glyph" :class="deviceIconClass(fr)" :title="deviceLabels[deviceKind(fr)]">
-                    <ExtremeIcon :name="configGlyphKind(fr)" :size="21" :stroke-width="1.65" />
-                  </span>
-                  <div class="ex-row-main">
-                    <div class="ex-row-title">
-                      <span>{{ fr.ownerName ? `${fr.ownerName} · ${fr.name}` : fr.name }}</span>
-                      <span v-if="fr.isExitCandidate" class="ex-tag purple">可作出口</span>
+                  <template v-if="'emptyFriend' in fr">
+                    <span class="ex-glyph k-users"><ExtremeIcon name="users" :size="21" /></span>
+                    <div class="ex-row-main">
+                      <div class="ex-row-title">{{ fr.name }}</div>
+                      <div class="ex-row-sub">{{ friendDirectory?.pairs ? '暂无已组网设备' : '暂时无法获取组网关系' }}</div>
                     </div>
-                    <div class="ex-row-sub">
-                      <span
-                        v-if="!isLocalMode()" class="ex-sdot"
-                        :class="`s-${configStatusKey(fr)}`"
-                        :title="sidebarStatusTooltip(fr)"
-                        style="width: 6px; height: 6px; margin-right: 6px; vertical-align: middle; box-shadow: none"
-                      />
-                      <span class="ex-mono">{{ fr.vip || '等待分配 IP' }}</span>
-                      <template v-if="fr.os"> · {{ fr.os }}</template>
+                  </template>
+                  <template v-else>
+                    <span class="ex-glyph" :class="deviceIconClass(fr)" :title="deviceLabels[deviceKind(fr)]">
+                      <ExtremeIcon :name="configGlyphKind(fr)" :size="21" :stroke-width="1.65" />
+                    </span>
+                    <div class="ex-row-main">
+                      <div class="ex-row-title">
+                        <span>{{ fr.ownerName ? `${fr.ownerName} · ${fr.name}` : fr.name }}</span>
+                        <span v-if="fr.isExitCandidate" class="ex-tag purple">可作出口</span>
+                      </div>
+                      <div class="ex-row-sub">
+                        <span
+                          v-if="!isLocalMode()" class="ex-sdot"
+                          :class="`s-${configStatusKey(fr)}`"
+                          :title="sidebarStatusTooltip(fr)"
+                          style="width: 6px; height: 6px; margin-right: 6px; vertical-align: middle; box-shadow: none"
+                        />
+                        <span class="ex-mono">{{ fr.vip || '等待分配 IP' }}</span>
+                        <template v-if="fr.os"> · {{ fr.os }}</template>
+                      </div>
                     </div>
-                  </div>
-                  <div class="ex-row-trail">
-                    <button v-if="fr.ownerId && xferPanel" type="button" class="ex-btn tonal ex-sm"
-                      :disabled="!xferPanel.available"
-                      :title="xferPanel.available ? '向这台设备发送文件' : '快传不可用，请检查本机登录状态和 Agent 版本'"
-                      @click="xferPanel?.openSendDialog({ id: fr.ownerId, name: fr.ownerName || fr.name }, fr.id)">文件快传</button>
-                    <button
-                      v-if="fr.shareRunning"
-                      type="button"
-                      class="ex-btn tonal ex-sm"
-                      :disabled="!canAttemptPeerNetwork(fr) || openingSharePeerId === fr.id"
-                      @click="openPeerShareForDevice(fr)"
-                    >
-                      <ExtremeIcon name="folder" :size="15" />
-                      <span class="only-wide">{{ openingSharePeerId === fr.id ? '挂载中…' : findMountedShare(fr) ? '打开' : '打开共享' }}</span>
-                    </button>
-                    <button
-                      v-if="fr.shareRunning && findMountedShare(fr)"
-                      type="button"
-                      class="ex-btn ghost ex-sm"
-                      :disabled="unmountingShareKey === shareMountKey(fr.vip, findMountedShare(fr)?.share_name || fr.shareName)"
-                      @click="unmountPeerShareForDevice(fr)"
-                    >
-                      {{ unmountingShareKey === shareMountKey(fr.vip, findMountedShare(fr)?.share_name || fr.shareName) ? '推出中…' : '推出' }}
-                    </button>
-                    <button
-                      v-if="fr.routeId"
-                      type="button"
-                      class="ex-btn ghost-danger icon ex-sm"
-                      title="解除组网"
-                      aria-label="解除组网"
-                      :disabled="unlinking"
-                      @click="confirmUnlinkFriend(fr)"
-                    >
-                      <ExtremeIcon name="unlink" :size="16" />
-                    </button>
-                  </div>
-                  <NodeIndicators v-if="isLocalMode() && !fr.isLocal" :key="liteKey(fr.id)"
-                    :device="getDevicePresence(fr)" :link="getConnectionPresence(fr)"
-                    :traffic="traffic[fr.id]" />
+                    <div class="ex-row-trail">
+                      <button v-if="fr.ownerId && xferPanel" type="button" class="ex-btn tonal ex-sm"
+                        :disabled="!xferPanel.available"
+                        :title="xferPanel.available ? '向这台设备发送文件' : '快传不可用，请检查本机登录状态和 Agent 版本'"
+                        @click="xferPanel?.openSendDialog({ id: fr.ownerId, name: fr.ownerName || fr.name }, fr.id)">文件快传</button>
+                      <button
+                        v-if="fr.shareRunning"
+                        type="button"
+                        class="ex-btn tonal ex-sm"
+                        :disabled="!canAttemptPeerNetwork(fr) || openingSharePeerId === fr.id"
+                        @click="openPeerShareForDevice(fr)"
+                      >
+                        <ExtremeIcon name="folder" :size="15" />
+                        <span class="only-wide">{{ openingSharePeerId === fr.id ? '挂载中…' : findMountedShare(fr) ? '打开' : '打开共享' }}</span>
+                      </button>
+                      <button
+                        v-if="fr.shareRunning && findMountedShare(fr)"
+                        type="button"
+                        class="ex-btn ghost ex-sm"
+                        :disabled="unmountingShareKey === shareMountKey(fr.vip, findMountedShare(fr)?.share_name || fr.shareName)"
+                        @click="unmountPeerShareForDevice(fr)"
+                      >
+                        {{ unmountingShareKey === shareMountKey(fr.vip, findMountedShare(fr)?.share_name || fr.shareName) ? '推出中…' : '推出' }}
+                      </button>
+                      <button
+                        v-if="fr.routeId"
+                        type="button"
+                        class="ex-btn ghost-danger icon ex-sm"
+                        title="解除组网"
+                        aria-label="解除组网"
+                        :disabled="unlinking"
+                        @click="confirmUnlinkFriend(fr)"
+                      >
+                        <ExtremeIcon name="unlink" :size="16" />
+                      </button>
+                    </div>
+                    <NodeIndicators v-if="isLocalMode() && !fr.isLocal" :key="liteKey(fr.id)"
+                      :device="getDevicePresence(fr)" :link="getConnectionPresence(fr)"
+                      :traffic="traffic[fr.id]" />
+                  </template>
                 </div>
                 <div v-if="friendView.pages > 1" class="ex-section-foot">
-                  <span>共 {{ friendView.total }} 台</span>
+                  <span>共 {{ friendView.total }} 条</span>
                   <button type="button" class="ex-btn ghost ex-sm" :disabled="friendView.current <= 1" @click="friendPageNo = friendView.current - 1">上一页</button>
                   <span class="ex-mono">{{ friendView.current }} / {{ friendView.pages }}</span>
                   <button type="button" class="ex-btn ghost ex-sm" :disabled="friendView.current >= friendView.pages" @click="friendPageNo = friendView.current + 1">下一页</button>
@@ -1916,7 +1925,7 @@ import { bindAndConnect } from '../../services/local/deviceBinding'
 import LocalOnboardingPage from '../local/LocalOnboardingPage.vue'
 import ExtremeIcon, { type ExtremeIconName } from './ExtremeIcon.vue'
 import { isLocalMode } from '../../config/localMode'
-import { shareGroups, friendPage, type FriendFilter } from './shareDevices'
+import { shareGroups, friendRows, friendPage, type FriendFilter } from './shareDevices'
 import { createTunnelControl } from './tunnelControl'
 import { nodeService } from '../../services/node/nodeService'
 import { socialService } from '../../services/social/socialService'
@@ -2160,12 +2169,19 @@ const selectedConfig = computed(
   () => myConfigs.value.find((d) => d.id === selectedId.value) || localDevice.value || null,
 )
 
+const friendDirectory = ref<{
+  scope: string
+  groups: Parameters<typeof friendRows>[1]
+  pairs: Parameters<typeof friendRows>[2]
+}>()
 const displayedFriends = computed(() => {
-  if (!selectedConfig.value) return []
-  return selectedConfig.value.isLocal ? friendConfigs.value : []
+  const directory = friendDirectory.value
+  if (!selectedConfig.value?.isLocal || directory?.scope !== liteKey('cloud')) return []
+  return friendRows(friendConfigs.value, directory.groups, directory.pairs, selectedConfig.value.id)
 })
 
-const friendView = computed(() => friendPage(displayedFriends.value, friendFilter.value, friendPageNo.value, d => getDevicePresence(d).deviceStatus))
+const friendView = computed(() => friendPage(displayedFriends.value, friendFilter.value, friendPageNo.value,
+  d => 'emptyFriend' in d ? null : getDevicePresence(d).deviceStatus))
 watch(() => friendView.value.pages, pages => { friendPageNo.value = Math.min(friendPageNo.value, pages) })
 const pickerGroups = computed(() => shareGroups([...myConfigs.value, ...friendConfigs.value], localDevice.value?.vip || '', shareConfig.value.allowed_ips || []))
 
@@ -2827,6 +2843,7 @@ async function refreshHeartbeats() {
 
 async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) {
   if (!authStore.isAuthenticated && !tokenManager.getAccessToken()) {
+    friendDirectory.value = undefined
     cloudAuthMissing.value = true
     devicePresenceMap.value = {}
     availablePeerShares.value = []
@@ -2836,7 +2853,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
   const scope = liteKey('cloud')
   const [nodesRes, routesRes, reqRes, setRes, sharesRes, friendsRes] = await Promise.allSettled([
     liteRead('nodes', () => nodeService.getNodes({ per_page: 100 }, force), force, 5 * metadataInterval),
-    liteRead('routes', () => routesService.getOverview(), force, 5 * metadataInterval),
+    liteRead('routes', () => routesService.getOverview(true), force, metadataInterval),
     liteRead('requests', () => pairingService.listRequests(), force, metadataInterval),
     liteRead('pairing', () => pairingService.getSettings(), force),
     liteRead(
@@ -2952,6 +2969,11 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
     }
   }
 
+  friendDirectory.value = {
+    scope,
+    groups: friendsRes.status === 'fulfilled' ? friendsRes.value : [],
+    pairs: routesRes.status === 'fulfilled' ? routesRes.value.connected_pairs : undefined,
+  }
   if (friendsRes.status === 'fulfilled') {
     for (const group of friendsRes.value) {
       if (!Array.isArray(group?.nodes)) continue
