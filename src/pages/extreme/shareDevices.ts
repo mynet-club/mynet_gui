@@ -1,3 +1,4 @@
+import { linkedPeerIds } from '../../utils/linkedPeerIds'
 import type { DeviceStatus } from '../../utils/nodePresence'
 import type { ExtremeDevice } from './extremePresets'
 
@@ -29,16 +30,7 @@ type FriendGroup = { friend_id: string | number; friend_alias?: string; friend_n
 type Pair = { node_id: string | number; target_node_id: string | number }
 
 export function friendRows(devices: ExtremeDevice[], groups: FriendGroup[], pairs: Pair[] | undefined, localId: string) {
-  const peers = new Set<string>()
-  if (localId && Array.isArray(pairs)) {
-    for (const pair of pairs) {
-      const a = String(pair?.node_id ?? '')
-      const b = String(pair?.target_node_id ?? '')
-      if (!a || !b || a === b) continue
-      if (a === localId) peers.add(b)
-      if (b === localId) peers.add(a)
-    }
-  }
+  const peers = linkedPeerIds(pairs, localId)
   const owners = new Map<string, string>()
   for (const group of groups) {
     const id = String(group?.friend_id ?? '')

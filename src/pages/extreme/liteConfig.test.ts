@@ -1,3 +1,4 @@
+import { linkedPeerIds } from '../../utils/linkedPeerIds'
 import { describe, expect, it } from 'vitest'
 import type { QuickCreateNodeResponse } from '../../types/node'
 import { availableExits, initialExit, validateAcceleration, accelerationDraft, machineBound, canBind, createdDevice, isOwned, mergeAcceleration } from './liteConfig'
@@ -103,6 +104,19 @@ describe('Lite 加速出口', () => {
     expect(initialExit(list, false, offline.id, pending.id)).toBe(pending.id)
     expect(initialExit(list, false, 'missing', '')).toBe(live.id)
     expect(initialExit([free], false, '', '')).toBe('')
+  })
+  it('双向好友配对只匹配本机，管理离线时仍可使用已连接出口', () => {
+    const linked = linkedPeerIds([
+      { node_id: 'local', target_node_id: 'a' },
+      { node_id: 'b', target_node_id: 'local' },
+      { node_id: 'other', target_node_id: 'c' },
+    ], 'local')
+    expect([...linked]).toEqual(['a', 'b'])
+    const friend = { ...offline, id: 'b', isFriend: true, os: '', exitConnected: true }
+    expect(availableExits([friend, { ...friend, id: 'a', exitDenied: true }])).toEqual([friend])
+    const draft = accelerationDraft({ ...config, exit_peer: friend.id }, false)
+    expect(() => validateAcceleration(friend, draft)).not.toThrow()
+    expect(() => validateAcceleration({ ...friend, exitDenied: true }, draft)).toThrow()
   })
   it('开启需要在线出口和服务，关闭不依赖出口状态', () => {
     const draft = accelerationDraft({ ...config, exit_peer: live.id }, false)

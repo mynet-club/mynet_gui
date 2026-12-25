@@ -1302,7 +1302,7 @@
           <div v-else-if="!isConfigBound(pick)" class="ex-box">
             {{ waitingExit === pick.id ? '这个出口还没装好，装好上线后会提醒你。' : '这个配置还没有绑定设备。把它绑定到一台 Linux 或 OpenWrt 设备，上线后就能用来加速。' }}
           </div>
-          <div v-else-if="!pick.online" class="ex-box">
+          <div v-else-if="!exitReady(pick)" class="ex-box">
             这个出口现在离线。{{ pick.isFriend ? '请好友检查设备是否开机、联网。' : '请检查那台设备是否开机、联网，也可以换一台设备。' }}
             <button v-if="!pick.isFriend" type="button" class="ex-btn ex-sm" @click="installExit(pick)">换设备</button>
           </div>
@@ -1369,7 +1369,7 @@
           <button v-if="pick && !isConfigBound(pick)" type="button" class="ex-btn primary" @click="installExit(pick)">
             {{ waitingExit === pick.id ? '继续安装' : '去绑定设备' }}
           </button>
-          <button v-else-if="pick && !pick.online" type="button" class="ex-btn primary" @click="remindExit(pick)">
+          <button v-else-if="pick && !exitReady(pick)" type="button" class="ex-btn primary" @click="remindExit(pick)">
             {{ accelOn && selectedExitPeer === pick.id ? '知道了' : '上线后提醒我' }}
           </button>
           <button v-else type="button" class="ex-btn primary" :disabled="!pick || applyingExit || togglingUtc" @click="applyAccelDraft">
@@ -1920,11 +1920,12 @@ import {
 import { notifyError } from 'src/composables/useNotify'
 import { accountLabelFor, errorMessage as displayError, feedback } from 'src/utils/feedback'
 import UpdateEntry from '../../components/mynet/UpdateEntry.vue'
-import { availableExits, initialExit, validateAcceleration, accelerationDraft, machineBound, canBind, createdDevice, isOwned, mergeAcceleration } from './liteConfig'
+import { exitReady, availableExits, initialExit, validateAcceleration, accelerationDraft, machineBound, canBind, createdDevice, isOwned, mergeAcceleration } from './liteConfig'
 import { bindAndConnect } from '../../services/local/deviceBinding'
 import LocalOnboardingPage from '../local/LocalOnboardingPage.vue'
 import ExtremeIcon, { type ExtremeIconName } from './ExtremeIcon.vue'
 import { isLocalMode } from '../../config/localMode'
+import { linkedPeerIds } from '../../utils/linkedPeerIds'
 import { shareGroups, friendRows, friendPage, type FriendFilter } from './shareDevices'
 import { createTunnelControl } from './tunnelControl'
 import { nodeService } from '../../services/node/nodeService'
@@ -2232,7 +2233,13 @@ watch(sharedWithMeTotalPages, (total) => {
   if (sharedWithMePage.value > total) sharedWithMePage.value = total
 })
 
-const exitCandidates = computed(() => availableExits(devices.value, waitingExit.value))
+const exitCandidates = computed(() => availableExits(devices.value.map(d => {
+  if (!d.isFriend || d.exitDenied || !localNodeId.value) return d
+  const link = getConnectionPresence(d)
+  if (link.localNodeId !== localNodeId.value || link.remoteNodeId !== d.id ||
+      (link.connectionStatus !== 'direct' && link.connectionStatus !== 'relay')) return d
+  return { ...d, isExitCandidate: true, exitConnected: true }
+}), waitingExit.value))
 const pick = computed(() => exitCandidates.value.find(d => d.id === accelDraft.value.exitPeer))
 const canEditAccel = computed(() => !previewOnly.value && !!selectedConfig.value?.isLocal && !!experienceStore.acceleration)
 const accelOn = computed(() => canEditAccel.value && !!experienceStore.acceleration?.enabled)
@@ -2925,6 +2932,7 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
     }
   }
 
+  const linked = linkedPeerIds(routesRes.status === 'fulfilled' ? routesRes.value.connected_pairs : undefined, localNodeId.value)
   if (routesRes.status === 'fulfilled') {
     const ov = routesRes.value
     const details = ov.routes ?? ('active_routes' in ov ? ov.active_routes : undefined)
@@ -2942,6 +2950,8 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
       const owner = String(r.peer_user_name ?? r.target_user_name ?? r.owner_name ?? '')
       if (ownNodeIds.has(peerId)) continue
       const isCrossUser = r.is_friend === true || owner !== '' || peerShareById.get(peerId)?.is_friend === true
+      if (attachedToLocal) linked.add(peerId)
+      const exitDenied = existing?.exitDenied === true || (attachedToLocal && r.allow_exit === false)
       const os = formatPlatform(String(r.peer_os ?? r.target_os ?? r.os ?? existing?.os ?? ''))
       const rawRouteId = r.route_id !== undefined && r.route_id !== null ? String(r.route_id).trim() : ''
       const rawId = r.id !== undefined && r.id !== null ? String(r.id).trim() : ''
@@ -2961,7 +2971,8 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
         isLocal: false,
         isFriend: isCrossUser,
         unverified: !isCrossUser,
-        isExitCandidate: attachedToLocal && isLinuxOrRouter(os) && r.allow_exit !== false,
+        exitDenied,
+        isExitCandidate: linked.has(peerId) && !exitDenied,
         ...(owner ? { ownerName: owner } : {}),
         ...(routeId ? { routeId } : {}),
         ...(shareInfo?.share_name ? { shareName: shareInfo.share_name, shareRunning: true } : {}),
@@ -2993,7 +3004,8 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
           vip: formatOverlayIp(node.vpn_ip) || peer?.vip || '',
           os: formatPlatform(node.os_name || node.platform || node.os || peer?.os || ''),
           hardware: [node.hardware_model, node.device_model, node.device_type, node.cloud_provider && 'cloud host'].filter(Boolean).join(' '),
-          isExitCandidate: peer?.isExitCandidate ?? false,
+          exitDenied: peer?.exitDenied === true || node.allow_exit === false,
+          isExitCandidate: linked.has(id) && !peer?.exitDenied && node.allow_exit !== false,
           ...(share?.share_name ? { shareName: share.share_name, shareRunning: true } : {}),
         })
       }
@@ -3381,7 +3393,7 @@ function openAccelModal() {
 function toggleAcceleration() {
   if (!prepareAcceleration()) return
   const d = accelDraft.value
-  if (!d.enabled && (waitingExit.value || !pick.value?.online ||
+  if (!d.enabled && (waitingExit.value || !exitReady(pick.value) ||
     (!d.packIds.length && !d.customDomainsText))) return openAccelModal()
   d.enabled = !d.enabled
   return applyAccelDraft()

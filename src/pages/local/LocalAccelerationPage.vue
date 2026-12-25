@@ -569,7 +569,11 @@ import { errorMessage as displayError } from 'src/utils/feedback'
 import { useAccelerationSync } from '../../stores/useAccelerationSync'
 import { computed, onMounted, ref, watch } from 'vue'
 import { LocalStorage, useQuasar } from 'quasar'
-import { peerDisplayName } from '../../utils/nodeDisplay'
+import { useAuthStore } from '../../stores/auth'
+import { routesService } from '../../services/route/routesService'
+import { socialService } from '../../services/social/socialService'
+import { linkedPeerIds } from '../../utils/linkedPeerIds'
+import { mergeExitPeers, type FriendGroup } from './proxyExits'
 import { formatExitNodeDetail, formatExitNodeLine, exitNodeTone } from '../../utils/exitProbe'
 import {
   AI_DOMAIN_PRESETS,
@@ -610,8 +614,30 @@ const dnsDrawerOpen = ref(false)
 const domainsModalOpen = ref(false)
 
 const exitMulti = ref<string[]>([])
-const peerList = computed(() => store.nodeStatus.peers || [])
-const nodeNames = computed(() => store.nodeNames)
+const auth = useAuthStore()
+const localId = computed(() => String(store.nodeStatus.node_id || ''))
+const linkedIds = ref(new Set<string>())
+const groups = ref<FriendGroup[]>([])
+const exitScope = computed(() => [localId.value, auth.isAuthenticated, auth.user?.user_id,
+  auth.currentTenant?.tenant_id] as const)
+watch([exitPickerOpen, exitScope], ([open, scope], [, previousScope], invalidate) => {
+  const [id, signedIn] = scope
+  if (scope !== previousScope || open) {
+    linkedIds.value = new Set()
+    groups.value = []
+  }
+  if (!open || !id || !signedIn) return
+  let active = true
+  invalidate(() => { active = false })
+  // Local peers remain usable if either cloud request fails.
+  routesService.getOverview(true).then(data => {
+    if (active) linkedIds.value = linkedPeerIds(data.connected_pairs, id)
+  }).catch(() => {})
+  socialService.getAllFriendNodes().then(res => {
+    const rows = res?.data?.friends_nodes ?? res?.data?.data?.friends_nodes ?? res?.friends_nodes
+    if (active && Array.isArray(rows)) groups.value = rows
+  }).catch(() => {})
+})
 const cloudDomains = ref<string[]>([])
 const cloudSearch = ref('')
 const domainExpertMode = ref<boolean>(LocalStorage.getItem<boolean>(DOMAIN_EXPERT_MODE_KEY) ?? false)
@@ -712,16 +738,7 @@ interface ExitNodeEntry {
 }
 
 const exitEntries = computed<ExitNodeEntry[]>(() => {
-  const list: ExitNodeEntry[] = []
-  for (const p of peerList.value) {
-    if (p.is_self) continue
-    const id = String(p.node_id || '').trim()
-    const ip = String(p.overlay || '')
-    if (!id) continue
-    if (ip && /\.0$/.test(ip)) continue
-    const name = peerDisplayName(p, nodeNames.value)
-    list.push({ value: id, name, ip, label: ip ? `${name} · ${ip}` : name })
-  }
+  const list = mergeExitPeers(store.nodeStatus.peers || [], store.nodeNames, localId.value, linkedIds.value, groups.value)
   const allSelected = new Set([...exitMulti.value, ...(draft.value.exit_peer ? [draft.value.exit_peer] : [])])
   for (const id of allSelected) {
     if (id && !list.some((o) => o.value === id)) {

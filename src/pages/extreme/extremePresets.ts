@@ -13,6 +13,8 @@ export interface ExtremeDevice {
   isLocal: boolean
   isFriend: boolean
   isExitCandidate: boolean
+  exitDenied?: boolean
+  exitConnected?: boolean
   unverified?: boolean
   bound?: boolean
   legacyBinding?: boolean
