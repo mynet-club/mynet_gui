@@ -2351,7 +2351,7 @@ const playItems = computed(() => [
     onClick: () => openFriendPairModal(incomingRequests.value.length > 0 ? 'requests' : 'join'),
   },
 
-])
+].filter(p => !selectedConfig.value?.isFriend || p.id !== 'add-config'))
 
 // ======================== 视觉与状态辅助函数 ========================
 function isConfigBound(dev: ExtremeDevice): boolean {
