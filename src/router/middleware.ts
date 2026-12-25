@@ -5,6 +5,7 @@
 import { Router } from 'vue-router'
 import debug from 'src/utils/debug'
 import { resolveCallbackRedirect, resolveInternalRedirect } from 'src/utils/callbackGuard'
+import { modeForRoutePath, syncUiModeToLocalApi } from 'src/services/uiModeSync'
 
 function localHost(): boolean {
   // 内联判定，避免打包分块把 helper 抽走后语义漂移。
@@ -85,6 +86,12 @@ export function setupRouteGuards(router: Router, auth: RouteAuthState) {
 
     // 添加页面加载完成的类名（用于CSS动画）
     document.body.classList.add('page-loaded')
+
+    // 同步当前 GUI 模式（极速/专家）到本机 mynetd，供系统托盘动态切换菜单
+    const uiMode = modeForRoutePath(to.path)
+    if (uiMode) {
+      void syncUiModeToLocalApi(uiMode, 'gui')
+    }
 
     // 滚动到顶部
     window.scrollTo(0, 0)

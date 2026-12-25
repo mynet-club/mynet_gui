@@ -1923,6 +1923,7 @@ import {
   type AccelerationCapabilityState,
   type AccelerationDevice,
 } from '../../services/acceleration/accelerationDeviceService'
+import { syncUiModeToLocalApi } from '../../services/uiModeSync'
 import { exitReady, availableExits, initialExit, validateAcceleration, accelerationDraft, machineBound, canBind, createdDevice, isOwned, mergeAcceleration } from './liteConfig'
 import { bindAndConnect } from '../../services/local/deviceBinding'
 import LocalOnboardingPage from '../local/LocalOnboardingPage.vue'
@@ -2625,11 +2626,7 @@ async function switchAccount() {
 }
 
 function goConsole() {
-  try {
-    localStorage.setItem('mynet_ui_mode', 'pro')
-  } catch {
-    /* ignore */
-  }
+  void syncUiModeToLocalApi('expert', 'gui', true)
   router.push(isLocalMode() ? '/local/home' : '/cloud/dashboard')
 }
 
