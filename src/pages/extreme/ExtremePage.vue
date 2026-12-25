@@ -3,7 +3,7 @@
     <div v-if="!daemonUnavailable && needsOnboarding && !previewOnly" class="ex-stage">
       <LocalOnboardingPage embedded @completed="onOnboardingCompleted" @close="previewOnly = true" />
     </div>
-    <div v-else class="ex-shell" :aria-busy="initializing">
+    <div v-else class="ex-shell" :class="{ 'ex-peer-detail': selectedConfig?.isFriend }" :aria-busy="initializing">
       <!-- ==================== 左栏：我的配置 ==================== -->
       <aside class="ex-sidebar ex-glass" aria-label="我的配置">
         <div class="ex-side-head">
@@ -437,7 +437,10 @@
             </div>
 
             <!-- 中等/窄屏快捷玩法条 -->
-            <div class="ex-quick" aria-label="玩法">
+            <FriendNetwork v-if="selectedConfig?.isFriend" :key="friendScope" :peer="selectedConfig"
+              :devices="friendSources" :data="friendRoutes" :busy="friendSending || loading"
+              :can-send="mayRequest" :notice="friendNotice" @request="requestFriendLink" @refresh="refreshFriendDetail" />
+            <div v-else class="ex-quick" aria-label="玩法">
               <button
                 v-for="p in playItems"
                 :key="p.id"
@@ -501,7 +504,15 @@
                 <span class="ex-link">{{ cardExit ? connectionStatusLabel(cardExit) : '选择出口' }}</span>
               </button>
             </section>
-            <section v-if="selectedConfig && isConfigBound(selectedConfig)" class="ex-section" :inert="previewOnly">
+            <FriendShare v-if="selectedConfig?.isFriend" :key="friendScope + (friendShare?.share_name || '')"
+              :peer="selectedConfig" :local-name="localDevice?.name || '本机'" :share="friendShare"
+              :mounted="!!findMountedShare(friendShareTarget)" :reason="friendShareReason"
+              :busy="openingShare || !!unmountingShareKey || loading || previewOnly"
+              :enabled="!!friendShare && canAttemptPeerNetwork(selectedConfig)"
+              @refresh="refreshFriendDetail"
+              @open="friendShareTarget && openPeerShareForDevice(friendShareTarget)"
+              @eject="friendShareTarget && unmountPeerShareForDevice(friendShareTarget)" />
+            <section v-else-if="selectedConfig && isConfigBound(selectedConfig)" class="ex-section" :inert="previewOnly">
               <div class="ex-section-head">
                 <h2 class="ex-section-title">共享文件夹</h2>
                 <div v-if="selectedConfig.isLocal" class="ex-seg" role="tablist">
@@ -722,8 +733,6 @@
                 </div>
               </template>
 
-              <div v-else-if="selectedConfig.isFriend && !selectedConfig.shareRunning && !findMountedShare(selectedConfig)"
-                class="ex-card ex-empty inline">暂无可访问的共享目录</div>
               <!-- 远端设备仅展示对方开放的共享入口 -->
               <template v-else>
                 <div class="ex-card ex-rows">
@@ -860,7 +869,7 @@
       </main>
 
       <!-- ==================== 右栏：玩法 ==================== -->
-      <aside class="ex-inspector" aria-label="玩法">
+      <aside v-if="!selectedConfig?.isFriend" class="ex-inspector" aria-label="玩法">
         <div class="ex-insp-title">玩法</div>
 
         <button
@@ -1878,6 +1887,10 @@
 </template>
 
 <script setup lang="ts">
+import FriendNetwork from './FriendNetwork.vue'
+import FriendShare from './FriendShare.vue'
+import { allowedShare, linkState, friendRequest, matchingSession } from './friendLinks'
+import type { RouteDataResponse } from '../../types'
 import { computed, nextTick, reactive, toRaw, unref, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { addresses, desktopTarget, deviceSummary, gatewayRole, reportDetails } from './nodeOverview'
@@ -2157,6 +2170,8 @@ const localDevice = computed(() => myConfigs.value.find((d) => d.isLocal) || nul
 const friendDirectory = ref<{
   scope: string
   groups: Parameters<typeof friendRows>[1]
+  routes: RouteDataResponse | undefined
+  shares: AvailablePeerShare[] | undefined
   pairs: Parameters<typeof friendRows>[2]
 }>()
 const localFriends = computed(() => {
@@ -2330,6 +2345,84 @@ const currentManualSteps = computed(() =>
   ),
 )
 
+const friendScope = computed(() => {
+  const peer = selectedConfig.value
+  return peer?.isFriend ? JSON.stringify([liteKey('cloud'), peer.id, peer.ownerId, peer.vip]) : ''
+})
+const friendSources = computed(() => myConfigs.value.filter(isConfigBound))
+const friendRoutes = computed(() => friendDirectory.value?.scope === liteKey('cloud') ? friendDirectory.value.routes : undefined)
+const friendSending = ref(false)
+const friendNotice = ref('')
+let friendEpoch = 0
+watch(friendScope, () => {
+  friendEpoch++
+  friendNotice.value = ''
+  if (shareCredModal.value?.target.isFriend) {
+    shareCredModal.value = null
+    shareCredPassword.value = ''
+    shareCredUsername.value = ''
+  }
+}, { flush: 'sync' })
+
+const mayRequest = computed(() => !cloudAuthMissing.value && !previewOnly.value &&
+  !!selectedConfig.value?.ownerId && !!localDevice.value &&
+  linkState(friendRoutes.value, localDevice.value.id, selectedConfig.value.id) === 'linked')
+
+async function requestFriendLink(source: ExtremeDevice) {
+  const peer = selectedConfig.value
+  const epoch = friendEpoch
+  if (!mayRequest.value || !peer?.isFriend || !peer.ownerId || friendSending.value ||
+      source.isLocal || !friendSources.value.some(d => d.id === source.id && !d.isLocal) ||
+      linkState(friendRoutes.value, source.id, peer.id) !== 'available') return
+  friendSending.value = true
+  friendNotice.value = '正在核对组网关系…'
+  try {
+    const fresh = await routesService.getOverview(true)
+    if (disposed || epoch !== friendEpoch || !mayRequest.value) return
+    const request = friendRequest(fresh, localNodeId.value, source.id, peer,
+      friendSources.value.filter(d => !d.isLocal).map(d => d.id))
+    if (!request) {
+      friendNotice.value = '组网关系已变化，请刷新后查看。'
+      return
+    }
+    const result = await routesService.createRouteRequest(request)
+    if (!result.success) throw new Error(result.message)
+    if (!disposed && epoch === friendEpoch) friendNotice.value = '申请已发送，等待好友同意。'
+  } catch (err) {
+    if (!disposed && epoch === friendEpoch) friendNotice.value = displayError(err, '未确认申请结果，请刷新后查看。')
+  } finally {
+    try {
+      if (!disposed && epoch === friendEpoch) await refreshCloudChanges('routes', 'requests')
+    } finally { friendSending.value = false }
+  }
+}
+
+const friendShare = computed(() => {
+  const local = localDevice.value
+  const peer = selectedConfig.value
+  const dir = friendDirectory.value
+  if (!peer?.isFriend || !local || local.id !== localNodeId.value || cloudAuthMissing.value ||
+      !dir?.shares || dir.scope !== liteKey('cloud')) return
+  return allowedShare(dir.routes, local.id, dir.shares, peer.id, peer.vip)
+})
+const friendShareTarget = computed(() => {
+  const peer = selectedConfig.value
+  const share = friendShare.value
+  return peer?.isFriend && share ? { ...peer, shareName: share.share_name, shareRunning: true } : undefined
+})
+const friendShareReason = computed(() => {
+  const peer = selectedConfig.value
+  if (!localDevice.value || !peer || linkState(friendRoutes.value, localNodeId.value, peer.id) !== 'linked')
+    return '请先将本机配置与这台好友设备组网'
+  if (cloudAuthMissing.value || !friendDirectory.value?.shares) return '无法确认共享权限，请刷新'
+  if (!friendShare.value) return '这台设备暂无向本机开放的 SMB 目录'
+  return canAttemptPeerNetwork(peer) ? '已向本机共享' : '已共享，等待设备连接'
+})
+function refreshFriendDetail() {
+  friendNotice.value = ''
+  return refreshCloudChanges('routes', 'shares', 'nodes')
+}
+
 // 右栏与中屏快捷玩法配置
 const playItems = computed(() => [
   {
@@ -2351,7 +2444,7 @@ const playItems = computed(() => [
     onClick: () => openFriendPairModal(incomingRequests.value.length > 0 ? 'requests' : 'join'),
   },
 
-].filter(p => !selectedConfig.value?.isFriend || p.id !== 'add-config'))
+])
 
 // ======================== 视觉与状态辅助函数 ========================
 function isConfigBound(dev: ExtremeDevice): boolean {
@@ -2983,6 +3076,8 @@ async function mergeCloudLayer(map: Map<string, ExtremeDevice>, force: boolean) 
   friendDirectory.value = {
     scope,
     groups: friendsRes.status === 'fulfilled' ? friendsRes.value : [],
+    routes: routesRes.status === 'fulfilled' ? routesRes.value : undefined,
+    shares: sharesRes.status === 'fulfilled' && localNodeId.value ? sharesRes.value : undefined,
     pairs: routesRes.status === 'fulfilled' ? routesRes.value.connected_pairs : undefined,
   }
   if (friendsRes.status === 'fulfilled') {
@@ -3664,7 +3759,7 @@ function findMountedShare(dev?: ExtremeDevice | null): LocalShareMountEntry | un
   const targetShare = (dev.shareName || 'MyNetShare').trim().toLowerCase()
   return mountedShares.value.find(
     m => m.vip.trim() === vip && (m.share_name || 'MyNetShare').trim().toLowerCase() === targetShare,
-  ) || mountedShares.value.find(m => m.vip.trim() === vip)
+  ) || (dev.isFriend ? undefined : mountedShares.value.find(m => m.vip.trim() === vip))
 }
 
 function closeShareCredModal() {
@@ -3724,6 +3819,11 @@ async function openPeerShareForDevice(
   creds?: { username: string; password: string },
 ): Promise<boolean> {
   if (!target.vip) return false
+  const epoch = friendEpoch
+  const focused = target.isFriend && !!friendScope.value
+  const stillAllowed = () => !disposed && epoch === friendEpoch && friendShareTarget.value?.id === target.id &&
+    friendShareTarget.value.vip === target.vip && friendShareTarget.value.shareName === target.shareName
+  if (focused && !stillAllowed()) return false
   openingSharePeerId.value = target.id
   if (selectedConfig.value?.id === target.id) openingShare.value = true
   let vip = target.vip
@@ -3738,6 +3838,10 @@ async function openPeerShareForDevice(
         target_node_id: target.id,
         ...(target.shareName ? { share_name: target.shareName } : {}),
       })
+      if (focused && (!stillAllowed() || !matchingSession(localNodeId.value, target, session))) {
+        notify('共享信息已变化，请刷新后重试', 'info')
+        return false
+      }
       vip = session.vip || vip
       shareName = session.share_name || shareName
       if (!username && session.username && session.username !== 'mynetshare') {
@@ -3759,6 +3863,7 @@ async function openPeerShareForDevice(
     notify(mountRes.guidance || '未确认挂载位置，请检查本机服务版本', 'negative')
     return false
   } catch (err) {
+    if (focused && !stillAllowed()) return false
     const errInfo = parseShareErrorPayload(err)
     if (errInfo.error_code === 'SHARE_AUTH_REQUIRED' || errInfo.error_code === 'SHARE_AUTH_DENIED') {
       shareCredPassword.value = ''

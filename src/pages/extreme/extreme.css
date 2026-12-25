@@ -1337,3 +1337,8 @@ body.body--dark .ex-v2 .ex-seg button.on,
 .ex-v2 .ex-accel .ex-exit { background: transparent; border-top: 1px solid var(--fill-2); border-radius: 0; padding: 8px 10px; margin-bottom: 0; }
 .ex-v2 .ex-accel .ex-exit:hover { background: var(--fill-2); border-radius: 10px; }
 .ex-v2 .ex-link { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--label-2); }
+
+@container exapp (min-width: 1200px) {
+  .ex-v2 .ex-shell.ex-peer-detail { grid-template-columns: 310px minmax(0, 1fr); }
+  .ex-v2 .ex-peer-detail .ex-main-inner { max-width: 1040px; margin-inline: auto; width: 100%; }
+}
